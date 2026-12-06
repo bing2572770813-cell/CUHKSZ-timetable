@@ -498,10 +498,20 @@ TCP 443              端口有服务，但用 IP 直连 TLS 握手被拒；公�
 为什么不用 `.output` 或 `vite preview`（踩过的坑，别再走一遍）：
 
 ```text
-node .output/server/index.mjs   → 容器里没有 package.json，npm 报 ENOENT
-npx vite preview                → 去找 dist/server/server.js，TanStack Start 不产出该文件
+node .output/server/index.mjs      → 默认产物是 cloudflare-module，不是 Node 服务；
+                                     当时容器里也没有 package.json，npm 直接 ENOENT
+npx vite preview                   → 去找 dist/server/server.js，TanStack Start 不产出该文件
 npx vite --host 0.0.0.0 --port 3000   ← 当前可用：开发模式直出
 ```
+
+更稳的跑法（可选，产物不暴露源码）/ Production-style run:
+
+```bash
+NITRO_PRESET=node-server bun run build    # 产物：.output/server/index.mjs（preset: node-server）
+PORT=3000 node .output/server/index.mjs   # SSR 生产模式
+```
+
+两种模式实测：开发模式下 `/src/**/*.tsx` 与 `/@vite/client` 都返回 200（源码直出）；node-server 产物对这两个路径返回 404，分享链接照常可用，页面体积也从 2.4 MB 降到 22 KB。
 
 更新网站（覆盖源码 + 重启，约 1 分钟）：
 
