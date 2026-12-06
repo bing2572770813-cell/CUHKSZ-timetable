@@ -1,18 +1,17 @@
+import { ChevronDown, ChevronUp } from "lucide-react";
+import { useMemo, useState } from "react";
+
 import type { Slot } from "@/lib/schedule/conflicts";
 import { DAYS, DAY_END, DAY_START, dayLabel, formatRange, formatTime } from "@/lib/schedule/time";
 import type { Block } from "@/lib/schedule/types";
 import { cn } from "@/lib/utils";
 
-const TOTAL = DAY_END - DAY_START;
-/** One pixel per minute keeps a 50-minute tutorial tall enough to read. */
-const HEIGHT_PX = TOTAL;
-const HOUR_MARKS = Array.from({ length: TOTAL / 60 + 1 }, (_, i) => DAY_START + i * 60);
-const HALF_MARKS = Array.from({ length: TOTAL / 60 }, (_, i) => DAY_START + i * 60 + 30);
 const COLUMNS = "grid grid-cols-[3.25rem_repeat(6,minmax(0,1fr))]";
-
-function percent(minutes: number) {
-  return `${((minutes - DAY_START) / TOTAL) * 100}%`;
-}
+/** Grid lines and the auto-fitted window both snap to half hours. */
+const SNAP = 30;
+/** One pixel per minute is too cramped for a short day, so the grid keeps a minimum height. */
+const MIN_HEIGHT_PX = 460;
+const MAX_HEIGHT_PX = 780;
 
 export function WeekCalendar({
   blocks,
@@ -23,10 +22,71 @@ export function WeekCalendar({
   slots: Map<string, Slot>;
   conflictKeys: Set<string>;
 }) {
+  const [fullDay, setFullDay] = useState(false);
+
+  // 渐进式披露：默认只展开有课的那几个小时，需要看整天才点开。
+  const fitted = useMemo(() => {
+    if (blocks.length === 0) return { start: DAY_START, end: DAY_END };
+    const first = Math.min(...blocks.map((b) => b.start));
+    const last = Math.max(...blocks.map((b) => b.end));
+    const start = Math.max(DAY_START, Math.floor((first - SNAP) / SNAP) * SNAP);
+    const end = Math.min(DAY_END, Math.ceil((last + SNAP) / SNAP) * SNAP);
+    return { start, end: Math.max(end, start + 2 * SNAP) };
+  }, [blocks]);
+
+  const rangeStart = fullDay || blocks.length === 0 ? DAY_START : fitted.start;
+  const rangeEnd = fullDay || blocks.length === 0 ? DAY_END : fitted.end;
+  const span = rangeEnd - rangeStart;
+  const height = Math.min(MAX_HEIGHT_PX, Math.max(MIN_HEIGHT_PX, span));
+
+  const hourMarks = useMemo(() => {
+    const marks: number[] = [];
+    for (let minute = Math.ceil(rangeStart / 60) * 60; minute <= rangeEnd; minute += 60) {
+      marks.push(minute);
+    }
+    return marks;
+  }, [rangeStart, rangeEnd]);
+
+  const halfMarks = useMemo(() => {
+    const marks: number[] = [];
+    for (let minute = rangeStart; minute <= rangeEnd; minute += SNAP) {
+      if (minute % 60 === 30) marks.push(minute);
+    }
+    return marks;
+  }, [rangeStart, rangeEnd]);
+
+  const percent = (minutes: number) => `${((minutes - rangeStart) / span) * 100}%`;
   const hidden = blocks.filter((b) => b.end <= DAY_START || b.start >= DAY_END).length;
 
   return (
     <section aria-label="周历课程表" className="rounded-xl border border-border bg-card shadow-sm">
+      <div className="flex items-center justify-between gap-2 px-3 pt-2.5">
+        <p className="text-xs tabular-nums text-muted-foreground">
+          {formatTime(rangeStart)}–{formatTime(rangeEnd)}
+          {!fullDay && blocks.length > 0 && <span className="ml-1.5">· 仅显示有课时段</span>}
+        </p>
+        {blocks.length > 0 && (
+          <button
+            type="button"
+            aria-pressed={fullDay}
+            onClick={() => setFullDay((open) => !open)}
+            className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          >
+            {fullDay ? (
+              <>
+                <ChevronUp className="size-3.5" />
+                收起到有课时间
+              </>
+            ) : (
+              <>
+                <ChevronDown className="size-3.5" />
+                显示全天
+              </>
+            )}
+          </button>
+        )}
+      </div>
+
       <div className="overflow-x-auto">
         <div className="min-w-[680px] px-2 pb-4 pt-2">
           <div className={cn(COLUMNS, "border-b border-border pb-2")}>
@@ -38,9 +98,9 @@ export function WeekCalendar({
             ))}
           </div>
 
-          <div className={cn(COLUMNS, "relative mt-3")} style={{ height: HEIGHT_PX }}>
+          <div className={cn(COLUMNS, "relative mt-3")} style={{ height }}>
             <div className="relative col-start-1 row-start-1">
-              {HOUR_MARKS.map((mark) => (
+              {hourMarks.map((mark) => (
                 <span
                   key={mark}
                   className="absolute right-2 -translate-y-1/2 text-[11px] tabular-nums text-muted-foreground"
@@ -52,14 +112,14 @@ export function WeekCalendar({
             </div>
 
             <div className="pointer-events-none relative col-[2/8] row-start-1">
-              {HOUR_MARKS.map((mark) => (
+              {hourMarks.map((mark) => (
                 <div
                   key={mark}
                   className="absolute inset-x-0 border-t border-grid-line"
                   style={{ top: percent(mark) }}
                 />
               ))}
-              {HALF_MARKS.map((mark) => (
+              {halfMarks.map((mark) => (
                 <div
                   key={mark}
                   className="absolute inset-x-0 border-t border-dashed border-grid-line/60"
@@ -78,8 +138,8 @@ export function WeekCalendar({
                 {blocks
                   .filter((b) => b.day === day)
                   .map((b) => {
-                    const start = Math.max(b.start, DAY_START);
-                    const end = Math.min(b.end, DAY_END);
+                    const start = Math.max(b.start, rangeStart);
+                    const end = Math.min(b.end, rangeEnd);
                     if (end <= start) return null;
                     const slot = slots.get(b.key) ?? { col: 0, cols: 1 };
                     const conflict = conflictKeys.has(b.key);
@@ -103,7 +163,7 @@ export function WeekCalendar({
                         className="absolute p-px"
                         style={{
                           top: percent(start),
-                          height: `${(minutes / TOTAL) * 100}%`,
+                          height: `${(minutes / span) * 100}%`,
                           left: `${(slot.col / slot.cols) * 100}%`,
                           width: `${100 / slot.cols}%`,
                         }}

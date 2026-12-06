@@ -1,4 +1,4 @@
-import { CalendarClock, X } from "lucide-react";
+import { CalendarClock, Palette, X } from "lucide-react";
 import { useState } from "react";
 
 import { getMeetings, isOverridden } from "@/lib/schedule/state";
@@ -43,12 +43,19 @@ export function SelectedCourseCard({
   onRemove,
 }: SelectedCourseCardProps) {
   const [editing, setEditing] = useState(false);
+  const [showColors, setShowColors] = useState(false);
 
   const picked = SECTION_TYPES.flatMap((type) => {
     const ofType = course.sections.filter((s) => s.type === type);
     const current = ofType.find((s) => s.id === selection.picks[type]) ?? ofType[0];
     return current ? [{ type, ofType, current }] : [];
   });
+
+  // 没有可用时间段时，这门课不会出现在周历上，也不参与冲突检测 —— 必须说清楚。
+  const missingTimes = picked.some(
+    ({ current }) =>
+      !getMeetings(state, course, current.id).some((meeting) => meeting.start < meeting.end),
+  );
 
   return (
     <li
@@ -109,8 +116,8 @@ export function SelectedCourseCard({
             >
               {ofType.map((section) => (
                 <option key={section.id} value={section.id}>
-                  {section.label} · {summarizeMeetings(getMeetings(state, course, section.id))} ·{" "}
-                  {section.instructor}
+                  {section.term === "FALL" ? "秋季" : "春季"} · {section.label} ·{" "}
+                  {summarizeMeetings(getMeetings(state, course, section.id))} · {section.instructor}
                 </option>
               ))}
             </select>
@@ -119,14 +126,22 @@ export function SelectedCourseCard({
       </div>
 
       <dl className="mt-2.5 grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5 text-xs">
-        <dt className="text-muted-foreground">先修</dt>
-        <dd>{course.prerequisites.length > 0 ? course.prerequisites.join("、") : "无"}</dd>
-        <dt className="text-muted-foreground">互斥</dt>
-        <dd className={cn(hasExclusion && "font-semibold text-caution-foreground")}>
-          {course.exclusions.length > 0 ? course.exclusions.join("、") : "无"}
-        </dd>
         <dt className="text-muted-foreground">名额</dt>
         <dd className="tabular-nums">{course.quota}</dd>
+        {course.prerequisites.length > 0 && (
+          <>
+            <dt className="text-muted-foreground">先修</dt>
+            <dd>{course.prerequisites.join("、")}</dd>
+          </>
+        )}
+        {course.exclusions.length > 0 && (
+          <>
+            <dt className="text-muted-foreground">互斥</dt>
+            <dd className={cn(hasExclusion && "font-semibold text-caution-foreground")}>
+              {course.exclusions.join("、")}
+            </dd>
+          </>
+        )}
         {course.note && (
           <>
             <dt className="text-muted-foreground">备注</dt>
@@ -135,11 +150,27 @@ export function SelectedCourseCard({
         )}
       </dl>
 
-      <div className="mt-3 border-t border-border pt-2.5">
-        <ColorPicker code={course.code} bg={selection.bg} fg={selection.fg} onChange={onColors} />
-      </div>
+      {missingTimes && (
+        <p className="mt-2 rounded-md bg-caution-soft px-2 py-1.5 text-[11px] text-caution-foreground">
+          所选班别没有可用上课时间，不会出现在周历上，也不参与冲突检测。可在「编辑时间段」里补上。
+        </p>
+      )}
 
-      <div className="mt-2.5">
+      <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border pt-2.5">
+        <button
+          type="button"
+          aria-expanded={showColors}
+          onClick={() => setShowColors((open) => !open)}
+          className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-primary hover:underline"
+        >
+          <Palette className="size-3.5" />
+          {showColors ? "收起配色" : "配色"}
+          <span
+            aria-hidden
+            className="size-3 rounded-sm border border-foreground/20"
+            style={{ backgroundColor: selection.bg }}
+          />
+        </button>
         <button
           type="button"
           aria-expanded={editing}
@@ -149,8 +180,17 @@ export function SelectedCourseCard({
           <CalendarClock className="size-3.5" />
           {editing ? "收起时间段编辑" : "编辑时间段"}
         </button>
+      </div>
+
+      {showColors && (
+        <div className="mt-2">
+          <ColorPicker code={course.code} bg={selection.bg} fg={selection.fg} onChange={onColors} />
+        </div>
+      )}
+
+      <div className="mt-2.5">
         {editing && (
-          <div className="mt-2 grid gap-2">
+          <div className="grid gap-2">
             {picked.map(({ current }) => (
               <SectionEditor
                 key={current.id}

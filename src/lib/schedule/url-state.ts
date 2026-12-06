@@ -11,7 +11,9 @@ import {
 
 /**
  * Query parameters carrying the whole timetable.
- * s: courses joined by "_", each "CODE-L1.T2-bgHex-fgHex" (only characters a URL leaves as is).
+ * s: courses joined by "~", each "CODE-L1.T2-bgHex-fgHex" (only characters a URL leaves as is).
+ * Section ids look like "SPRING_L01", so the course separator must not be "_"; "~" is the one
+ * separator character that appears in neither course codes nor section ids.
  * o: present only after the user edits time slots; base64url of {code: {sectionId: [[day,start,end,location]]}}.
  */
 export interface PlanSearch {
@@ -21,6 +23,28 @@ export interface PlanSearch {
 
 const MAX_MEETINGS = 12;
 const MAX_LOCATION = 40;
+
+/** Separates selections in `s`; "~" survives URLs untouched and occurs in no code or section id. */
+const SELECTION_SEPARATOR = "~";
+/** Links made before the course data moved to "SPRING_L01" ids joined selections with "_". */
+const LEGACY_SELECTION_SEPARATOR = "_";
+
+/**
+ * Splits `s` into one chunk per course. Section ids contain "_", so a single-course link has no
+ * "~" yet still contains "_": the legacy "_" split is only used when every piece it produces
+ * starts with a known course code, which legacy (synthetic "L1"/"T2" ids) always does and a
+ * modern single-course chunk never does.
+ */
+function splitSelections(raw: string, courses: readonly Course[]): string[] {
+  if (raw === "") return [];
+  if (raw.includes(SELECTION_SEPARATOR)) return raw.split(SELECTION_SEPARATOR);
+  if (!raw.includes(LEGACY_SELECTION_SEPARATOR)) return [raw];
+  const legacy = raw.split(LEGACY_SELECTION_SEPARATOR);
+  const looksLegacy = legacy.every((chunk) =>
+    courses.some((course) => course.code === chunk.split("-")[0]),
+  );
+  return looksLegacy ? legacy : [raw];
+}
 
 function toBase64Url(text: string): string {
   let binary = "";
@@ -50,7 +74,7 @@ export function encodeState(state: PlanState): PlanSearch {
         sel.fg.replace("#", "").toLowerCase(),
       ].join("-"),
     )
-    .join("_");
+    .join(SELECTION_SEPARATOR);
 
   const compact: Record<string, Record<string, (number | string)[][]>> = {};
   for (const sel of state.selections) {
@@ -118,7 +142,9 @@ function parseOverrides(value: string | undefined, selected: Course[]): Override
 export function decodeState(search: PlanSearch, courses: readonly Course[]): PlanState {
   const state: PlanState = { selections: [], overrides: {} };
   const selected: Course[] = [];
-  for (const chunk of (search.s ?? "").split("_")) {
+  const raw = search.s ?? "";
+  const chunks = splitSelections(raw, courses);
+  for (const chunk of chunks) {
     const [code, sectionPart, bgPart, fgPart] = chunk.split("-");
     const course = courses.find((c) => c.code === code);
     if (!course || selected.includes(course)) continue;

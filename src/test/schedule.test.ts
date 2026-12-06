@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { findConflicts, findExclusions, layoutBlocks, overlaps } from "@/lib/schedule/conflicts";
 import { COURSES } from "@/lib/schedule/courses";
+import { PRESETS } from "@/lib/schedule/palette";
 import {
   addCourse,
   EMPTY_STATE,
@@ -10,7 +11,14 @@ import {
   setMeetings,
   setPick,
 } from "@/lib/schedule/state";
-import type { Block, Course, PlanState } from "@/lib/schedule/types";
+import {
+  CUSTOM_SECTION_ID,
+  type Block,
+  type Course,
+  type PlanState,
+  type Section,
+  type SectionType,
+} from "@/lib/schedule/types";
 import { decodeState, encodeState } from "@/lib/schedule/url-state";
 
 function course(code: string): Course {
@@ -93,28 +101,99 @@ describe("side-by-side layout", () => {
   });
 });
 
+/** Section ids in the real course data look like "FALL_L03", i.e. they contain the character that
+ * used to separate selections in the link, so these fixtures keep that shape on purpose. */
+function section(id: string, type: SectionType, day: number, start = 540): Section {
+  return {
+    id,
+    term: "FALL",
+    type,
+    label: `${type} ${id.slice(-2)}`,
+    instructor: "TBA",
+    meetings: [{ day, start, end: start + 80, location: "LT-1" }],
+  };
+}
+
+const ALPHA: Course = {
+  code: "ALPHA1000",
+  name: "Fixture Alpha",
+  credits: 3,
+  language: "English",
+  quota: 40,
+  school: "SDS",
+  level: "UG",
+  terms: ["FALL"],
+  prerequisites: [],
+  exclusions: [],
+  note: "",
+  sections: [
+    section("FALL_L01", "LEC", 1),
+    section("FALL_L03", "LEC", 1, 700),
+    section("FALL_T01", "TUT", 2),
+  ],
+};
+
+const BETA: Course = {
+  ...ALPHA,
+  code: "BETA2000",
+  name: "Fixture Beta",
+  sections: [section("FALL_L02", "LEC", 3)],
+};
+
+const FIXTURES: Course[] = [ALPHA, BETA];
+
 describe("link sharing", () => {
   it("restores courses, chosen sections, colors and edited time slots from the link", () => {
-    let state: PlanState = addCourse(addCourse(EMPTY_STATE, course("STA2001")), course("PHY1001"));
-    state = setPick(state, "STA2001", "TUT", "T3");
-    state = setColors(state, "PHY1001", { bg: "#123abc", fg: "#fefefe" });
-    state = setMeetings(state, "STA2001", "L1", [
+    let state: PlanState = addCourse(addCourse(EMPTY_STATE, ALPHA), BETA);
+    state = setPick(state, "ALPHA1000", "LEC", "FALL_L03");
+    state = setPick(state, "ALPHA1000", "TUT", "FALL_T01");
+    state = setColors(state, "BETA2000", { bg: "#123abc", fg: "#fefefe" });
+    state = setMeetings(state, "ALPHA1000", "FALL_L01", [
       { day: 5, start: 600, end: 680, location: "新教室 A" },
     ]);
-    state = setMeetings(state, "PHY1001", "X", [
+    state = setMeetings(state, "ALPHA1000", CUSTOM_SECTION_ID, [
       { day: 6, start: 1140, end: 1200, location: "答疑" },
     ]);
 
-    const restored = decodeState(encodeState(state), COURSES);
+    const restored = decodeState(encodeState(state), FIXTURES);
 
     expect(restored).toEqual(state);
-    expect(resolveBlocks(restored, COURSES)).toEqual(resolveBlocks(state, COURSES));
+    expect(resolveBlocks(restored, FIXTURES)).toEqual(resolveBlocks(state, FIXTURES));
   });
 
-  it("ignores unknown courses and falls back to the first section for unknown ones", () => {
-    const restored = decodeState({ s: "ZZZ9999-L1-000000-ffffff_CSS3310-L9-zzz-ffffff" }, COURSES);
-    expect(restored.selections.map((s) => s.code)).toEqual(["CSS3310"]);
-    expect(restored.selections[0]?.picks).toEqual({ LEC: "L1" });
+  it("keeps every selection apart and keeps the section the user picked", () => {
+    let state: PlanState = addCourse(addCourse(EMPTY_STATE, ALPHA), BETA);
+    state = setPick(state, "ALPHA1000", "LEC", "FALL_L03");
+
+    const search = encodeState(state);
+    const restored = decodeState(search, FIXTURES);
+
+    expect(search.s?.split("~")).toHaveLength(2);
+    expect(restored.selections.map((s) => s.code)).toEqual(["ALPHA1000", "BETA2000"]);
+    expect(restored.selections[0]?.picks).toEqual({ LEC: "FALL_L03", TUT: "FALL_T01" });
+  });
+
+  it("still opens links written before the separator change", () => {
+    const restored = decodeState(
+      { s: "ALPHA1000-L1-000000-ffffff_BETA2000-L2-zzz-ffffff" },
+      FIXTURES,
+    );
+
+    expect(restored.selections.map((s) => s.code)).toEqual(["ALPHA1000", "BETA2000"]);
+    expect(restored.selections[0]?.picks).toEqual({ LEC: "FALL_L01", TUT: "FALL_T01" });
+    expect(restored.selections[0]?.bg).toBe("#000000");
+  });
+
+  it("drops unknown courses and falls back to the first section for unknown ids", () => {
+    const restored = decodeState(
+      { s: "ZZZ9999-FALL_L01-000000-ffffff~ALPHA1000-NOPE-zzz-ffffff" },
+      FIXTURES,
+    );
+
+    expect(restored.selections.map((s) => s.code)).toEqual(["ALPHA1000"]);
+    expect(restored.selections[0]?.picks).toEqual({ LEC: "FALL_L01", TUT: "FALL_T01" });
+    expect(restored.selections[0]?.bg).toBe(PRESETS[0]?.bg);
+    expect(restored.selections[0]?.fg).toBe(PRESETS[0]?.fg);
   });
 
   it("writes nothing to the link for an empty timetable", () => {

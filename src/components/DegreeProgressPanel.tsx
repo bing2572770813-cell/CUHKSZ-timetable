@@ -1,3 +1,4 @@
+import { ChevronDown, ChevronUp } from "lucide-react";
 import React, { useEffect, useMemo, useState } from "react";
 import {
   DEMO_PROGRESS_PRESET,
@@ -38,6 +39,17 @@ const FALLBACK_MINOR: ProgramPlan = MINOR_PLANS[0] ?? {
   courses: [],
 };
 
+/**
+ * Most generated plans are skeletons built from a PDF (single "待補充課程模組", one TODO-* course),
+ * so choosing them can only ever show 0 credits. They stay in the module but out of the picker.
+ */
+function isCompletePlan(plan: ProgramPlan): boolean {
+  return !plan.courses.some((course) => course.code.startsWith("TODO-"));
+}
+
+const LISTED_MAJORS = MAJOR_PLANS.filter(isCompletePlan);
+const LISTED_MINORS = MINOR_PLANS.filter(isCompletePlan);
+
 export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
   plannedCourseCodes = [],
 }) => {
@@ -64,6 +76,8 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
     };
   });
 
+  const [moduleOpen, setModuleOpen] = useState<Record<string, boolean>>({});
+
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
@@ -73,12 +87,12 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
   }, [state]);
 
   const majorPlan: ProgramPlan = useMemo(
-    () => MAJOR_PLANS.find((p) => p.id === state.majorId) ?? FALLBACK_MAJOR,
+    () => LISTED_MAJORS.find((p) => p.id === state.majorId) ?? LISTED_MAJORS[0] ?? FALLBACK_MAJOR,
     [state.majorId],
   );
 
   const minorPlan: ProgramPlan = useMemo(
-    () => MINOR_PLANS.find((p) => p.id === state.minorId) ?? FALLBACK_MINOR,
+    () => LISTED_MINORS.find((p) => p.id === state.minorId) ?? LISTED_MINORS[0] ?? FALLBACK_MINOR,
     [state.minorId],
   );
 
@@ -114,17 +128,11 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
       majorPlan.schemeCreditsRequired + minorPlan.schemeCreditsRequired,
     );
     const remainingCredits = Math.max(0, totalTarget - completedCredits);
-    const remainingAfterPlanned = Math.max(
-      0,
-      totalTarget - completedCredits - plannedCredits,
-    );
+    const remainingAfterPlanned = Math.max(0, totalTarget - completedCredits - plannedCredits);
     const estimatedRemainingCourses = Math.ceil(remainingCredits / 3);
 
     const completedPct = Math.min(100, (completedCredits / totalTarget) * 100);
-    const plannedPct = Math.min(
-      100 - completedPct,
-      (plannedCredits / totalTarget) * 100,
-    );
+    const plannedPct = Math.min(100 - completedPct, (plannedCredits / totalTarget) * 100);
 
     return {
       completedCredits,
@@ -191,11 +199,11 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
           <label className="flex flex-col gap-1 text-sm">
             <span className="font-medium text-slate-700">主修方案 Major Programme</span>
             <select
-              value={state.majorId}
+              value={majorPlan.id}
               onChange={(e) => setState((prev) => ({ ...prev, majorId: e.target.value }))}
               className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800"
             >
-              {MAJOR_PLANS.map((m) => (
+              {LISTED_MAJORS.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.name}
                 </option>
@@ -206,11 +214,11 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
           <label className="flex flex-col gap-1 text-sm">
             <span className="font-medium text-slate-700">副修方案 Minor Programme（可選）</span>
             <select
-              value={state.minorId}
+              value={minorPlan.id}
               onChange={(e) => setState((prev) => ({ ...prev, minorId: e.target.value }))}
               className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800"
             >
-              {MINOR_PLANS.map((m) => (
+              {LISTED_MINORS.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.name}
                 </option>
@@ -278,96 +286,124 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
           </span>
           <span>加入本學期課表後仍差：{summary.remainingAfterPlanned} 學分</span>
         </div>
+
+        {summary.plannedCredits === 0 && plannedCourseCodes.length > 0 && (
+          <p className="text-[11px] text-slate-500">
+            當前課表沒有本方案列出的課程，所以「本學期擬選」為 0 學分。
+          </p>
+        )}
+
+        <p className="text-[11px] text-slate-500">
+          依所選培養方案估算，只統計方案內列出的課程，並非學校官方學位審核結果。
+        </p>
       </div>
 
-      {/* 分模块进度与课程清单 */}
+      {/* 分模块进度与课程清单：已修满的模块默认收起（渐进式披露） */}
       <div className="space-y-4">
-        {moduleStats.map((mod) => (
-          <div key={mod.id} className="rounded-lg border border-slate-200 p-4">
-            <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-semibold text-slate-800">{mod.label}</h3>
-                <p className="text-xs text-slate-500">
-                  已修 {mod.doneCredits} / {mod.requiredCredits} 學分
-                  {mod.planCredits > 0 ? ` · 擬選 +${mod.planCredits} 學分` : ""}
-                </p>
-                {mod.ruleHint && (
-                  <p className="mt-0.5 text-[11px] text-slate-500">規則提示：{mod.ruleHint}</p>
-                )}
-              </div>
+        {moduleStats.map((mod) => {
+          const open = moduleOpen[mod.id] ?? mod.needCredits > 0;
+          return (
+            <div key={mod.id} className="rounded-lg border border-slate-200 p-4">
+              <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-800">{mod.label}</h3>
+                  <p className="text-xs text-slate-500">
+                    已修 {mod.doneCredits} / {mod.requiredCredits} 學分
+                    {mod.planCredits > 0 ? ` · 擬選 +${mod.planCredits} 學分` : ""}
+                  </p>
+                  {mod.ruleHint && (
+                    <p className="mt-0.5 text-[11px] text-slate-500">規則提示：{mod.ruleHint}</p>
+                  )}
+                </div>
 
-              <span
-                className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                  mod.needCredits === 0
-                    ? "bg-emerald-50 text-emerald-700"
-                    : "bg-amber-50 text-amber-800"
-                }`}
-              >
-                {mod.needCredits === 0
-                  ? "已達學分要求"
-                  : `還差 ${mod.needCredits} 學分（約 ${mod.needCourses} 門課）`}
-              </span>
-            </div>
-
-            <div className="mb-3 flex h-2 w-full overflow-hidden rounded-full bg-slate-100">
-              <div
-                className="bg-indigo-600 transition-all duration-300"
-                style={{ width: `${mod.donePct}%` }}
-              />
-              <div
-                className="bg-amber-400 transition-all duration-300"
-                style={{ width: `${mod.planPct}%` }}
-              />
-            </div>
-
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {mod.courses.map((course) => {
-                const upper = course.code.toUpperCase();
-                const isDone = completedSet.has(upper);
-                const isPlanned = !isDone && plannedSet.has(upper);
-
-                return (
-                  <button
-                    key={course.code}
-                    type="button"
-                    onClick={() => toggleCourseCompleted(course.code)}
-                    className={`flex items-center justify-between rounded-lg border px-3 py-2 text-left text-xs transition ${
-                      isDone
-                        ? "border-indigo-200 bg-indigo-50/70 text-indigo-950"
-                        : isPlanned
-                        ? "border-amber-200 bg-amber-50/70 text-amber-950"
-                        : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                <div className="flex items-start gap-1.5">
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                      mod.needCredits === 0
+                        ? "bg-emerald-50 text-emerald-700"
+                        : "bg-amber-50 text-amber-800"
                     }`}
                   >
-                    <div className="min-w-0 pr-2">
-                      <div className="font-semibold">
-                        {course.code}{" "}
-                        <span className="font-normal text-slate-600">· {course.credits} 學分</span>
-                      </div>
-                      <div className="truncate text-[11px] text-slate-700">{course.nameZh}</div>
-                      <div className="truncate text-[10px] text-slate-500">
-                        {course.nameEn}
-                        {course.note ? `（${course.note}）` : ""}
-                      </div>
-                    </div>
-
-                    <span
-                      className={`shrink-0 rounded px-2 py-0.5 text-[11px] font-medium ${
-                        isDone
-                          ? "bg-indigo-600 text-white"
-                          : isPlanned
-                          ? "bg-amber-400 text-slate-950"
-                          : "bg-slate-100 text-slate-600"
-                      }`}
-                    >
-                      {isDone ? "已修" : isPlanned ? "擬選" : "未修"}
-                    </span>
+                    {mod.needCredits === 0
+                      ? "已達學分要求"
+                      : `還差 ${mod.needCredits} 學分（約 ${mod.needCourses} 門課）`}
+                  </span>
+                  <button
+                    type="button"
+                    aria-expanded={open}
+                    aria-label={`${open ? "收起" : "展開"}${mod.label}`}
+                    onClick={() => setModuleOpen((prev) => ({ ...prev, [mod.id]: !open }))}
+                    className="grid size-6 cursor-pointer place-items-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                  >
+                    {open ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
                   </button>
-                );
-              })}
+                </div>
+              </div>
+
+              <div className="mb-3 flex h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                <div
+                  className="bg-indigo-600 transition-all duration-300"
+                  style={{ width: `${mod.donePct}%` }}
+                />
+                <div
+                  className="bg-amber-400 transition-all duration-300"
+                  style={{ width: `${mod.planPct}%` }}
+                />
+              </div>
+
+              {open && (
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {mod.courses.map((course) => {
+                    const upper = course.code.toUpperCase();
+                    const isDone = completedSet.has(upper);
+                    const isPlanned = !isDone && plannedSet.has(upper);
+
+                    return (
+                      <button
+                        key={course.code}
+                        type="button"
+                        onClick={() => toggleCourseCompleted(course.code)}
+                        className={`flex items-center justify-between rounded-lg border px-3 py-2 text-left text-xs transition ${
+                          isDone
+                            ? "border-indigo-200 bg-indigo-50/70 text-indigo-950"
+                            : isPlanned
+                              ? "border-amber-200 bg-amber-50/70 text-amber-950"
+                              : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                        }`}
+                      >
+                        <div className="min-w-0 pr-2">
+                          <div className="font-semibold">
+                            {course.code}{" "}
+                            <span className="font-normal text-slate-600">
+                              · {course.credits} 學分
+                            </span>
+                          </div>
+                          <div className="truncate text-[11px] text-slate-700">{course.nameZh}</div>
+                          <div className="truncate text-[10px] text-slate-500">
+                            {course.nameEn}
+                            {course.note ? `（${course.note}）` : ""}
+                          </div>
+                        </div>
+
+                        <span
+                          className={`shrink-0 rounded px-2 py-0.5 text-[11px] font-medium ${
+                            isDone
+                              ? "bg-indigo-600 text-white"
+                              : isPlanned
+                                ? "bg-amber-400 text-slate-950"
+                                : "bg-slate-100 text-slate-600"
+                          }`}
+                        >
+                          {isDone ? "已修" : isPlanned ? "擬選" : "未修"}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );

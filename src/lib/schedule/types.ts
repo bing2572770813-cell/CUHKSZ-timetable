@@ -1,5 +1,3 @@
-import { isMarkedAsUntransferable } from "node:worker_threads";
-
 export type SectionType = "LEC" | "TUT" | "LAB" | "THE" | "SEM";
 
 export const SECTION_TYPES: readonly SectionType[] = ["LEC", "TUT", "LAB", "THE", "SEM"];
@@ -15,8 +13,12 @@ export interface Meeting {
   location: string;
 }
 
+export type Term = "FALL" | "SPRING";
+export type TermFilter = "ALL" | Term;
+
 export interface Section {
   id: string;
+  term: Term;
   type: SectionType;
   label: string;
   instructor: string;
@@ -30,6 +32,8 @@ export interface Course {
   language: string;
   quota: number;
   school: string;
+  level: "UG" | "PG";
+  terms: Term[];
   prerequisites: string[];
   exclusions: string[];
   note: string;
@@ -63,31 +67,4 @@ export interface Block {
   instructor: string;
   bg: string;
   fg: string;
-}
-
-export type Term = "FALL" | "SPRING";
-export type TermFilter = "ALL" | Term;
-
-export interface Section {
-  id: string;
-  term: Term;
-  type: SectionType;
-  label: string;
-  instructor: string;
-  meetings: Meeting[];
-}
-
-export interface Course {
-  code: string;
-  name: string;
-  credits: number;
-  language: string;
-  quota: number;
-  school: string;
-  level: "UG" | "PG";
-  terms: Term[];
-  prerequisites: string[];
-  exclusions: string[];
-  note: string;
-  sections: Section[];
 }

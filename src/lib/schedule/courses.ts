@@ -1,3 +1,4 @@
+import { applyCuratedRelations } from "./relations";
 import { fromInputTime } from "./time";
 import type { Course, Meeting } from "./types";
 
@@ -32245,3 +32246,6 @@ export const COURSES: readonly Course[] = [
 
 /** Courses loaded by the "example timetable" button: one time clash and one exclusion pair. */
 export const EXAMPLE_CODES: readonly string[] = ["STA2001", "CSS3310", "ECO2121"];
+
+// The catalogue dump carries no exclusion columns; merge the hand-curated pairs on load.
+applyCuratedRelations(COURSES);
