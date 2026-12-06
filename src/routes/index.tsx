@@ -337,9 +337,20 @@ function Index() {
       </main>
 
       <footer className="border-t border-border bg-card/70">
-        <div className="mx-auto w-full max-w-[1500px] px-3.5 py-4 text-sm sm:px-4">
-          <p className="font-display font-semibold">{CREDIT}</p>
-          <p className="mt-1 text-xs text-muted-foreground">
+        <div className="mx-auto grid w-full max-w-[1500px] gap-2.5 px-3.5 py-4 text-sm sm:px-4">
+          <div>
+            <p className="font-display font-semibold">{CREDIT}</p>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              主办单位 | 香港中文大学（深圳）人文社科学院跨文化交流学科部
+            </p>
+          </div>
+          <div className="text-xs text-muted-foreground">
+            <p className="font-medium">2026 AI Vibe Coding Competition</p>
+            <p>Presented by the Division of Intercultural Communication</p>
+            <p>School of Humanities and Social Science</p>
+            <p>The Chinese University of Hong Kong, Shenzhen</p>
+          </div>
+          <p className="text-xs text-muted-foreground">
             课程与开课信息抓取自教务系统，部分班别缺少上课时间；互斥与先修关系为手工补充。实际开课与时间请以学校教务系统为准，本页未使用任何学校官方标识。
           </p>
         </div>
