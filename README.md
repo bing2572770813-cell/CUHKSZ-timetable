@@ -12,7 +12,7 @@ The Chinese University of Hong Kong, Shenzhen
 
 **An integrated course planning and academic progress tracking tool for CUHK-Shenzhen students.**
 
-[Live Demo](https://cuhksz-timetable.vercel.app/) | [Self-hosted Server（自建伺服器）](http://43.129.234.187/) | [GitHub Repository](https://github.com/NigelKongLimbusCompany/CUHKSZ-timetable)
+[Live Demo](https://cuhksz-timetable.vercel.app/) | [Self-hosted Server（自建伺服器）](http://43.129.234.187/) | [GitHub Repository](https://github.com/bing2572770813-cell/CUHKSZ-timetable)
 
 ---
 
@@ -418,7 +418,7 @@ Make sure Node.js is installed. The repository ships both `bun.lock` and `packag
 
 ```bash
 
-git clone https://github.com/NigelKongLimbusCompany/CUHKSZ-timetable.git
+git clone https://github.com/bing2572770813-cell/CUHKSZ-timetable.git
 
 cd CUHKSZ-timetable
 
@@ -428,74 +428,11 @@ bun run dev
 
 ```
 
-## 10. Server & Deployment（伺服器与部署）
+## 10. Deployment
 
-公网入口（HTTP 80），可直接复制打开 / Public entry:
-
-```text
-http://43.129.234.187/
-```
-
-服务器与运行方式 / Host & runtime:
-
-```text
-主机      香港轻量服务器（免备案，大陆与深圳可直连）
-接入      80 端口 → 反向代理 → http://127.0.0.1:3000（3000 不对外）
-部署形态  源码上传到服务器上的应用目录，由开发服务器直出页面
-启动命令  npx vite --host 0.0.0.0 --port 3000
-```
-
-实测（2026-12-06，匿名探测）/ Verified with anonymous probes:
-
-```text
-GET /                200  反向代理转发的 TanStack Start 页面，Cache-Control: no-cache
-GET /@vite/client    200  Vite 开发客户端
-GET /src/**.tsx      200  源码直出（开发模式，改完刷新即生效）
-TCP 3000             不对外，只能经反代访问
-TCP 443              端口有服务，但用 IP 直连 TLS 握手被拒；公开入口走 HTTP
-```
-
-为什么不用 `.output` 或 `vite preview`（踩过的坑，别再走一遍）：
-
-```text
-node .output/server/index.mjs      → 默认产物是 cloudflare-module，不是 Node 服务；
-                                     当时容器里也没有 package.json，npm 直接 ENOENT
-npx vite preview                   → 去找 dist/server/server.js，TanStack Start 不产出该文件
-npx vite --host 0.0.0.0 --port 3000   ← 当前可用：开发模式直出
-```
-
-更稳的跑法（可选，产物不暴露源码）/ Production-style run:
+演示入口：<https://cuhksz-timetable.vercel.app/> · <http://43.129.234.187/>（香港轻量服务器，反向代理到本机 3000，跑 Vite 开发服务器，仅作演示）。
 
 ```bash
-NITRO_PRESET=node-server bun run build    # 产物：.output/server/index.mjs（preset: node-server）
-PORT=3000 node .output/server/index.mjs   # SSR 生产模式
+bun run build                              # 构建 → .output（nitro / Cloudflare Workers 预设）
+npx wrangler --cwd .output/server deploy   # 部署到 Cloudflare Workers
 ```
-
-两种模式实测：开发模式下 `/src/**/*.tsx` 与 `/@vite/client` 都返回 200（源码直出）；node-server 产物对这两个路径返回 404，分享链接照常可用，页面体积也从 2.4 MB 降到 22 KB。
-
-更新网站（覆盖源码 + 重启，约 1 分钟）：
-
-```text
-1. 本地把最新源码压成 zip（不要带 node_modules）
-2. 覆盖服务器应用目录里的旧源码，保留 node_modules，上传并解压
-3. 在面板里重启对应的 Node.js 运行环境
-```
-
-同一个技术栈在本地起服务 / Run the same stack locally:
-
-```bash
-bun install
-bun run dev --host 0.0.0.0 --port 8080        # 本地开发，默认 8080
-bun run build                                 # 生产构建 → .output（nitro cloudflare-module 预设）
-npx wrangler --cwd .output/server dev         # 预览构建产物
-npx wrangler --cwd .output/server deploy      # 部署到 Cloudflare Workers
-```
-
-上线后自查 / Post-deploy check:
-
-```bash
-curl -sI http://43.129.234.187/ | head -5
-curl -s  http://43.129.234.187/ | grep -o '<title>[^<]*</title>'
-```
-
-这个入口跑的是开发模式（源码直出、无缓存），适合演示与联调；服务器上那份源码早于本仓库工作区（缺 `blocksForTerm`、`termLabel`、`hasSelections`），更新前观众看到的是旧版。对外正式分发请用构建产物或上方的 Vercel / Cloudflare 入口。
