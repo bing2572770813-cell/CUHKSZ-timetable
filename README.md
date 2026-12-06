@@ -164,25 +164,6 @@ AI 工具主要用于辅助项目初始化、前端页面搭建及代码开发�
 
 在开发过程中，项目成员根据实际需求对 AI 生成的内容进行检查、调整和完善，并对课程搜索、排课逻辑、时间冲突检测和学业进度计算等功能进行测试。
 
-**AI 协作日志（公开可查看，无需登录）：**
-
-- Gemini 协作日志（完整版，2026-12-06 22:58 快照，184 轮对话）：https://share.gemini.google/4glnAz5T8qxM
-- Gemini 协作日志（早期快照，2026-12-06 20:13，177 轮对话）：https://share.gemini.google/sjpOY5CyxlfT
-
-上述两条链接是**同一段 Gemini 对话**（标题「Lovable程序运行指南」）的两次分享，184 轮那份为准。提交材料另附离线留档包 `ai-collab-logs-2026-12-06.zip`，双击 `index.html` 即可不联网翻阅全部 184 轮：
-
-```text
-ai-collab-logs-2026-12-06.zip
-├─ index.html                  单文件阅读器（左侧目录、全文检索）
-├─ 协作日志全文.txt              纯文本全文（184 轮，可 grep）
-├─ 摘要.md                     分阶段摘要、未闭环事项、与仓库的对照
-├─ logs/gemini-184.{md,json}   结构化逐轮数据（问答配对）
-├─ logs/gemini-177.{md,json}   20:13 早期快照，仅作对照
-└─ evidence/                  分享页原始渲染文本与 HTTP 响应日志
-```
-
-两条链接之外的材料无法公开读取，因此不作为证据：Lovable 项目链接在未登录访问时返回 403/401，页面只显示登录提示；Google AI Mode 分享页在自动化环境下会被重定向到反爬校验页。
-
 AI 工具提高了开发效率，但最终的功能设计、需求判断、代码调整和产品测试仍由项目成员负责。
 
 ## 6. 用户反馈与改进（User Feedback & Improvements）
@@ -369,25 +350,6 @@ These tools supported the initial project setup, frontend development, and code 
 
 Team members reviewed and modified AI-generated code according to the actual project requirements and tested key functions, including course search, timetable scheduling, conflict detection, and academic progress calculations.
 
-**AI collaboration logs (publicly viewable, no login required):**
-
-- Gemini collaboration log (full version, 2026-12-06 22:58 snapshot, 184 turns): https://share.gemini.google/4glnAz5T8qxM
-- Gemini collaboration log (earlier snapshot, 2026-12-06 20:13, 177 turns): https://share.gemini.google/sjpOY5CyxlfT
-
-Both links are two snapshots of the **same Gemini conversation** ("Lovable程序运行指南"); the 184-turn one is authoritative. The submission also ships an offline bundle, `ai-collab-logs-2026-12-06.zip`: open `index.html` to read all 184 turns without a network connection.
-
-```text
-ai-collab-logs-2026-12-06.zip
-├─ index.html                  single-file reader (outline + full-text search)
-├─ 协作日志全文.txt              plain-text transcript (184 turns, greppable)
-├─ 摘要.md                     phase summary, open items, repo cross-check
-├─ logs/gemini-184.{md,json}   structured turn-by-turn data
-├─ logs/gemini-177.{md,json}   earlier 20:13 snapshot, for comparison only
-└─ evidence/                  raw rendered share pages and HTTP response logs
-```
-
-Two further links could not be read publicly and are therefore not cited as evidence: the Lovable project link returns 403/401 when not logged in and shows only a login prompt, and the Google AI Mode share page redirects automated visitors to an anti-bot check.
-
 AI tools improved development efficiency, while project members remained responsible for product decisions, implementation adjustments, and functional validation.
 
 ## 6. User Feedback & Improvements
@@ -477,18 +439,16 @@ http://43.129.234.187/
 服务器与运行方式 / Host & runtime:
 
 ```text
-主机      腾讯云轻量应用服务器 · 中国香港（免备案，大陆与深圳可直连）
-系统      Ubuntu（SSH 用户 ubuntu）+ 1Panel 2.0.15
-接入      80 端口 → OpenResty 反向代理 → http://127.0.0.1:3000（3000 不对外）
-应用目录  /home/myweb（放源码，不是 .output）
-运行环境  1Panel「运行环境 → Node.js」，环境名 timetable
+主机      香港轻量服务器（免备案，大陆与深圳可直连）
+接入      80 端口 → 反向代理 → http://127.0.0.1:3000（3000 不对外）
+部署形态  源码上传到服务器上的应用目录，由开发服务器直出页面
 启动命令  npx vite --host 0.0.0.0 --port 3000
 ```
 
 实测（2026-12-06，匿名探测）/ Verified with anonymous probes:
 
 ```text
-GET /                200  openresty 转发的 TanStack Start 页面，Cache-Control: no-cache
+GET /                200  反向代理转发的 TanStack Start 页面，Cache-Control: no-cache
 GET /@vite/client    200  Vite 开发客户端
 GET /src/**.tsx      200  源码直出（开发模式，改完刷新即生效）
 TCP 3000             不对外，只能经反代访问
@@ -517,8 +477,8 @@ PORT=3000 node .output/server/index.mjs   # SSR 生产模式
 
 ```text
 1. 本地把最新源码压成 zip（不要带 node_modules）
-2. 1Panel → 系统 → 文件 → /home/myweb：删旧源码、保留 node_modules，上传并解压
-3. 网站 → 运行环境 → Node.js → timetable → 重启
+2. 覆盖服务器应用目录里的旧源码，保留 node_modules，上传并解压
+3. 在面板里重启对应的 Node.js 运行环境
 ```
 
 同一个技术栈在本地起服务 / Run the same stack locally:
@@ -538,4 +498,4 @@ curl -sI http://43.129.234.187/ | head -5
 curl -s  http://43.129.234.187/ | grep -o '<title>[^<]*</title>'
 ```
 
-这个入口跑的是开发模式（源码直出、无缓存），适合演示与联调；它当前那份源码来自 `/home/myweb`，早于本仓库工作区（缺 `blocksForTerm`、`termLabel`、`hasSelections`），更新前观众看到的是旧版。1Panel 的面板地址与凭据只留在本机，仓库里不记录；对外正式分发请用构建产物或上方的 Vercel / Cloudflare 入口。
+这个入口跑的是开发模式（源码直出、无缓存），适合演示与联调；服务器上那份源码早于本仓库工作区（缺 `blocksForTerm`、`termLabel`、`hasSelections`），更新前观众看到的是旧版。对外正式分发请用构建产物或上方的 Vercel / Cloudflare 入口。
