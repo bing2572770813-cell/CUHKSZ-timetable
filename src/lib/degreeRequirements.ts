@@ -26,6 +26,8 @@ export interface ProgramPlan {
   type: "major" | "minor";
   schemeCreditsRequired: number;
   universityTotalReference?: number;
+  /** 由 PDF 文件名生成的骨架方案：只有占位课程，不能参与修读进度计算，也不出现在选择器里。 */
+  placeholder?: boolean;
   modules: ModuleRule[];
   courses: CourseRequirementItem[];
 }

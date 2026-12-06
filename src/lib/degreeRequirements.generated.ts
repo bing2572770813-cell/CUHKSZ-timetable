@@ -5,6 +5,7 @@ export const GENERATED_MAJOR_PLANS: ProgramPlan[] = [
     "id": "artificial-intelligence-and-mathematical-science-1",
     "name": "artificial intelligence and mathematical sciences double major programme 2026-27 and thereafter senate 20260410",
     "type": "major",
+    "placeholder": true,
     "schemeCreditsRequired": 70,
     "modules": [
       {
@@ -30,6 +31,7 @@ export const GENERATED_MAJOR_PLANS: ProgramPlan[] = [
     "id": "mathematics-and-applied-mathematics-joint-progra-3",
     "name": "mathematics and applied mathematics joint programme 2026-27 and thereafter senate 20260410 0",
     "type": "major",
+    "placeholder": true,
     "schemeCreditsRequired": 70,
     "modules": [
       {
@@ -55,6 +57,7 @@ export const GENERATED_MAJOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-apsy-2025-26-and-thereafter-3rd-202-19",
     "name": "Study Scheme - APSY 2025-26 and thereafter 3rd(2025) 20250714",
     "type": "major",
+    "placeholder": true,
     "schemeCreditsRequired": 70,
     "modules": [
       {
@@ -80,6 +83,7 @@ export const GENERATED_MAJOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-bim-2021-22-and-thereafter-circular-20",
     "name": "Study Scheme - BIM 2021-22 and thereafter Circular (AB2024 C036)",
     "type": "major",
+    "placeholder": true,
     "schemeCreditsRequired": 70,
     "modules": [
       {
@@ -105,6 +109,7 @@ export const GENERATED_MAJOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-bio-2023-24-and-thereafter-1st-2026-21",
     "name": "Study Scheme - BIO 2023-24 and thereafter 1st(2026) 260121 2",
     "type": "major",
+    "placeholder": true,
     "schemeCreditsRequired": 70,
     "modules": [
       {
@@ -130,6 +135,7 @@ export const GENERATED_MAJOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-bme-2023-24-and-thereafter-1st-2026-22",
     "name": "Study Scheme - BME 2023-24 and thereafter 1st(2026) 260121",
     "type": "major",
+    "placeholder": true,
     "schemeCreditsRequired": 70,
     "modules": [
       {
@@ -155,6 +161,7 @@ export const GENERATED_MAJOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-eie-2020-21-and-2021-22-3rd-2025-20-23",
     "name": "Study Scheme - EIE 2020-21 and 2021-22 3rd(2025) 20250714",
     "type": "major",
+    "placeholder": true,
     "schemeCreditsRequired": 70,
     "modules": [
       {
@@ -180,6 +187,7 @@ export const GENERATED_MAJOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-english-studies-2025-26-and-thereaf-25",
     "name": "Study Scheme - English Studies 2025-26 and thereafter 3rd(2025) 20250714",
     "type": "major",
+    "placeholder": true,
     "schemeCreditsRequired": 70,
     "modules": [
       {
@@ -205,6 +213,7 @@ export const GENERATED_MAJOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-mse-2024-25-and-thereafter-circular-31",
     "name": "Study Scheme - MSE 2024-25 and thereafter Circular(AB2025 C047)",
     "type": "major",
+    "placeholder": true,
     "schemeCreditsRequired": 70,
     "modules": [
       {
@@ -230,6 +239,7 @@ export const GENERATED_MAJOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-phm-2023-24-and-thereafter-circular-32",
     "name": "Study Scheme - PHM 2023-24 and thereafter Circular(AB2025 C047)",
     "type": "major",
+    "placeholder": true,
     "schemeCreditsRequired": 70,
     "modules": [
       {
@@ -255,6 +265,7 @@ export const GENERATED_MAJOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-tra-2022-23-and-thereafter-3rd-2025-33",
     "name": "Study Scheme - TRA 2022-23 and thereafter 3rd(2025) 20250714",
     "type": "major",
+    "placeholder": true,
     "schemeCreditsRequired": 70,
     "modules": [
       {
@@ -280,6 +291,7 @@ export const GENERATED_MAJOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-um-2025-26-and-thereafter-3rd-2025--34",
     "name": "Study Scheme - UM 2025-26 and thereafter 3rd(2025) 20250714",
     "type": "major",
+    "placeholder": true,
     "schemeCreditsRequired": 70,
     "modules": [
       {
@@ -305,6 +317,7 @@ export const GENERATED_MAJOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-iogg-2025-26-and-thereafter-3rd-202-35",
     "name": "Study Scheme  IOGG  2025-26 and thereafter 3rd(2025) 20250714",
     "type": "major",
+    "placeholder": true,
     "schemeCreditsRequired": 70,
     "modules": [
       {
@@ -330,6 +343,7 @@ export const GENERATED_MAJOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-acct-2026-27-and-thereafter-1st2026-39",
     "name": "study scheme - acct 2026-27 and thereafter 1st2026 260121",
     "type": "major",
+    "placeholder": true,
     "schemeCreditsRequired": 70,
     "modules": [
       {
@@ -355,6 +369,7 @@ export const GENERATED_MAJOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-ai-2025-26-and-thereafter-3rd2026-2-40",
     "name": "study scheme - ai 2025-26 and thereafter 3rd2026 20260720",
     "type": "major",
+    "placeholder": true,
     "schemeCreditsRequired": 70,
     "modules": [
       {
@@ -380,6 +395,7 @@ export const GENERATED_MAJOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-bma-2026-27-and-thereafter-1st2026--41",
     "name": "study scheme - bma 2026-27 and thereafter 1st2026 260121",
     "type": "major",
+    "placeholder": true,
     "schemeCreditsRequired": 70,
     "modules": [
       {
@@ -405,6 +421,7 @@ export const GENERATED_MAJOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-chemistry-2026-27-and-thereafter-3r-42",
     "name": "study scheme - chemistry 2026-27 and thereafter 3rd2026 20260720",
     "type": "major",
+    "placeholder": true,
     "schemeCreditsRequired": 70,
     "modules": [
       {
@@ -430,6 +447,7 @@ export const GENERATED_MAJOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-cse-2026-27-and-thereafter-3rd2026--43",
     "name": "study scheme - cse 2026-27 and thereafter 3rd2026 20260720",
     "type": "major",
+    "placeholder": true,
     "schemeCreditsRequired": 70,
     "modules": [
       {
@@ -455,6 +473,7 @@ export const GENERATED_MAJOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-dsbdt-2026-27-and-thereafter-3rd202-44",
     "name": "study scheme - dsbdt 2026-27 and thereafter 3rd2026 20260720",
     "type": "major",
+    "placeholder": true,
     "schemeCreditsRequired": 70,
     "modules": [
       {
@@ -480,6 +499,7 @@ export const GENERATED_MAJOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-ece-2025-26-and-thereafter-3rd2026--45",
     "name": "study scheme - ece 2025-26 and thereafter 3rd2026 20260720",
     "type": "major",
+    "placeholder": true,
     "schemeCreditsRequired": 70,
     "modules": [
       {
@@ -505,6 +525,7 @@ export const GENERATED_MAJOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-eco-mat-double-major-programme-2026-46",
     "name": "study scheme - eco mat double major programme 2026-27 and thereafter senate 20260603",
     "type": "major",
+    "placeholder": true,
     "schemeCreditsRequired": 70,
     "modules": [
       {
@@ -530,6 +551,7 @@ export const GENERATED_MAJOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-eco-phy-double-major-programme-2026-47",
     "name": "study scheme - eco phy double major programme 2026-27 and thereafter senate 20260603",
     "type": "major",
+    "placeholder": true,
     "schemeCreditsRequired": 70,
     "modules": [
       {
@@ -555,6 +577,7 @@ export const GENERATED_MAJOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-econ-2026-27-and-thereafter-1st2026-48",
     "name": "study scheme - econ 2026-27 and thereafter 1st2026 260121",
     "type": "major",
+    "placeholder": true,
     "schemeCreditsRequired": 70,
     "modules": [
       {
@@ -580,6 +603,7 @@ export const GENERATED_MAJOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-ener-2025-26-and-thereafter-3rd2026-49",
     "name": "study scheme - ener 2025-26 and thereafter 3rd2026 20260720",
     "type": "major",
+    "placeholder": true,
     "schemeCreditsRequired": 70,
     "modules": [
       {
@@ -605,6 +629,7 @@ export const GENERATED_MAJOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-fe-2026-27-and-thereafter-circular--50",
     "name": "study scheme - fe 2026-27 and thereafter circular ab2026 c014",
     "type": "major",
+    "placeholder": true,
     "schemeCreditsRequired": 70,
     "modules": [
       {
@@ -630,6 +655,7 @@ export const GENERATED_MAJOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-fin-mat-double-major-programme-2026-51",
     "name": "study scheme - fin mat double major programme 2026-27 and thereafter senate 20260603 0",
     "type": "major",
+    "placeholder": true,
     "schemeCreditsRequired": 70,
     "modules": [
       {
@@ -655,6 +681,7 @@ export const GENERATED_MAJOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-fin-phy-double-major-programme-2026-52",
     "name": "study scheme - fin phy double major programme 2026-27 and thereafter senate 20260603",
     "type": "major",
+    "placeholder": true,
     "schemeCreditsRequired": 70,
     "modules": [
       {
@@ -680,6 +707,7 @@ export const GENERATED_MAJOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-fina-2026-27-and-thereafter-1st2026-53",
     "name": "study scheme - fina 2026-27 and thereafter 1st2026 260121",
     "type": "major",
+    "placeholder": true,
     "schemeCreditsRequired": 70,
     "modules": [
       {
@@ -705,6 +733,7 @@ export const GENERATED_MAJOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-gbs-2026-27-and-thereafter-1st2027--54",
     "name": "study scheme - gbs 2026-27 and thereafter 1st2027 260121",
     "type": "major",
+    "placeholder": true,
     "schemeCreditsRequired": 70,
     "modules": [
       {
@@ -730,6 +759,7 @@ export const GENERATED_MAJOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-mat-eco-double-major-programme-2026-55",
     "name": "study scheme - mat eco double major programme 2026-27 and thereafter senate 20260603",
     "type": "major",
+    "placeholder": true,
     "schemeCreditsRequired": 70,
     "modules": [
       {
@@ -755,6 +785,7 @@ export const GENERATED_MAJOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-mat-fin-double-major-programme-2026-56",
     "name": "study scheme - mat fin double major programme 2026-27 and thereafter senate 20260603",
     "type": "major",
+    "placeholder": true,
     "schemeCreditsRequired": 70,
     "modules": [
       {
@@ -780,6 +811,7 @@ export const GENERATED_MAJOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-math-2025-26-and-thereafter-3rd2026-57",
     "name": "study scheme - math 2025-26 and thereafter 3rd2026 20260720",
     "type": "major",
+    "placeholder": true,
     "schemeCreditsRequired": 70,
     "modules": [
       {
@@ -805,6 +837,7 @@ export const GENERATED_MAJOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-mktg-2026-27-and-thereafter-3rd2026-58",
     "name": "study scheme - mktg 2026-27 and thereafter 3rd2026 20260720",
     "type": "major",
+    "placeholder": true,
     "schemeCreditsRequired": 70,
     "modules": [
       {
@@ -830,6 +863,7 @@ export const GENERATED_MAJOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-music-composition-and-theory-2026-2-59",
     "name": "study scheme - music composition and theory 2026-27 and thereafter 3rd2026 20260720",
     "type": "major",
+    "placeholder": true,
     "schemeCreditsRequired": 70,
     "modules": [
       {
@@ -855,6 +889,7 @@ export const GENERATED_MAJOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-music-performance-2026-27-and-there-60",
     "name": "study scheme - music performance 2026-27 and thereafter 3rd2026 20260720",
     "type": "major",
+    "placeholder": true,
     "schemeCreditsRequired": 70,
     "modules": [
       {
@@ -880,6 +915,7 @@ export const GENERATED_MAJOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-musicology-2026-27-and-thereafter-3-61",
     "name": "study scheme - musicology 2026-27 and thereafter 3rd2026 20260720",
     "type": "major",
+    "placeholder": true,
     "schemeCreditsRequired": 70,
     "modules": [
       {
@@ -905,6 +941,7 @@ export const GENERATED_MAJOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-phy-2025-26-and-thereafter-3rd2026--62",
     "name": "study scheme - phy 2025-26 and thereafter 3rd2026 20260720",
     "type": "major",
+    "placeholder": true,
     "schemeCreditsRequired": 70,
     "modules": [
       {
@@ -930,6 +967,7 @@ export const GENERATED_MAJOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-phy-eco-double-major-programme-2026-63",
     "name": "study scheme - phy eco double major programme 2026-27 and thereafter senate 20260603 0",
     "type": "major",
+    "placeholder": true,
     "schemeCreditsRequired": 70,
     "modules": [
       {
@@ -955,6 +993,7 @@ export const GENERATED_MAJOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-phy-fin-double-major-programme-2026-64",
     "name": "study scheme - phy fin double major programme 2026-27 and thereafter senate 20260603",
     "type": "major",
+    "placeholder": true,
     "schemeCreditsRequired": 70,
     "modules": [
       {
@@ -980,6 +1019,7 @@ export const GENERATED_MAJOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-stat-2026-27-and-thereafter-3rd2026-65",
     "name": "study scheme - stat 2026-27 and thereafter 3rd2026 20260720",
     "type": "major",
+    "placeholder": true,
     "schemeCreditsRequired": 70,
     "modules": [
       {
@@ -1005,6 +1045,7 @@ export const GENERATED_MAJOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-clinical-medicine-2023-24-and-there-66",
     "name": "study scheme clinical medicine 2023-24 and thereafter 1st2025 250120",
     "type": "major",
+    "placeholder": true,
     "schemeCreditsRequired": 70,
     "modules": [
       {
@@ -1030,6 +1071,7 @@ export const GENERATED_MAJOR_PLANS: ProgramPlan[] = [
     "id": "x-ida-study-scheme-revision-sz-2026-27-and-there-69",
     "name": "x ida study scheme revision sz 2026-27 and thereafter circular ab2026 c043",
     "type": "major",
+    "placeholder": true,
     "schemeCreditsRequired": 70,
     "modules": [
       {
@@ -1055,6 +1097,7 @@ export const GENERATED_MAJOR_PLANS: ProgramPlan[] = [
     "id": "xasei-study-scheme-for-cuhksz-2026-27-and-therea-70",
     "name": "xasei study scheme for cuhksz 2026-27 and thereafter 3rd2026 20260720",
     "type": "major",
+    "placeholder": true,
     "schemeCreditsRequired": 70,
     "modules": [
       {
@@ -1080,6 +1123,7 @@ export const GENERATED_MAJOR_PLANS: ProgramPlan[] = [
     "id": "xmase-study-scheme-2026-27-and-thereafter-circul-71",
     "name": "xmase study scheme 2026-27 and thereafter circular ab2026 c043",
     "type": "major",
+    "placeholder": true,
     "schemeCreditsRequired": 70,
     "modules": [
       {
@@ -1108,6 +1152,7 @@ export const GENERATED_MINOR_PLANS: ProgramPlan[] = [
     "id": "cuhk-sz-minor-in-artificial-intelligence-2022-23-2",
     "name": "CUHK(SZ) Minor in Artificial Intelligence 2022-23 and thereafter(Senate)250416",
     "type": "minor",
+    "placeholder": true,
     "schemeCreditsRequired": 18,
     "modules": [
       {
@@ -1133,6 +1178,7 @@ export const GENERATED_MINOR_PLANS: ProgramPlan[] = [
     "id": "minor-in-accounting-2020-21-and-thereafter-senat-4",
     "name": "Minor in Accounting 2020-21 and thereafter Senate 230612",
     "type": "minor",
+    "placeholder": true,
     "schemeCreditsRequired": 18,
     "modules": [
       {
@@ -1158,6 +1204,7 @@ export const GENERATED_MINOR_PLANS: ProgramPlan[] = [
     "id": "minor-in-applied-psychology-2021-22-and-thereaft-5",
     "name": "Minor in Applied Psychology 2021-22 and thereafter PAB 30 1",
     "type": "minor",
+    "placeholder": true,
     "schemeCreditsRequired": 18,
     "modules": [
       {
@@ -1183,6 +1230,7 @@ export const GENERATED_MINOR_PLANS: ProgramPlan[] = [
     "id": "minor-in-bioinformatics-2025-26-and-thereafter-s-6",
     "name": "Minor in Bioinformatics 2025-26 and thereafter Senate 20250604",
     "type": "minor",
+    "placeholder": true,
     "schemeCreditsRequired": 18,
     "modules": [
       {
@@ -1208,6 +1256,7 @@ export const GENERATED_MINOR_PLANS: ProgramPlan[] = [
     "id": "minor-in-chemistry-2022-23-and-thereafter-senate-7",
     "name": "Minor in Chemistry 2022-23 and thereafter(Senate)250416",
     "type": "minor",
+    "placeholder": true,
     "schemeCreditsRequired": 18,
     "modules": [
       {
@@ -1233,6 +1282,7 @@ export const GENERATED_MINOR_PLANS: ProgramPlan[] = [
     "id": "minor-in-computer-science-and-engineering-2019-2-8",
     "name": "Minor in Computer Science and Engineering 2019-20 and thereafter Senate 230612",
     "type": "minor",
+    "placeholder": true,
     "schemeCreditsRequired": 18,
     "modules": [
       {
@@ -1258,6 +1308,7 @@ export const GENERATED_MINOR_PLANS: ProgramPlan[] = [
     "id": "minor-in-entrepreneurship-2021-22-and-thereafter-9",
     "name": "Minor in Entrepreneurship 2021-22 and thereafter Senate-241016",
     "type": "minor",
+    "placeholder": true,
     "schemeCreditsRequired": 18,
     "modules": [
       {
@@ -1283,6 +1334,7 @@ export const GENERATED_MINOR_PLANS: ProgramPlan[] = [
     "id": "minor-in-finance-2019-20-and-thereafter-pab21-10",
     "name": "Minor in Finance 2019-20 and thereafter PAB21",
     "type": "minor",
+    "placeholder": true,
     "schemeCreditsRequired": 18,
     "modules": [
       {
@@ -1308,6 +1360,7 @@ export const GENERATED_MINOR_PLANS: ProgramPlan[] = [
     "id": "minor-in-global-studies-2023-24-and-2024-25-circ-11",
     "name": "Minor in Global Studies 2023-24 and 2024-25  Circular (AB2025 C015) 2",
     "type": "minor",
+    "placeholder": true,
     "schemeCreditsRequired": 18,
     "modules": [
       {
@@ -1333,6 +1386,7 @@ export const GENERATED_MINOR_PLANS: ProgramPlan[] = [
     "id": "minor-in-international-organizations-and-global--12",
     "name": "Minor in International Organizations and Global Governance 2025-26 and thereafter Senate 20250604",
     "type": "minor",
+    "placeholder": true,
     "schemeCreditsRequired": 18,
     "modules": [
       {
@@ -1358,6 +1412,7 @@ export const GENERATED_MINOR_PLANS: ProgramPlan[] = [
     "id": "minor-in-marketing-2019-20-and-thereafter-pab21-13",
     "name": "Minor in Marketing 2019-20 and thereafter PAB21",
     "type": "minor",
+    "placeholder": true,
     "schemeCreditsRequired": 18,
     "modules": [
       {
@@ -1383,6 +1438,7 @@ export const GENERATED_MINOR_PLANS: ProgramPlan[] = [
     "id": "minor-in-pharmaceutical-science-2023-24-and-ther-14",
     "name": "Minor in Pharmaceutical Science 2023-24 and thereafter Senate 20250604",
     "type": "minor",
+    "placeholder": true,
     "schemeCreditsRequired": 18,
     "modules": [
       {
@@ -1408,6 +1464,7 @@ export const GENERATED_MINOR_PLANS: ProgramPlan[] = [
     "id": "minor-in-physics-2022-23-and-thereafter-senate-2-15",
     "name": "Minor in Physics 2022-23 and thereafter(Senate)250416",
     "type": "minor",
+    "placeholder": true,
     "schemeCreditsRequired": 18,
     "modules": [
       {
@@ -1433,6 +1490,7 @@ export const GENERATED_MINOR_PLANS: ProgramPlan[] = [
     "id": "minor-in-urban-management-2023-24-and-thereafter-16",
     "name": "Minor in Urban Management 2023-24 and thereafter Senate-241016",
     "type": "minor",
+    "placeholder": true,
     "schemeCreditsRequired": 18,
     "modules": [
       {
@@ -1458,6 +1516,7 @@ export const GENERATED_MINOR_PLANS: ProgramPlan[] = [
     "id": "minor-in-computational-social-science-2025-26-an-17",
     "name": "minor in computational social science 2025-26 and thereafter senate 20260603",
     "type": "minor",
+    "placeholder": true,
     "schemeCreditsRequired": 18,
     "modules": [
       {
@@ -1483,6 +1542,7 @@ export const GENERATED_MINOR_PLANS: ProgramPlan[] = [
     "id": "minor-in-economics-2019-20-and-thereafter-pab22-18",
     "name": "minor in economics 2019-20 and thereafter pab22",
     "type": "minor",
+    "placeholder": true,
     "schemeCreditsRequired": 18,
     "modules": [
       {
@@ -1508,6 +1568,7 @@ export const GENERATED_MINOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-ener-minor-2020-21-and-thereafter-c-24",
     "name": "Study Scheme - ENER(Minor) 2020-21 and thereafter Circular (AB2025 C015) 0",
     "type": "minor",
+    "placeholder": true,
     "schemeCreditsRequired": 18,
     "modules": [
       {
@@ -1533,6 +1594,7 @@ export const GENERATED_MINOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-math-minor-2022-23-and-thereafter-3-26",
     "name": "Study Scheme - MATH(Minor) 2022-23 and thereafter 3rd(2023) 230731",
     "type": "minor",
+    "placeholder": true,
     "schemeCreditsRequired": 18,
     "modules": [
       {
@@ -1558,6 +1620,7 @@ export const GENERATED_MINOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-minor-in-ece-2023-24-and-thereafter-27",
     "name": "Study Scheme - Minor in ECE 2023-24 and thereafter 3rd(2025) 20250714",
     "type": "minor",
+    "placeholder": true,
     "schemeCreditsRequired": 18,
     "modules": [
       {
@@ -1583,6 +1646,7 @@ export const GENERATED_MINOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-minor-in-eie-2020-23-3rd-2025-20250-28",
     "name": "Study Scheme - Minor in EIE 2020-23 3rd(2025) 20250714",
     "type": "minor",
+    "placeholder": true,
     "schemeCreditsRequired": 18,
     "modules": [
       {
@@ -1608,6 +1672,7 @@ export const GENERATED_MINOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-minor-in-philosophy-2022-23-and-the-29",
     "name": "Study Scheme - Minor in Philosophy 2022-23 and thereafter PAB31",
     "type": "minor",
+    "placeholder": true,
     "schemeCreditsRequired": 18,
     "modules": [
       {
@@ -1633,6 +1698,7 @@ export const GENERATED_MINOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-minor-programme-in-music-2023-24-an-30",
     "name": "Study Scheme - Minor Programme in Music 2023-24 and thereafter Circular(AB2024 C031)",
     "type": "minor",
+    "placeholder": true,
     "schemeCreditsRequired": 18,
     "modules": [
       {
@@ -1658,6 +1724,7 @@ export const GENERATED_MINOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-minor-in-english-literature-2021-22-36",
     "name": "Study Scheme Minor in English Literature 2021-22 and thereafter Senate 231011",
     "type": "minor",
+    "placeholder": true,
     "schemeCreditsRequired": 18,
     "modules": [
       {
@@ -1683,6 +1750,7 @@ export const GENERATED_MINOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-minor-in-statistics-2025-26-and-the-37",
     "name": "Study Scheme Minor in Statistics 2025-26 and thereafter 3rd(2025) 20250714",
     "type": "minor",
+    "placeholder": true,
     "schemeCreditsRequired": 18,
     "modules": [
       {
@@ -1708,6 +1776,7 @@ export const GENERATED_MINOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-minor-chinese-language-and-literatu-38",
     "name": "Study Scheme Minor Chinese Language and Literature 2019-20 and thereafter PAB32(AB2022C027)-rev",
     "type": "minor",
+    "placeholder": true,
     "schemeCreditsRequired": 18,
     "modules": [
       {
@@ -1733,6 +1802,7 @@ export const GENERATED_MINOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-minor-in-history-2019-20-and-therea-67",
     "name": "study scheme minor in history 2019-20 and thereafter circular ab2026 c043",
     "type": "minor",
+    "placeholder": true,
     "schemeCreditsRequired": 18,
     "modules": [
       {
@@ -1758,6 +1828,7 @@ export const GENERATED_MINOR_PLANS: ProgramPlan[] = [
     "id": "study-scheme-minor-in-science-technology-and-soc-68",
     "name": "study scheme minor in science technology and society 2021-22 and thereafter circular ab2026 c043",
     "type": "minor",
+    "placeholder": true,
     "schemeCreditsRequired": 18,
     "modules": [
       {

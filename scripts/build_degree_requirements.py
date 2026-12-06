@@ -28,6 +28,9 @@ def build_skeleton(pdf_path: Path, index: int) -> dict:
       "id": make_id(pdf_path.name, index),
       "name": str(pdf_path.stem).replace("_", " ").strip(),
       "type": plan_type,
+      # 骨架方案只有占位课程：显式标记，界面据此把它们挡在选择器之外，
+      # 而不是靠课程代码前缀做字符串匹配（改文案时会失手）。
+      "placeholder": True,
       "schemeCreditsRequired": default_credits,
       "modules": [
           {
@@ -72,7 +75,8 @@ def main() -> None:
       f"export const GENERATED_MAJOR_PLANS: ProgramPlan[] = {json.dumps(majors, ensure_ascii=False, indent=2)};\n\n"
       f"export const GENERATED_MINOR_PLANS: ProgramPlan[] = {json.dumps(minors, ensure_ascii=False, indent=2)};\n"
   )
-  OUT_TS.write_text(content, encoding="utf-8")
+  # newline="\n"：Windows 上 write_text 默认会把 \n 翻成 \r\n，导致生成文件整份 diff。
+  OUT_TS.write_text(content, encoding="utf-8", newline="\n")
   print(f"完成：共 {len(pdf_files)} 個 PDF -> 主修 {len(majors)} 個，副修 {len(minors)} 個")
 
 

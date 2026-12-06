@@ -40,11 +40,13 @@ const FALLBACK_MINOR: ProgramPlan = MINOR_PLANS[0] ?? {
 };
 
 /**
- * Most generated plans are skeletons built from a PDF (single "待補充課程模組", one TODO-* course),
- * so choosing them can only ever show 0 credits. They stay in the module but out of the picker.
+ * 骨架方案由 PDF 文件名生成，只有占位课程：显式标记为主，课程代码前缀兜底
+ * （旧数据没有这个标记时，也不会把 TODO 方案放进选择器）。
  */
 function isCompletePlan(plan: ProgramPlan): boolean {
-  return !plan.courses.some((course) => course.code.startsWith("TODO-"));
+  return (
+    plan.placeholder !== true && !plan.courses.some((course) => course.code.startsWith("TODO-"))
+  );
 }
 
 const LISTED_MAJORS = MAJOR_PLANS.filter(isCompletePlan);
