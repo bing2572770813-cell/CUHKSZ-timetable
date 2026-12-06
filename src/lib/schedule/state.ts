@@ -1,3 +1,4 @@
+import { overlaps } from "./conflicts";
 import { PRESETS, presetAt } from "./palette";
 import {
   CUSTOM_SECTION_ID,
@@ -6,8 +7,10 @@ import {
   type Course,
   type Meeting,
   type PlanState,
+  type Section,
   type SectionType,
   type Selection,
+  type Term,
 } from "./types";
 
 export const EMPTY_STATE: PlanState = { selections: [], overrides: {} };
@@ -21,19 +24,76 @@ export function defaultPicks(course: Course): Partial<Record<SectionType, string
   return picks;
 }
 
+/**
+ * Chooses one section per section type so the whole course lands without overlapping `occupied`,
+ * or any of its own meetings. Sections of `preferredTerm` are tried first, so a timetable built
+ * while the 秋季 filter is active does not silently pick a 春季 section. Returns null when no such
+ * combination exists (or when a section type has no section with real times).
+ */
+export function fittingPicks(
+  state: PlanState,
+  course: Course,
+  occupied: readonly Meeting[],
+  preferredTerm?: Term,
+): Partial<Record<SectionType, string>> | null {
+  const groups = SECTION_TYPES.map((type) => {
+    const sections = course.sections.filter((section) => section.type === type);
+    if (!preferredTerm || sections.length < 2) return sections;
+    return [...sections].sort(
+      (a, b) => Number(b.term === preferredTerm) - Number(a.term === preferredTerm),
+    );
+  }).filter((sections) => sections.length > 0);
+  if (groups.length === 0) return null;
+
+  const chosen: Section[] = [];
+  let chosenMeetings: Meeting[] = [];
+
+  const fits = (meetings: readonly Meeting[]) =>
+    !meetings.some(
+      (meeting) =>
+        occupied.some((other) => overlaps(meeting, other)) ||
+        chosenMeetings.some((other) => overlaps(meeting, other)),
+    );
+
+  const search = (index: number): boolean => {
+    if (index === groups.length) return true;
+    for (const section of groups[index] ?? []) {
+      const meetings = getMeetings(state, course, section.id).filter(
+        (meeting) => meeting.start < meeting.end,
+      );
+      if (meetings.length === 0 || !fits(meetings)) continue;
+      chosen.push(section);
+      chosenMeetings = [...chosenMeetings, ...meetings];
+      if (search(index + 1)) return true;
+      chosen.pop();
+      chosenMeetings = chosenMeetings.slice(0, chosenMeetings.length - meetings.length);
+    }
+    return false;
+  };
+
+  if (!search(0)) return null;
+  const picks: Partial<Record<SectionType, string>> = {};
+  for (const section of chosen) picks[section.type] = section.id;
+  return picks;
+}
+
 function nextPreset(selections: Selection[]) {
   const used = new Set(selections.map((s) => s.bg.toLowerCase()));
   return PRESETS.find((p) => !used.has(p.bg)) ?? presetAt(selections.length);
 }
 
-export function addCourse(state: PlanState, course: Course): PlanState {
+export function addCourse(
+  state: PlanState,
+  course: Course,
+  picks?: Partial<Record<SectionType, string>>,
+): PlanState {
   if (state.selections.some((s) => s.code === course.code)) return state;
   const preset = nextPreset(state.selections);
   return {
     ...state,
     selections: [
       ...state.selections,
-      { code: course.code, picks: defaultPicks(course), bg: preset.bg, fg: preset.fg },
+      { code: course.code, picks: picks ?? defaultPicks(course), bg: preset.bg, fg: preset.fg },
     ],
   };
 }

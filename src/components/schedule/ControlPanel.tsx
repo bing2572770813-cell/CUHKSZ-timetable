@@ -9,12 +9,11 @@ import {
   SlidersHorizontal,
   Sparkles,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { findExclusions } from "@/lib/schedule/conflicts";
-import { resolveBlocks } from "@/lib/schedule/state";
+import { fittingPicks, resolveBlocks } from "@/lib/schedule/state";
 import { summarizeMeetings } from "@/lib/schedule/time";
 import type {
   Course,
@@ -24,12 +23,13 @@ import type {
   SectionType,
   Selection,
 } from "@/lib/schedule/types";
-import { SECTION_TYPES } from "@/lib/schedule/types";
 import { cn } from "@/lib/utils";
 
 import { SelectedCourseCard } from "./SelectedCourseCard";
 
 const ALL = "全部";
+/** 首屏不渲染全部课程：每次「显示更多」追加这么多行。 */
+const LIST_STEP = 60;
 
 const DAY_OPTIONS = [
   { value: 1, label: "周一" },
@@ -55,46 +55,17 @@ const TIME_SLOT_OPTIONS: readonly {
   { id: "EVENING", label: "晚间", hint: "18:00后", startMin: 18 * 60, endMin: 24 * 60 },
 ];
 
-function meetingsOverlap(a: Meeting, b: Meeting): boolean {
-  return a.day === b.day && a.start < b.end && b.start < a.end;
-}
-
 function getEffectiveMeetings(courseCode: string, section: Section, state: PlanState): Meeting[] {
   return state.overrides[courseCode]?.[section.id] ?? section.meetings;
 }
 
-/**
- * 判断一门未选课程能否在“不与当前已选课表发生时间冲突、且不触发互斥”的前提下加入。
- * 若某门课有多个 LEC/TUT 班别，只要每种必需的班别类型至少存在一个无冲突班别，即视为可无冲突排入。
- */
-function canFitWithoutConflict(
-  course: Course,
-  allCourses: readonly Course[],
-  occupiedMeetings: readonly Meeting[],
-  state: PlanState,
-  selectedCodeList: readonly string[],
-): boolean {
-  if (selectedCodeList.includes(course.code)) return false;
-
-  // 1. 检查互斥课
-  const exclusions = findExclusions([...selectedCodeList, course.code], allCourses);
-  if (exclusions.length > 0) return false;
-
-  // 2. 按班别类型检查是否每种类型都有至少一个不与当前课表重叠的班别
-  for (const type of SECTION_TYPES) {
-    const sectionsOfType = course.sections.filter((s) => s.type === type);
-    if (sectionsOfType.length === 0) continue;
-
-    const hasValidSection = sectionsOfType.some((sec) => {
-      const meetings = getEffectiveMeetings(course.code, sec, state);
-      return !meetings.some((m) => occupiedMeetings.some((occ) => meetingsOverlap(m, occ)));
-    });
-
-    if (!hasValidSection) return false;
-  }
-
-  return true;
+/** Without a single section that has real times there is nothing to check against the timetable. */
+function hasUsableTime(course: Course): boolean {
+  return course.sections.some((section) => section.meetings.some((m) => m.start < m.end));
 }
+
+/** Why a course can or cannot join the current timetable; drives both the badge and the filter. */
+type FitStatus = "selected" | "no-time" | "excluded" | "clash" | "fit";
 
 function Chips({
   label,
@@ -133,7 +104,10 @@ function Chips({
 }
 
 export interface ControlPanelProps {
+  /** Courses offered in the current term/level filter, i.e. the rows this panel lists. */
   courses: readonly Course[];
+  /** Every course in the catalogue; lookups, occupancy and exclusions must not use the filtered list. */
+  allCourses: readonly Course[];
   selectedTerm: "ALL" | "FALL" | "SPRING";
   onSelectTerm: (term: "ALL" | "FALL" | "SPRING") => void;
   selectedLevel: "ALL" | "UG" | "PG";
@@ -153,6 +127,7 @@ export interface ControlPanelProps {
 
 export function ControlPanel({
   courses,
+  allCourses,
   selectedTerm,
   onSelectTerm,
   selectedLevel,
@@ -179,34 +154,62 @@ export function ControlPanel({
   const [selectedTimeSlot, setSelectedTimeSlot] = useState<TimeSlotId>("ALL");
 
   const schools = useMemo(() => Array.from(new Set(courses.map((c) => c.school))), [courses]);
-  const selectedCodeList = useMemo(
-    () => state.selections.map((s) => s.code),
-    [state.selections],
-  );
+  // 首屏的「从学院开始」快捷入口，按课程数取前四个。
+  const topSchools = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const course of courses) counts.set(course.school, (counts.get(course.school) ?? 0) + 1);
+    return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4);
+  }, [courses]);
+  const selectedCodeList = useMemo(() => state.selections.map((s) => s.code), [state.selections]);
   const selectedCodes = useMemo(() => new Set(selectedCodeList), [selectedCodeList]);
 
-  // 当前已选课表占用的全部时间块（自动包含自定义 overrides）
+  // 已选课表占用的时间块。必须基于全量课程：被筛选隐藏的已选课同样占着时间。
   const occupiedMeetings = useMemo<Meeting[]>(() => {
-    const blocks = resolveBlocks(state, courses);
+    const blocks = resolveBlocks(state, allCourses);
     return blocks.map((b) => ({
       day: b.day,
       start: b.start,
       end: b.end,
       location: b.location,
     }));
-  }, [state, courses]);
+  }, [state, allCourses]);
 
-  // 预先计算每门课“是否可无冲突加入”
+  // 与已选课程互为互斥的课程代码（任一方列出即算）。
+  const excludedBySelection = useMemo(() => {
+    const blocked = new Set<string>();
+    if (selectedCodeList.length === 0) return blocked;
+    const selected = new Set(selectedCodeList);
+    for (const course of allCourses) {
+      if (course.exclusions.some((code) => selected.has(code))) blocked.add(course.code);
+    }
+    for (const code of selectedCodeList) {
+      const course = allCourses.find((c) => c.code === code);
+      for (const other of course?.exclusions ?? []) blocked.add(other);
+    }
+    return blocked;
+  }, [allCourses, selectedCodeList]);
+
+  // 每门课的加入判定：既有真实的“能否排出无冲突班别组合”，也对时间未知的课诚实。
+  // picks 就是点「加入」时真正会用的班别，列表摘要因此可以显示真实时间而不是默认班别。
   const fitMap = useMemo(() => {
-    const map = new Map<string, boolean>();
+    const map = new Map<
+      string,
+      { status: FitStatus; picks: Partial<Record<SectionType, string>> | null }
+    >();
     for (const course of courses) {
-      map.set(
-        course.code,
-        canFitWithoutConflict(course, courses, occupiedMeetings, state, selectedCodeList),
-      );
+      if (selectedCodes.has(course.code)) {
+        map.set(course.code, { status: "selected", picks: null });
+      } else if (excludedBySelection.has(course.code)) {
+        map.set(course.code, { status: "excluded", picks: null });
+      } else if (!hasUsableTime(course)) {
+        map.set(course.code, { status: "no-time", picks: null });
+      } else {
+        const picks = fittingPicks(state, course, occupiedMeetings);
+        map.set(course.code, { status: picks ? "fit" : "clash", picks });
+      }
     }
     return map;
-  }, [courses, occupiedMeetings, state, selectedCodeList]);
+  }, [courses, selectedCodes, excludedBySelection, state, occupiedMeetings]);
 
   // 统计高级筛选抽屉里当前激活的条件数量（用于在折叠态展示角标）
   const activeAdvancedCount = useMemo(() => {
@@ -251,8 +254,8 @@ export function ControlPanel({
         return false;
       }
 
-      // 2. 仅看未选且与当前课表不冲突/不互斥的课程
-      if (onlyAvailableNoConflict && !fitMap.get(c.code)) {
+      // 2. 仅看能真正无冲突加入的课程（时间未知的课也会被过滤掉）
+      if (onlyAvailableNoConflict && fitMap.get(c.code)?.status !== "fit") {
         return false;
       }
 
@@ -286,8 +289,22 @@ export function ControlPanel({
     state,
   ]);
 
-  const hasAnyFilterActive =
-    keyword !== "" || onlyAvailableNoConflict || activeAdvancedCount > 0;
+  const hasAnyFilterActive = keyword !== "" || onlyAvailableNoConflict || activeAdvancedCount > 0;
+  // 没有任何检索条件时只展示引导，不渲染上千行课程。
+  const hasCriteria = hasAnyFilterActive || school !== ALL;
+
+  const [visibleLimit, setVisibleLimit] = useState(LIST_STEP);
+  useEffect(() => {
+    setVisibleLimit(LIST_STEP);
+  }, [
+    keyword,
+    school,
+    selectedTerm,
+    selectedLevel,
+    selectedDays,
+    selectedTimeSlot,
+    onlyAvailableNoConflict,
+  ]);
 
   return (
     <aside
@@ -301,7 +318,7 @@ export function ControlPanel({
           <Input
             type="search"
             aria-label="搜索课程"
-            placeholder="按课程代码或名称搜索，如 STA2001"
+            placeholder="按课号或中文课名搜索，如 STA2001"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             className="pl-8"
@@ -507,6 +524,10 @@ export function ControlPanel({
               </div>
             </div>
 
+            <p className="col-start-2 text-[11px] text-muted-foreground">
+              只过滤课程列表；加入课程时会优先选该学期的班别。
+            </p>
+
             <div className="grid grid-cols-[2.75rem_minmax(0,1fr)] items-center gap-2">
               <span className="text-xs text-muted-foreground">层次</span>
               <div className="flex flex-wrap items-center gap-1.5">
@@ -569,7 +590,7 @@ export function ControlPanel({
         ) : (
           <ul className="grid gap-2">
             {state.selections.map((selection) => {
-              const course = courses.find((c) => c.code === selection.code);
+              const course = allCourses.find((c) => c.code === selection.code);
               if (!course) return null;
               return (
                 <SelectedCourseCard
@@ -594,11 +615,31 @@ export function ControlPanel({
       <section aria-labelledby="available-heading" className="grid gap-2">
         <h2 id="available-heading" className="font-display text-base font-semibold">
           可选课程
-          <span className="ml-2 text-sm font-normal text-muted-foreground">
-            {filtered.length} / {courses.length} 门
-          </span>
+          {hasCriteria && (
+            <span className="ml-2 text-sm font-normal text-muted-foreground">
+              {filtered.length} / {courses.length} 门
+            </span>
+          )}
         </h2>
-        {filtered.length === 0 ? (
+        {!hasCriteria ? (
+          <div className="rounded-lg border border-dashed border-border bg-card/60 p-4 text-sm text-muted-foreground">
+            <p>输入课号或课名开始，也可以先挑一个学院。</p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {topSchools.map(([name, count]) => (
+                <button
+                  key={name}
+                  type="button"
+                  onClick={() => setSchool(name)}
+                  className="cursor-pointer rounded-full border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+                >
+                  {name}
+                  <span className="ml-1 text-muted-foreground">{count}</span>
+                </button>
+              ))}
+            </div>
+            <p className="mt-2.5 text-[11px]">共 {courses.length} 门课程</p>
+          </div>
+        ) : filtered.length === 0 ? (
           <div className="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">
             <p>没有符合当前筛选条件的课程。</p>
             {hasAnyFilterActive && (
@@ -608,65 +649,96 @@ export function ControlPanel({
             )}
           </div>
         ) : (
-          <ul className="grid gap-2">
-            {filtered.map((course) => {
-              const selected = selectedCodes.has(course.code);
-              const canFit = fitMap.get(course.code) ?? false;
-              const lecture = course.sections.find((s) => s.type === "LEC");
-              return (
-                <li
-                  key={course.code}
-                  data-testid={`available-${course.code}`}
-                  className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2.5 rounded-lg border border-border bg-card p-3"
-                >
-                  <div className="min-w-0">
-                    <p className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-semibold tabular-nums">{course.code}</span>
-                      <span className="rounded bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-secondary-foreground">
-                        {course.school}
-                      </span>
-                      {!selected && state.selections.length > 0 && (
-                        <span
-                          className={cn(
-                            "rounded px-1.5 py-0.5 text-[10px] font-medium",
-                            canFit
-                              ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
-                              : "bg-amber-500/10 text-amber-700 dark:text-amber-400",
-                          )}
-                        >
-                          {canFit ? "可无冲突加入" : "时间冲突/互斥"}
-                        </span>
-                      )}
-                    </p>
-                    <p className="truncate text-sm" title={course.name}>
-                      {course.name}
-                    </p>
-                    <p className="truncate text-xs tabular-nums text-muted-foreground">
-                      {course.credits} 学分 · {course.language} · 名额 {course.quota}
-                      {lecture ? ` · ${summarizeMeetings(lecture.meetings)}` : ""}
-                    </p>
-                  </div>
-                  <Button
-                    size="sm"
-                    variant={selected ? "ghost" : "outline"}
-                    disabled={selected}
-                    aria-label={selected ? `${course.code} 已选` : `加入 ${course.code}`}
-                    onClick={() => onAdd(course.code)}
-                    className="shrink-0"
+          <>
+            <ul className="grid gap-2">
+              {filtered.slice(0, visibleLimit).map((course) => {
+                const selected = selectedCodes.has(course.code);
+                const fit = fitMap.get(course.code);
+                const fitStatus = fit?.status ?? "fit";
+                // 摘要显示点「加入」后真正会用的班别；没有可用班别时退回到第一个有时间段的班别。
+                const lecture =
+                  course.sections.find((s) => s.id === fit?.picks?.LEC) ??
+                  course.sections.find(
+                    (s) => s.type === "LEC" && s.meetings.some((m) => m.start < m.end),
+                  ) ??
+                  course.sections.find((s) => s.type === "LEC");
+                const lectureMeetings = lecture
+                  ? getEffectiveMeetings(course.code, lecture, state).filter(
+                      (meeting) => meeting.start < meeting.end,
+                    )
+                  : [];
+                return (
+                  <li
+                    key={course.code}
+                    data-testid={`available-${course.code}`}
+                    className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2.5 rounded-lg border border-border bg-card p-3"
                   >
-                    {selected ? (
-                      "已选"
-                    ) : (
-                      <>
-                        <Plus />
-                        加入
-                      </>
-                    )}
-                  </Button>
-                </li>
-              );
-            })}
-          </ul>
+                    <div className="min-w-0">
+                      <p className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-semibold tabular-nums">{course.code}</span>
+                        <span className="rounded bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-secondary-foreground">
+                          {course.school}
+                        </span>
+                        {!selected && (state.selections.length > 0 || fitStatus === "no-time") && (
+                          <span
+                            className={cn(
+                              "rounded px-1.5 py-0.5 text-[10px] font-medium",
+                              fitStatus === "fit"
+                                ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                                : fitStatus === "no-time"
+                                  ? "bg-muted text-muted-foreground"
+                                  : "bg-amber-500/10 text-amber-700 dark:text-amber-400",
+                            )}
+                          >
+                            {fitStatus === "fit"
+                              ? "可无冲突加入"
+                              : fitStatus === "no-time"
+                                ? "时间待定"
+                                : fitStatus === "excluded"
+                                  ? "与已选课互斥"
+                                  : "时间冲突"}
+                          </span>
+                        )}
+                      </p>
+                      <p className="truncate text-sm" title={course.name}>
+                        {course.name}
+                      </p>
+                      <p className="truncate text-xs tabular-nums text-muted-foreground">
+                        {course.credits} 学分 · {course.language} · 名额 {course.quota}
+                        {lecture ? ` · ${summarizeMeetings(lectureMeetings)}` : ""}
+                      </p>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant={selected ? "ghost" : "outline"}
+                      disabled={selected}
+                      aria-label={selected ? `${course.code} 已选` : `加入 ${course.code}`}
+                      onClick={() => onAdd(course.code)}
+                      className="shrink-0"
+                    >
+                      {selected ? (
+                        "已选"
+                      ) : (
+                        <>
+                          <Plus />
+                          加入
+                        </>
+                      )}
+                    </Button>
+                  </li>
+                );
+              })}
+            </ul>
+            {filtered.length > visibleLimit && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setVisibleLimit((limit) => limit + LIST_STEP)}
+              >
+                显示更多（还有 {filtered.length - visibleLimit} 门）
+              </Button>
+            )}
+          </>
         )}
       </section>
     </aside>

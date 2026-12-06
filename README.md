@@ -46,11 +46,11 @@ CUHKSZ Timetable 是一款面向香港中文大学（深圳）在校学生的选
 
 支持：
 
-- 根据课程代码或课程名称搜索。
+- 根据课程代码或中文课程名称搜索（课程库未收录英文名）。
 
 - 根据学院筛选课程。
 
-- 根据学期筛选（秋季 / 春季）。
+- 根据开课学期过滤课程列表（秋季 / 春季）。
 
 - 根据课程级别筛选（本科 / 研究生）。
 
@@ -70,7 +70,7 @@ CUHKSZ Timetable 是一款面向香港中文大学（深圳）在校学生的选
 
 - 检测课程之间的时间冲突，并显示具体冲突时间和课程。
 
-- 提示互斥课程，帮助学生避免不合理的选课组合。
+- 提示互斥课程（目前只收录有明确「二选一」依据的课程对）。
 
 - 支持选择不同课程班别（Section）。
 
@@ -92,9 +92,9 @@ CUHKSZ Timetable 是一款面向香港中文大学（深圳）在校学生的选
 
 主要功能：
 
-- 选择对应的主修专业培养方案。
+- 选择对应的主修专业培养方案（目前提供 3 个主修方案的完整资料）。
 
-- 选择对应的副修专业培养方案。
+- 选择对应的副修专业培养方案（目前提供 1 个副修方案的完整资料）。
 
 - 查看专业培养方案中的课程及学分要求。
 
@@ -148,7 +148,7 @@ CUHKSZ Timetable 是一款面向香港中文大学（深圳）在校学生的选
 
 ## 5. AI 工具使用说明（AI Tools）
 
-本项目开发过程中使用了 Lovable 和 Gemini 作为 AI 辅助开发工具。
+本项目开发过程中使用了 Lovable、Gemini 和 DeepSeek Harness 作为 AI 辅助开发工具。
 
 AI 工具主要用于辅助项目初始化、前端页面搭建及代码开发。其中，Lovable 主要用于将最初的想法转化为产品原型，并协助完成界面设计和初步框架搭建；Gemini 则用于后续功能的开发指导与代码实现，包括学期和时间筛选、专业进度条以及移动端适配等功能。
 
@@ -234,11 +234,11 @@ Provides a centralized course search and filtering interface.
 
 Supported features include:
 
-- Search by course code or course name.
+- Search by course code or Chinese course name (the catalogue has no English titles).
 
 - Filter by school or department.
 
-- Filter by semester (Fall / Spring).
+- Filter the course list by the term it is offered in (Fall / Spring).
 
 - Filter by course level (Undergraduate / Postgraduate).
 
@@ -258,7 +258,7 @@ Key features include:
 
 - Automatic detection of overlapping class schedules.
 
-- Notifications for mutually exclusive courses.
+- Notifications for mutually exclusive courses (only documented one-of-two pairs are covered).
 
 - Selection of different course sections.
 
@@ -280,7 +280,7 @@ Provides a visual overview of students' academic progress toward their major and
 
 Key features include:
 
-- Selection of major and minor study schemes.
+- Selection of major and minor study schemes (3 majors and 1 minor currently have complete data).
 
 - Display of course requirements and credit requirements.
 
@@ -334,7 +334,7 @@ Generate a shareable link to save or share your current course plan.
 
 ## 5. AI Tools Used
 
-Lovable and Gemini were used as AI-assisted development tools during this project.
+Lovable, Gemini, and DeepSeek Harness were used as AI-assisted development tools during this project.
 
 These tools supported the initial project setup, frontend development, and code generation. Lovable helped turn our initial idea into a working prototype and establish the website's visual design and basic structure. Gemini supported the implementation of features proposed later in the development process, including semester and time filters, undergraduate/postgraduate filters, and major and minor progress bars. Gemini also assisted with coding these features.
 
@@ -392,9 +392,11 @@ We implemented improvements based on their suggestions and incorporated real use
 
 - Course codes and course names are provided for reference.
 
-- Class schedules, classrooms, and instructors are simulated data.
+- Course data is scraped from the university course catalogue: some sections have no meeting time, and exclusion/prerequisite relations are only partially covered.
 
 - The tool is intended for academic planning and does not replace the official university course registration system.
+
+- Only courses listed in the selected study scheme are counted, so credits earned outside the scheme are not reflected.
 
 - Students should always verify actual course availability and registration information through the official university system.
 
@@ -402,7 +404,7 @@ We implemented improvements based on their suggestions and incorporated real use
 
 ## 9. Run Locally
 
-Make sure Node.js and npm are installed.
+Make sure Node.js is installed. The repository ships both `bun.lock` and `package-lock.json`; `bun install` matches what this project was developed against, and `npm install` also works.
 
 ```bash
 
@@ -410,8 +412,8 @@ git clone https://github.com/NigelKongLimbusCompany/CUHKSZ-timetable.git
 
 cd CUHKSZ-timetable
 
-npm install
+bun install
 
-npm run dev
+bun run dev
 
 ```

@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { CalendarDays, Columns2, GraduationCap, ListChecks } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { toast } from "sonner";
 
 import { DegreeProgressPanel } from "@/components/DegreeProgressPanel";
 import { ConflictBanner } from "@/components/schedule/ConflictBanner";
@@ -13,6 +14,7 @@ import { COURSES, EXAMPLE_CODES } from "@/lib/schedule/courses";
 import {
   addCourse,
   EMPTY_STATE,
+  fittingPicks,
   removeCourse,
   resetMeetings,
   resolveBlocks,
@@ -67,10 +69,7 @@ function Index() {
   useEffect(() => setReady(true), []);
 
   // 【2 的位置】从 state.selections 提取当前已选课程代码，传给修读进度组件做“本学期拟选”双色预览
-  const plannedCourseCodes = useMemo(
-    () => state.selections.map((s) => s.code),
-    [state.selections],
-  );
+  const plannedCourseCodes = useMemo(() => state.selections.map((s) => s.code), [state.selections]);
 
   const visibleCourses = useMemo(() => {
     return COURSES.filter((course) => {
@@ -79,8 +78,7 @@ function Index() {
         selectedTerm === "ALL" || (Array.isArray(terms) ? terms.includes(selectedTerm) : true);
 
       const level = (course as { level?: string }).level;
-      const matchesLevel =
-        selectedLevel === "ALL" || (level ? level === selectedLevel : true);
+      const matchesLevel = selectedLevel === "ALL" || (level ? level === selectedLevel : true);
 
       return matchesTerm && matchesLevel;
     });
@@ -126,7 +124,53 @@ function Index() {
 
   const addByCode = (prev: PlanState, code: string) => {
     const course = COURSES.find((c) => c.code === code);
-    return course ? addCourse(prev, course) : prev;
+    if (!course) return prev;
+    // 优先挑一组不撞当前课表的班别；若正在按学期筛选，先试该学期的班别。
+    const occupied = resolveBlocks(prev, COURSES).map((block) => ({
+      day: block.day,
+      start: block.start,
+      end: block.end,
+      location: block.location,
+    }));
+    const preferredTerm = selectedTerm === "ALL" ? undefined : selectedTerm;
+    const picks = fittingPicks(prev, course, occupied, preferredTerm);
+    return picks ? addCourse(prev, course, picks) : addCourse(prev, course);
+  };
+
+  // 清空与移除都是破坏性操作：即时生效，但给 5 秒撤销窗口。
+  const clearTimetable = () => {
+    const previous = state;
+    if (previous.selections.length === 0) return;
+    setState(EMPTY_STATE);
+    toast(`已清空 ${previous.selections.length} 门课程`, {
+      description: "整张课表已移除",
+      action: { label: "撤销", onClick: () => setState(previous) },
+    });
+  };
+
+  const removeByCode = (code: string) => {
+    const index = state.selections.findIndex((selection) => selection.code === code);
+    if (index === -1) return;
+    const removed = state.selections[index]!;
+    const removedOverrides = state.overrides[code];
+    setState((prev) => removeCourse(prev, code));
+    toast(`已移除 ${code}`, {
+      action: {
+        label: "撤销",
+        onClick: () =>
+          setState((prev) => {
+            if (prev.selections.some((selection) => selection.code === code)) return prev;
+            const selections = [...prev.selections];
+            selections.splice(Math.min(index, selections.length), 0, removed);
+            return {
+              selections,
+              overrides: removedOverrides
+                ? { ...prev.overrides, [code]: removedOverrides }
+                : prev.overrides,
+            };
+          }),
+      },
+    });
   };
 
   return (
@@ -142,12 +186,13 @@ function Index() {
                 {CREDIT}
               </span>
             </div>
-            <p className="mt-1 text-xs text-muted-foreground sm:text-sm">
-              {DESCRIPTION}
-            </p>
+            <p className="mt-1 text-xs text-muted-foreground sm:text-sm">{DESCRIPTION}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <p className="mr-1 text-xs tabular-nums text-muted-foreground sm:text-sm" data-testid="summary">
+            <p
+              className="mr-1 text-xs tabular-nums text-muted-foreground sm:text-sm"
+              data-testid="summary"
+            >
               已选 <span className="font-semibold text-foreground">{state.selections.length}</span>{" "}
               门 · <span className="font-semibold text-foreground">{credits}</span> 学分
             </p>
@@ -156,7 +201,7 @@ function Index() {
               variant="outline"
               size="sm"
               disabled={state.selections.length === 0}
-              onClick={() => setState(EMPTY_STATE)}
+              onClick={clearTimetable}
             >
               清空课表
             </Button>
@@ -250,6 +295,7 @@ function Index() {
             <div className={cn(mobileTab !== "panel" && "hidden lg:block")}>
               <ControlPanel
                 courses={visibleCourses}
+                allCourses={COURSES}
                 selectedTerm={selectedTerm}
                 onSelectTerm={setSelectedTerm}
                 selectedLevel={selectedLevel}
@@ -258,7 +304,7 @@ function Index() {
                 conflictCodes={conflictCodes}
                 exclusionCodes={exclusionCodes}
                 onAdd={(code) => setState((prev) => addByCode(prev, code))}
-                onRemove={(code) => setState((prev) => removeCourse(prev, code))}
+                onRemove={removeByCode}
                 onPick={(code, type, sectionId) =>
                   setState((prev) => setPick(prev, code, type, sectionId))
                 }
@@ -280,9 +326,7 @@ function Index() {
           </div>
         )}
 
-        {mainView === "progress" && (
-          <DegreeProgressPanel plannedCourseCodes={plannedCourseCodes} />
-        )}
+        {mainView === "progress" && <DegreeProgressPanel plannedCourseCodes={plannedCourseCodes} />}
 
         {mainView === "split" && (
           <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
@@ -296,7 +340,7 @@ function Index() {
         <div className="mx-auto w-full max-w-[1500px] px-3.5 py-4 text-sm sm:px-4">
           <p className="font-display font-semibold">{CREDIT}</p>
           <p className="mt-1 text-xs text-muted-foreground">
-            课程代码与名称仅作参考，班别时间、教室与教师均为模拟数据，请以学校教务系统为准。本页未使用任何学校官方标识。
+            课程与开课信息抓取自教务系统，部分班别缺少上课时间；互斥与先修关系为手工补充。实际开课与时间请以学校教务系统为准，本页未使用任何学校官方标识。
           </p>
         </div>
       </footer>
