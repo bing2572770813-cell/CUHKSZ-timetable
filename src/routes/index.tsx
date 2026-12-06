@@ -13,6 +13,7 @@ import { findConflicts, findExclusions, layoutBlocks } from "@/lib/schedule/conf
 import { COURSES, EXAMPLE_CODES } from "@/lib/schedule/courses";
 import {
   addCourse,
+  blocksForTerm,
   EMPTY_STATE,
   fittingPicks,
   removeCourse,
@@ -93,7 +94,10 @@ function Index() {
     return () => window.clearTimeout(timer);
   }, [encoded, navigate]);
 
-  const blocks = useMemo(() => resolveBlocks(state, COURSES), [state]);
+  // 学期筛选现在也作用于周历：选「秋季」时只画秋季班别，冲突也只在这批块之间计算。
+  const allBlocks = useMemo(() => resolveBlocks(state, COURSES), [state]);
+  const blocks = useMemo(() => blocksForTerm(allBlocks, selectedTerm), [allBlocks, selectedTerm]);
+  const termLabel = selectedTerm === "ALL" ? undefined : selectedTerm === "FALL" ? "秋季" : "春季";
   const conflicts = useMemo(() => findConflicts(blocks), [blocks]);
   const slots = useMemo(() => layoutBlocks(blocks), [blocks]);
   const exclusions = useMemo(
@@ -126,7 +130,8 @@ function Index() {
     const course = COURSES.find((c) => c.code === code);
     if (!course) return prev;
     // 优先挑一组不撞当前课表的班别；若正在按学期筛选，先试该学期的班别。
-    const occupied = resolveBlocks(prev, COURSES).map((block) => ({
+    // 只按当前学期视图里看得见的时间来避让，否则切到秋季视图后仍会被春季班别挡住。
+    const occupied = blocksForTerm(resolveBlocks(prev, COURSES), selectedTerm).map((block) => ({
       day: block.day,
       start: block.start,
       end: block.end,
@@ -135,6 +140,21 @@ function Index() {
     const preferredTerm = selectedTerm === "ALL" ? undefined : selectedTerm;
     const picks = fittingPicks(prev, course, occupied, preferredTerm);
     return picks ? addCourse(prev, course, picks) : addCourse(prev, course);
+  };
+
+  // 加入课程是用户操作，可能产生提示；保持 addByCode 纯函数给批量载入示例用。
+  const handleAdd = (code: string) => {
+    // 状态更新仍走函数式，连续点击不会互相覆盖。
+    setState((prev) => addByCode(prev, code));
+    // 用当前状态预判结果：只是用来决定要不要提示，不参与写入。
+    const preview = addByCode(state, code);
+    if (preview === state) return;
+    // 目录里有大量没有上课时间的班别：加进去课表是空的，必须当场说清楚。
+    if (!resolveBlocks(preview, COURSES).some((block) => block.code === code)) {
+      toast(`${code} 没有可用的上课时间`, {
+        description: "课表上不会显示它；可在卡片里的「编辑时间段」补上。",
+      });
+    }
   };
 
   // 清空与移除都是破坏性操作：即时生效，但给 5 秒撤销窗口。
@@ -303,7 +323,7 @@ function Index() {
                 state={state}
                 conflictCodes={conflictCodes}
                 exclusionCodes={exclusionCodes}
-                onAdd={(code) => setState((prev) => addByCode(prev, code))}
+                onAdd={handleAdd}
                 onRemove={removeByCode}
                 onPick={(code, type, sectionId) =>
                   setState((prev) => setPick(prev, code, type, sectionId))
@@ -321,7 +341,13 @@ function Index() {
             </div>
 
             <div className={cn("min-w-0", mobileTab !== "calendar" && "hidden lg:block")}>
-              <WeekCalendar blocks={blocks} slots={slots} conflictKeys={conflictKeys} />
+              <WeekCalendar
+                blocks={blocks}
+                slots={slots}
+                conflictKeys={conflictKeys}
+                termLabel={termLabel}
+                hasSelections={state.selections.length > 0}
+              />
             </div>
           </div>
         )}
@@ -330,7 +356,13 @@ function Index() {
 
         {mainView === "split" && (
           <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
-            <WeekCalendar blocks={blocks} slots={slots} conflictKeys={conflictKeys} />
+            <WeekCalendar
+              blocks={blocks}
+              slots={slots}
+              conflictKeys={conflictKeys}
+              termLabel={termLabel}
+              hasSelections={state.selections.length > 0}
+            />
             <DegreeProgressPanel plannedCourseCodes={plannedCourseCodes} />
           </div>
         )}

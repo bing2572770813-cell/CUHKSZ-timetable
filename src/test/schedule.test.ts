@@ -5,6 +5,7 @@ import { COURSES } from "@/lib/schedule/courses";
 import { PRESETS } from "@/lib/schedule/palette";
 import {
   addCourse,
+  blocksForTerm,
   EMPTY_STATE,
   resolveBlocks,
   setColors,
@@ -198,5 +199,78 @@ describe("link sharing", () => {
 
   it("writes nothing to the link for an empty timetable", () => {
     expect(encodeState(EMPTY_STATE)).toEqual({});
+  });
+});
+
+describe("resolved blocks", () => {
+  it("never emits a block the calendar cannot draw", () => {
+    const undrawable: string[] = [];
+    for (const course of COURSES) {
+      for (const block of resolveBlocks(addCourse(EMPTY_STATE, course), COURSES)) {
+        const drawable =
+          block.end > block.start && block.day >= 1 && block.day <= 6 && block.start >= 0;
+        if (!drawable) {
+          undrawable.push(
+            `${course.code} ${block.sectionId} day=${block.day} ${block.start}–${block.end}`,
+          );
+        }
+      }
+    }
+    expect(undrawable.length, undrawable.slice(0, 5).join("\n")).toBe(0);
+  });
+
+  it("never pairs a section with itself as a conflict", () => {
+    const selfConflicts: string[] = [];
+    for (const course of COURSES) {
+      const state = addCourse(EMPTY_STATE, course);
+      for (const conflict of findConflicts(resolveBlocks(state, COURSES))) {
+        if (conflict.a.sectionId === conflict.b.sectionId) {
+          selfConflicts.push(
+            `${course.code} ${conflict.a.sectionId} day=${conflict.day} ${conflict.start}–${conflict.end}`,
+          );
+        }
+      }
+    }
+    expect(selfConflicts.length, selfConflicts.slice(0, 5).join("\n")).toBe(0);
+  });
+
+  it("tags each block with the term of the section it came from", () => {
+    const course = COURSES.find((c) => c.code === "STA2001")!;
+    const picked = (sectionId: string) =>
+      resolveBlocks(
+        setPick(addCourse(EMPTY_STATE, course), course.code, "LEC", sectionId),
+        COURSES,
+      );
+
+    const fall = picked("FALL_L01");
+    const spring = picked("SPRING_L01");
+    expect(fall.length).toBeGreaterThan(0);
+    expect(fall.every((block) => block.term === "FALL")).toBe(true);
+    expect(spring.every((block) => block.term === "SPRING")).toBe(true);
+  });
+
+  it("narrows the calendar to one term but keeps custom time slots", () => {
+    const base: Block = {
+      key: "a",
+      code: "A",
+      sectionId: "L1",
+      label: "LEC 01",
+      day: 1,
+      start: 540,
+      end: 620,
+      location: "",
+      instructor: "",
+      bg: "#000000",
+      fg: "#ffffff",
+    };
+    const blocks: Block[] = [
+      { ...base, key: "fall", term: "FALL" },
+      { ...base, key: "spring", term: "SPRING", day: 2 },
+      { ...base, key: "custom", day: 3 },
+    ];
+
+    expect(blocksForTerm(blocks, "FALL").map((block) => block.key)).toEqual(["fall", "custom"]);
+    expect(blocksForTerm(blocks, "SPRING").map((block) => block.key)).toEqual(["spring", "custom"]);
+    expect(blocksForTerm(blocks, "ALL")).toHaveLength(3);
   });
 });

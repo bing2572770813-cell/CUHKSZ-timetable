@@ -11,6 +11,7 @@ import {
   type SectionType,
   type Selection,
   type Term,
+  type TermFilter,
 } from "./types";
 
 export const EMPTY_STATE: PlanState = { selections: [], overrides: {} };
@@ -175,12 +176,21 @@ export function resolveBlocks(state: PlanState, courses: readonly Course[]): Blo
   for (const selection of state.selections) {
     const course = courses.find((c) => c.code === selection.code);
     if (!course) continue;
-    const push = (sectionId: string, label: string, instructor: string, meetings: Meeting[]) => {
+    const push = (
+      sectionId: string,
+      label: string,
+      instructor: string,
+      meetings: Meeting[],
+      term?: Term,
+    ) => {
       meetings.forEach((meeting, index) => {
+        // 目录数据里有 start === end === 0 的坏时间段；它画不出来，也不能参与冲突计算。
+        if (meeting.end <= meeting.start || meeting.day < 1 || meeting.day > 6) return;
         blocks.push({
           key: `${course.code}:${sectionId}:${index}`,
           code: course.code,
           sectionId,
+          ...(term ? { term } : {}),
           label,
           day: meeting.day,
           start: meeting.start,
@@ -196,9 +206,24 @@ export function resolveBlocks(state: PlanState, courses: readonly Course[]): Blo
       const ofType = course.sections.filter((s) => s.type === type);
       const section = ofType.find((s) => s.id === selection.picks[type]) ?? ofType[0];
       if (!section) continue;
-      push(section.id, section.label, section.instructor, getMeetings(state, course, section.id));
+      push(
+        section.id,
+        section.label,
+        section.instructor,
+        getMeetings(state, course, section.id),
+        section.term,
+      );
     }
     push(CUSTOM_SECTION_ID, "自定义", "", state.overrides[course.code]?.[CUSTOM_SECTION_ID] ?? []);
   }
   return blocks;
+}
+
+/**
+ * 周历按学期收窄：选了「秋季」就只画秋季班别。用户自建的额外时间段没有学期归属，
+ * 任何学期视图都保留，否则它会在切换学期时凭空消失。
+ */
+export function blocksForTerm(blocks: readonly Block[], term: TermFilter): Block[] {
+  if (term === "ALL") return [...blocks];
+  return blocks.filter((block) => block.term === undefined || block.term === term);
 }

@@ -13,7 +13,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { fittingPicks, resolveBlocks } from "@/lib/schedule/state";
+import { blocksForTerm, fittingPicks, resolveBlocks } from "@/lib/schedule/state";
 import { summarizeMeetings } from "@/lib/schedule/time";
 import type {
   Course,
@@ -163,16 +163,16 @@ export function ControlPanel({
   const selectedCodeList = useMemo(() => state.selections.map((s) => s.code), [state.selections]);
   const selectedCodes = useMemo(() => new Set(selectedCodeList), [selectedCodeList]);
 
-  // 已选课表占用的时间块。必须基于全量课程：被筛选隐藏的已选课同样占着时间。
+  // 已选课表占用的时间块。只算当前学期视图里的块：切到秋季后，春季班别不该挡住新增课程。
   const occupiedMeetings = useMemo<Meeting[]>(() => {
-    const blocks = resolveBlocks(state, allCourses);
+    const blocks = blocksForTerm(resolveBlocks(state, allCourses), selectedTerm);
     return blocks.map((b) => ({
       day: b.day,
       start: b.start,
       end: b.end,
       location: b.location,
     }));
-  }, [state, allCourses]);
+  }, [state, allCourses, selectedTerm]);
 
   // 与已选课程互为互斥的课程代码（任一方列出即算）。
   const excludedBySelection = useMemo(() => {
@@ -525,7 +525,7 @@ export function ControlPanel({
             </div>
 
             <p className="col-start-2 text-[11px] text-muted-foreground">
-              只过滤课程列表；加入课程时会优先选该学期的班别。
+              周历只画该学期的班别；课程列表也按开课学期过滤，加入时会优先选该学期的班别。
             </p>
 
             <div className="grid grid-cols-[2.75rem_minmax(0,1fr)] items-center gap-2">

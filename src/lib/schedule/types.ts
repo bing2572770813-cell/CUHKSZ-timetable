@@ -59,6 +59,8 @@ export interface Block {
   key: string;
   code: string;
   sectionId: string;
+  /** 该块所属班别的学期；用户自建的额外时间段没有学期，任何学期视图都会显示。 */
+  term?: Term;
   label: string;
   day: number;
   start: number;

@@ -17,10 +17,16 @@ export function WeekCalendar({
   blocks,
   slots,
   conflictKeys,
+  termLabel,
+  hasSelections = false,
 }: {
   blocks: Block[];
   slots: Map<string, Slot>;
   conflictKeys: Set<string>;
+  /** 当前学期筛选的文案；有值时周历只包含该学期班别。 */
+  termLabel?: string | undefined;
+  /** 已选课程不为空时，空周历的原因和「还没选课」是两回事。 */
+  hasSelections?: boolean;
 }) {
   const [fullDay, setFullDay] = useState(false);
 
@@ -63,6 +69,7 @@ export function WeekCalendar({
       <div className="flex items-center justify-between gap-2 px-3 pt-2.5">
         <p className="text-xs tabular-nums text-muted-foreground">
           {formatTime(rangeStart)}–{formatTime(rangeEnd)}
+          {termLabel && <span className="ml-1.5">· 仅{termLabel}班别</span>}
           {!fullDay && blocks.length > 0 && <span className="ml-1.5">· 仅显示有课时段</span>}
         </p>
         {blocks.length > 0 && (
@@ -145,9 +152,11 @@ export function WeekCalendar({
                     const conflict = conflictKeys.has(b.key);
                     const minutes = end - start;
                     const range = formatRange(b.start, b.end);
+                    const termText = b.term === "FALL" ? "秋季" : b.term === "SPRING" ? "春季" : "";
                     const details = [
                       `${b.code} ${b.label}`,
                       `${dayLabel(b.day)} ${range}`,
+                      termText,
                       b.location,
                       b.instructor,
                       conflict ? "时间冲突" : "",
@@ -159,8 +168,10 @@ export function WeekCalendar({
                         data-code={b.code}
                         data-conflict={conflict}
                         title={details.join("\n")}
+                        role="group"
+                        tabIndex={0}
                         aria-label={details.join("，")}
-                        className="absolute p-px"
+                        className="absolute p-px focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
                         style={{
                           top: percent(start),
                           height: `${(minutes / span) * 100}%`,
@@ -196,7 +207,11 @@ export function WeekCalendar({
 
             {blocks.length === 0 && (
               <p className="pointer-events-none col-[2/8] row-start-1 self-center text-center text-sm text-muted-foreground">
-                从左侧加入课程，课表会显示在这里
+                {!hasSelections
+                  ? "从左侧加入课程，课表会显示在这里"
+                  : termLabel
+                    ? `已选课程没有${termLabel}班别，换一个学期或改选班别后显示`
+                    : "已选课程没有可显示的班别，先确认所选班别是否有上课时间"}
               </p>
             )}
           </div>
