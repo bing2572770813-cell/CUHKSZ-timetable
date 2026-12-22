@@ -1,32 +1,104 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { CalendarDays, Columns2, GraduationCap, ListChecks } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CalendarDays, Columns2, GraduationCap, ListChecks, Loader2 } from "lucide-react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
-import { DegreeProgressPanel } from "@/components/DegreeProgressPanel";
 import { ConflictBanner } from "@/components/schedule/ConflictBanner";
 import { type CatalogStatus, ControlPanel } from "@/components/schedule/ControlPanel";
+import { ExportMenu } from "@/components/schedule/ExportMenu";
+import { ScheduleSwitcher } from "@/components/schedule/ScheduleSwitcher";
 import { ShareButton } from "@/components/schedule/ShareButton";
 import { WeekCalendar } from "@/components/schedule/WeekCalendar";
 import { Button } from "@/components/ui/button";
+import { buildCourseCatalog, type CourseCatalog } from "@/lib/schedule/catalog";
 import { getCachedCatalog, loadCatalog } from "@/lib/schedule/catalog-loader";
 import { EXAMPLE_CODES } from "@/lib/schedule/catalog-meta";
 import { findConflicts, findExclusions, layoutBlocks } from "@/lib/schedule/conflicts";
 import {
+  filterCoursesByTermAndLevel,
+  optionalTermLabel,
+  type LevelFilter,
+} from "@/lib/schedule/filters";
+import {
   addCourse,
   blocksForTerm,
+  courseHasBlocks,
+  defaultPicks,
   EMPTY_STATE,
   fittingPicks,
+  groupMeetingsByDay,
   removeCourse,
   resetMeetings,
   resolveBlocks,
+  resolveScheduleBlocks,
+  scheduleSignature,
   setColors,
   setMeetings,
   setPick,
 } from "@/lib/schedule/state";
-import type { Course, PlanState } from "@/lib/schedule/types";
+import {
+  createDefaultStore,
+  createSchedule,
+  deleteSchedule,
+  duplicateSchedule,
+  getActiveSchedule,
+  importSharedScheduleWithMeta,
+  loadScheduleStore,
+  parseScheduleStore,
+  renameSchedule,
+  saveScheduleStore,
+  STORAGE_KEY,
+  switchSchedule,
+  syncScheduleFromUrl,
+  updateActiveScheduleState,
+  type ScheduleStore,
+} from "@/lib/schedule/storage";
+import type { Block, Course, CourseIndexEntry, PlanState, TermFilter } from "@/lib/schedule/types";
 import { decodeState, encodeState, type PlanSearch } from "@/lib/schedule/url-state";
+import { sanitizeSearchParam } from "@/lib/security";
 import { cn } from "@/lib/utils";
+
+const loadDegreeProgressPanel = () =>
+  import("@/components/DegreeProgressPanel").then((m) => ({ default: m.DegreeProgressPanel }));
+
+const DegreeProgressPanel = lazy(loadDegreeProgressPanel);
+
+const EMPTY_COURSES: readonly Course[] = [];
+const EMPTY_COURSE_MAP: ReadonlyMap<string, Course> = new Map();
+const EMPTY_INDEX_MAP: ReadonlyMap<string, CourseIndexEntry> = new Map();
+const EMPTY_EXCLUSION_INDEX: ReadonlyMap<string, ReadonlySet<string>> = new Map();
+
+function DegreeProgressFallback() {
+  return (
+    <div
+      role="status"
+      aria-busy="true"
+      aria-label="正在加载专业修读进度"
+      className="grid gap-4 rounded-xl border border-border bg-card p-5 shadow-sm"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="grid gap-2">
+          <div className="h-5 w-44 animate-pulse rounded bg-muted" />
+          <div className="h-3.5 w-64 animate-pulse rounded bg-muted/70" />
+        </div>
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          <Loader2 className="size-3.5 animate-spin" />
+          正在加载专业修读进度…
+        </div>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="h-10 animate-pulse rounded-lg bg-muted/70" />
+        <div className="h-10 animate-pulse rounded-lg bg-muted/70" />
+      </div>
+      <div className="h-3 w-full animate-pulse rounded-full bg-muted/80" />
+      <div className="grid gap-2.5">
+        <div className="h-16 animate-pulse rounded-lg border border-border/60 bg-muted/40" />
+        <div className="h-16 animate-pulse rounded-lg border border-border/60 bg-muted/40" />
+        <div className="h-16 animate-pulse rounded-lg border border-border/60 bg-muted/40" />
+      </div>
+    </div>
+  );
+}
 
 const CREDIT = "2026 AI Vibe Coding 大赛";
 const TITLE = "选课试排器｜课表试排与冲突检测";
@@ -38,10 +110,10 @@ type MainView = "schedule" | "progress" | "split";
 export const Route = createFileRoute("/")({
   validateSearch: (search: Record<string, unknown>): PlanSearch => {
     const result: PlanSearch = {};
-    const s = search["s"];
-    const o = search["o"];
-    if (typeof s === "string" && s !== "") result.s = s;
-    if (typeof o === "string" && o !== "") result.o = o;
+    const s = sanitizeSearchParam(search["s"], { maxLength: 4096 });
+    const o = sanitizeSearchParam(search["o"], { maxLength: 16384, pattern: /^[A-Za-z0-9_-]+$/ });
+    if (s !== undefined) result.s = s;
+    if (o !== undefined) result.o = o;
     return result;
   },
   head: () => ({
@@ -57,121 +129,251 @@ export const Route = createFileRoute("/")({
   component: Index,
 });
 
+function sameSearch(a: PlanSearch, b: PlanSearch): boolean {
+  return (a.s ?? "") === (b.s ?? "") && (a.o ?? "") === (b.o ?? "");
+}
+
+function hasSavedScheduleInStorage(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    return Boolean(raw && raw.trim() !== "");
+  } catch {
+    return false;
+  }
+}
+
 function Index() {
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
   const initialSearchRef = useRef(search);
 
-  const [catalog, setCatalog] = useState<readonly Course[] | null>(() => getCachedCatalog());
+  const [catalog, setCatalog] = useState<CourseCatalog | null>(() => {
+    const cached = getCachedCatalog();
+    return cached ? buildCourseCatalog(cached) : null;
+  });
   const [catalogStatus, setCatalogStatus] = useState<CatalogStatus>(() =>
     getCachedCatalog() ? "ready" : "idle",
   );
+  const [catalogError, setCatalogError] = useState<string | null>(null);
   const [hydratingSharedLink, setHydratingSharedLink] = useState<boolean>(
     () => Boolean(search.s) && !getCachedCatalog(),
   );
-  // The link is read once on load; afterwards this state is the working copy and the
-  // effect below mirrors it back into the address bar.
-  const [state, setState] = useState<PlanState>(() => {
+  // Initial SSR/first-render state comes from URL query once catalog is ready; client mount
+  // restores saved localStorage schedules and merges any incoming shared URL non-destructively.
+  const [store, setStore] = useState<ScheduleStore>(() => {
     const cached = getCachedCatalog();
-    return cached && search.s ? decodeState(search, cached) : EMPTY_STATE;
+    const preloaded = cached ? buildCourseCatalog(cached) : null;
+    return createDefaultStore(
+      preloaded && search.s ? decodeState(search, preloaded.byCode) : EMPTY_STATE,
+    );
   });
+  const initialStoreRef = useRef(store);
   const [ready, setReady] = useState(false);
-  const [selectedTerm, setSelectedTerm] = useState<"ALL" | "FALL" | "SPRING">("ALL");
-  const [selectedLevel, setSelectedLevel] = useState<"ALL" | "UG" | "PG">("ALL");
+  const [hydrated, setHydrated] = useState(false);
+  const [selectedTerm, setSelectedTerm] = useState<TermFilter>("ALL");
+  const [selectedLevel, setSelectedLevel] = useState<LevelFilter>("ALL");
   const [mobileTab, setMobileTab] = useState<"panel" | "calendar">("panel");
   const [mainView, setMainView] = useState<MainView>("schedule");
+  const lastSyncedRef = useRef<PlanSearch>(search);
+  const hydratedOnceRef = useRef(false);
+  const [liveAnnouncement, setLiveAnnouncement] = useState("");
+
+  const activeSchedule = useMemo(() => getActiveSchedule(store), [store]);
+  const state = activeSchedule.state;
+
+  const setState = useCallback((next: PlanState | ((prev: PlanState) => PlanState)) => {
+    setStore((prevStore) => {
+      const current = getActiveSchedule(prevStore).state;
+      const resolved = typeof next === "function" ? next(current) : next;
+      if (resolved === current) return prevStore;
+      return updateActiveScheduleState(prevStore, resolved);
+    });
+  }, []);
   useEffect(() => setReady(true), []);
 
-  const allCourses = useMemo(() => catalog ?? [], [catalog]);
-
-  const ensureCatalog = useCallback(async (): Promise<readonly Course[] | null> => {
+  const ensureCatalog = useCallback(async (): Promise<CourseCatalog | null> => {
+    if (catalog) return catalog;
     const cached = getCachedCatalog();
     if (cached) {
-      setCatalog(cached);
+      const built = buildCourseCatalog(cached);
+      setCatalog(built);
       setCatalogStatus("ready");
-      return cached;
+      setCatalogError(null);
+      return built;
     }
     setCatalogStatus("loading");
+    setCatalogError(null);
     try {
       const loaded = await loadCatalog();
-      setCatalog(loaded);
+      const built = buildCourseCatalog(loaded);
+      setCatalog(built);
       setCatalogStatus("ready");
-      return loaded;
-    } catch {
+      return built;
+    } catch (error: unknown) {
       setCatalogStatus("error");
+      setCatalogError(error instanceof Error ? error.message : "请检查网络后重试");
       return null;
     }
+  }, [catalog]);
+
+  const hydrateWithCatalog = useCallback((built: CourseCatalog) => {
+    if (hydratedOnceRef.current) return;
+    hydratedOnceRef.current = true;
+    const saved = loadScheduleStore(built.byCode);
+    const initialSearch = initialSearchRef.current;
+    const hasUrlSchedule = Boolean(initialSearch.s);
+    if (hasUrlSchedule) {
+      const result = importSharedScheduleWithMeta(saved, decodeState(initialSearch, built.byCode));
+      setStore(result.store);
+      if (result.action === "created") {
+        toast(`已导入分享课表为「${result.schedule.name}」`, {
+          description: `原有 ${saved.schedules.length} 个本地方案均已保留`,
+        });
+      } else if (result.action === "switched") {
+        toast(`已切换到匹配的本地方案「${result.schedule.name}」`);
+      }
+    } else {
+      setStore(saved);
+    }
+    setHydratingSharedLink(false);
+    setHydrated(true);
   }, []);
 
+  // Hydrate shared links (?s=...) or saved localStorage schedules on client mount without
+  // downloading the catalog for fresh visitors who have neither.
   useEffect(() => {
-    if (!hydratingSharedLink) return;
+    if (hydratedOnceRef.current) return;
+    const hasUrlSchedule = Boolean(initialSearchRef.current.s);
+    const hasSaved = hasSavedScheduleInStorage();
+    if (!hasUrlSchedule && !hasSaved) {
+      hydratedOnceRef.current = true;
+      setHydrated(true);
+      return;
+    }
+    if (catalog) {
+      hydrateWithCatalog(catalog);
+      return;
+    }
     let cancelled = false;
     setCatalogStatus("loading");
-    loadCatalog()
+    setCatalogError(null);
+    void loadCatalog()
       .then((loaded) => {
         if (cancelled) return;
-        setCatalog(loaded);
+        const built = buildCourseCatalog(loaded);
+        setCatalog(built);
         setCatalogStatus("ready");
-        setState(decodeState(initialSearchRef.current, loaded));
-        setHydratingSharedLink(false);
+        hydrateWithCatalog(built);
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         if (cancelled) return;
         setCatalogStatus("error");
+        setCatalogError(error instanceof Error ? error.message : "请检查网络后重试");
       });
     return () => {
       cancelled = true;
     };
-  }, [hydratingSharedLink]);
+  }, [catalog, hydrateWithCatalog]);
+
+  // Persist schedule changes to localStorage automatically after client hydration.
+  useEffect(() => {
+    if (!hydrated || store === initialStoreRef.current) return;
+    saveScheduleStore(store);
+  }, [store, hydrated]);
+
+  // Sync schedule changes made in other browser tabs via the storage event.
+  useEffect(() => {
+    if (!hydrated || !catalog) return;
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key !== STORAGE_KEY || !event.newValue) return;
+      const incoming = parseScheduleStore(event.newValue, catalog.byCode);
+      if (incoming) setStore(incoming);
+    };
+    window.addEventListener("storage", handleStorage);
+    return () => window.removeEventListener("storage", handleStorage);
+  }, [hydrated, catalog]);
+
+  // Preserve browser Back/Forward navigation: when URL search changes externally, reconcile without
+  // overwriting existing saved plans.
+  useEffect(() => {
+    if (!hydrated || !catalog) return;
+    if (sameSearch(search, lastSyncedRef.current)) return;
+    lastSyncedRef.current = search;
+    const decoded = decodeState(search, catalog.byCode);
+    setStore((prevStore) => syncScheduleFromUrl(prevStore, decoded));
+  }, [search, hydrated, catalog]);
 
   const retryCatalog = useCallback(async () => {
-    const loaded = await ensureCatalog();
-    if (!loaded) return;
-    if (hydratingSharedLink) {
-      setState(decodeState(initialSearchRef.current, loaded));
-      setHydratingSharedLink(false);
+    const built = await ensureCatalog();
+    if (!built) return;
+    if (!hydratedOnceRef.current) {
+      hydrateWithCatalog(built);
     }
-  }, [ensureCatalog, hydratingSharedLink]);
+  }, [ensureCatalog, hydrateWithCatalog]);
+
+  const allCourses = catalog?.courses ?? EMPTY_COURSES;
+  const courseByCode = catalog?.byCode ?? EMPTY_COURSE_MAP;
+  const courseIndexByCode = catalog?.indexByCode ?? EMPTY_INDEX_MAP;
+  const exclusionIndex = catalog?.exclusionIndex ?? EMPTY_EXCLUSION_INDEX;
+
+  const prefetchDegreeProgress = useCallback(() => {
+    void loadDegreeProgressPanel();
+  }, []);
 
   // 【2 的位置】从 state.selections 提取当前已选课程代码，传给修读进度组件做“本学期拟选”双色预览
-  const plannedCourseCodes = useMemo(() => state.selections.map((s) => s.code), [state.selections]);
+  const selectedCodesKey = state.selections.map((s) => s.code).join("\0");
+  const plannedCourseCodes = useMemo(
+    () => (selectedCodesKey ? selectedCodesKey.split("\0") : []),
+    [selectedCodesKey],
+  );
 
-  const visibleCourses = useMemo(() => {
-    return allCourses.filter((course) => {
-      const terms = (course as { terms?: string[] }).terms;
-      const matchesTerm =
-        selectedTerm === "ALL" || (Array.isArray(terms) ? terms.includes(selectedTerm) : true);
-
-      const level = (course as { level?: string }).level;
-      const matchesLevel = selectedLevel === "ALL" || (level ? level === selectedLevel : true);
-
-      return matchesTerm && matchesLevel;
-    });
-  }, [allCourses, selectedTerm, selectedLevel]);
+  const visibleCourses = useMemo(
+    () => filterCoursesByTermAndLevel(allCourses, selectedTerm, selectedLevel),
+    [allCourses, selectedTerm, selectedLevel],
+  );
 
   const encoded = useMemo(() => encodeState(state), [state]);
   useEffect(() => {
-    if (hydratingSharedLink) return;
+    // Wait until the catalog has loaded and initial URL/localStorage state has been hydrated
+    // so a shared link (?s=...) is never overwritten with an empty query during chunk loading.
+    if (!hydrated || hydratingSharedLink) return;
+    if (sameSearch(encoded, search)) {
+      lastSyncedRef.current = encoded;
+      return;
+    }
     // Short delay: dragging a color picker would otherwise hit the browser's history rate limit.
     const timer = window.setTimeout(() => {
+      lastSyncedRef.current = encoded;
       void navigate({ to: ".", search: encoded, replace: true, resetScroll: false });
     }, 150);
     return () => window.clearTimeout(timer);
-  }, [encoded, hydratingSharedLink, navigate]);
+  }, [encoded, hydrated, hydratingSharedLink, navigate, search]);
 
-  // 学期筛选现在也作用于周历：选「秋季」时只画秋季班别，冲突也只在这批块之间计算。
-  const allBlocks = useMemo(() => resolveBlocks(state, allCourses), [state, allCourses]);
-  const blocks = useMemo(() => blocksForTerm(allBlocks, selectedTerm), [allBlocks, selectedTerm]);
-  const termLabel = selectedTerm === "ALL" ? undefined : selectedTerm === "FALL" ? "秋季" : "春季";
-  const conflicts = useMemo(() => findConflicts(blocks), [blocks]);
-  const slots = useMemo(() => layoutBlocks(blocks), [blocks]);
+  // 仅依赖选课、班别签名与时间覆盖解析课表几何结构：
+  // 修改颜色（setColors）只走 O(blocks) 的颜色映射，完全跳过冲突扫描、布局与占用区间重建。
+  const scheduleKey = scheduleSignature(state.selections);
+  const scheduleBlocks = useMemo(
+    () => resolveScheduleBlocks(scheduleKey, state.overrides, courseByCode, selectedTerm),
+    [scheduleKey, state.overrides, courseByCode, selectedTerm],
+  );
+  const blocks = useMemo<Block[]>(() => {
+    if (scheduleBlocks.length === 0) return scheduleBlocks;
+    const colorsByCode = new Map(state.selections.map((sel) => [sel.code, sel]));
+    return scheduleBlocks.map((block) => {
+      const sel = colorsByCode.get(block.code);
+      if (!sel) return block;
+      return { ...block, bg: sel.bg, fg: sel.fg };
+    });
+  }, [scheduleBlocks, state.selections]);
+
+  const termLabel = optionalTermLabel(selectedTerm);
+  const conflicts = useMemo(() => findConflicts(scheduleBlocks), [scheduleBlocks]);
+  const slots = useMemo(() => layoutBlocks(scheduleBlocks), [scheduleBlocks]);
+  const occupiedByDay = useMemo(() => groupMeetingsByDay(scheduleBlocks), [scheduleBlocks]);
   const exclusions = useMemo(
-    () =>
-      findExclusions(
-        state.selections.map((s) => s.code),
-        allCourses,
-      ),
-    [state.selections, allCourses],
+    () => findExclusions(plannedCourseCodes, courseByCode),
+    [plannedCourseCodes, courseByCode],
   );
   const conflictKeys = useMemo(
     () => new Set(conflicts.flatMap((c) => [c.a.key, c.b.key])),
@@ -186,37 +388,77 @@ function Index() {
     [exclusions],
   );
 
-  const credits = state.selections.reduce(
-    (sum, sel) => sum + (allCourses.find((c) => c.code === sel.code)?.credits ?? 0),
-    0,
+  const credits = useMemo(
+    () => plannedCourseCodes.reduce((sum, code) => sum + (courseByCode.get(code)?.credits ?? 0), 0),
+    [plannedCourseCodes, courseByCode],
+  );
+  const displayedCourseCodes = useMemo(
+    () =>
+      selectedTerm === "ALL"
+        ? state.selections.map((s) => s.code)
+        : Array.from(new Set(blocks.map((b) => b.code))),
+    [selectedTerm, state.selections, blocks],
+  );
+  const displayedCredits = useMemo(
+    () =>
+      displayedCourseCodes.reduce((sum, code) => sum + (courseByCode.get(code)?.credits ?? 0), 0),
+    [displayedCourseCodes, courseByCode],
   );
 
-  const addByCodeWithCatalog = (prev: PlanState, code: string, courseList: readonly Course[]) => {
-    const course = courseList.find((c) => c.code === code);
+  const addByCodeWithCatalog = (
+    prev: PlanState,
+    code: string,
+    targetCatalog: CourseCatalog,
+  ): PlanState => {
+    const course = targetCatalog.byCode.get(code);
     if (!course) return prev;
     // 优先挑一组不撞当前课表的班别；若正在按学期筛选，先试该学期的班别。
     // 只按当前学期视图里看得见的时间来避让，否则切到秋季视图后仍会被春季班别挡住。
-    const occupied = blocksForTerm(resolveBlocks(prev, courseList), selectedTerm).map((block) => ({
-      day: block.day,
-      start: block.start,
-      end: block.end,
-      location: block.location,
-    }));
+    const occupied =
+      prev === state && targetCatalog === catalog
+        ? occupiedByDay
+        : groupMeetingsByDay(
+            blocksForTerm(resolveBlocks(prev, targetCatalog.byCode), selectedTerm),
+          );
     const preferredTerm = selectedTerm === "ALL" ? undefined : selectedTerm;
-    const picks = fittingPicks(prev, course, occupied, preferredTerm);
+    const picks =
+      fittingPicks(
+        prev.overrides,
+        course,
+        occupied,
+        preferredTerm,
+        preferredTerm !== undefined,
+        targetCatalog.indexByCode.get(code),
+      ) ?? (preferredTerm ? defaultPicks(course, preferredTerm) : undefined);
     return picks ? addCourse(prev, course, picks) : addCourse(prev, course);
   };
 
   // 加入课程是用户操作，可能产生提示；保持 addByCodeWithCatalog 纯函数给批量载入示例用。
   const handleAdd = (code: string) => {
+    if (!catalog) return;
+    const course = catalog.byCode.get(code);
+    if (!course) return;
+    // 用当前状态预判结果（复用已 memoized 的 occupiedByDay），避免重复 resolveBlocks。
+    const preview = addByCodeWithCatalog(state, code, catalog);
     // 状态更新仍走函数式，连续点击不会互相覆盖。
-    setState((prev) => addByCodeWithCatalog(prev, code, allCourses));
-    // 用当前状态预判结果：只是用来决定要不要提示，不参与写入。
-    const preview = addByCodeWithCatalog(state, code, allCourses);
+    setState((prev) => (prev === state ? preview : addByCodeWithCatalog(prev, code, catalog)));
     if (preview === state) return;
+    const nextCredits = preview.selections.reduce(
+      (sum, sel) => sum + (catalog.byCode.get(sel.code)?.credits ?? 0),
+      0,
+    );
+    setLiveAnnouncement(
+      `已加入 ${code}，当前已选 ${preview.selections.length} 门课程，共 ${nextCredits} 学分`,
+    );
     // 目录里有大量没有上课时间的班别：加进去课表是空的，必须当场说清楚。
-    if (!resolveBlocks(preview, allCourses).some((block) => block.code === code)) {
-      toast(`${code} 没有可用的上课时间`, {
+    const hasVisibleBlocks =
+      selectedTerm === "ALL"
+        ? courseHasBlocks(preview, course, catalog.indexByCode.get(code))
+        : blocksForTerm(resolveBlocks(preview, catalog.byCode), selectedTerm).some(
+            (block) => block.code === code,
+          );
+    if (!hasVisibleBlocks) {
+      toast(termLabel ? `${code} 在${termLabel}没有可用的上课时间` : `${code} 没有可用的上课时间`, {
         description: "课表上不会显示它；可在卡片里的「编辑时间段」补上。",
       });
     }
@@ -225,9 +467,12 @@ function Index() {
   const handleLoadExample = async () => {
     const loaded = catalog ?? (await ensureCatalog());
     if (!loaded) return;
-    setState(
-      EXAMPLE_CODES.reduce((prev, code) => addByCodeWithCatalog(prev, code, loaded), EMPTY_STATE),
+    const next = EXAMPLE_CODES.reduce(
+      (prev, code) => addByCodeWithCatalog(prev, code, loaded),
+      EMPTY_STATE,
     );
+    setState(next);
+    setLiveAnnouncement(`已载入示例课表，共 ${next.selections.length} 门课程`);
   };
 
   // 清空与移除都是破坏性操作：即时生效，但给 5 秒撤销窗口。
@@ -235,9 +480,16 @@ function Index() {
     const previous = state;
     if (previous.selections.length === 0) return;
     setState(EMPTY_STATE);
+    setLiveAnnouncement(`已清空 ${previous.selections.length} 门课程`);
     toast(`已清空 ${previous.selections.length} 门课程`, {
       description: "整张课表已移除",
-      action: { label: "撤销", onClick: () => setState(previous) },
+      action: {
+        label: "撤销",
+        onClick: () => {
+          setState(previous);
+          setLiveAnnouncement(`已恢复 ${previous.selections.length} 门课程`);
+        },
+      },
     });
   };
 
@@ -246,11 +498,19 @@ function Index() {
     if (index === -1) return;
     const removed = state.selections[index]!;
     const removedOverrides = state.overrides[code];
+    const nextState = removeCourse(state, code);
+    const nextCredits = nextState.selections.reduce(
+      (sum, sel) => sum + (courseByCode.get(sel.code)?.credits ?? 0),
+      0,
+    );
     setState((prev) => removeCourse(prev, code));
+    setLiveAnnouncement(
+      `已移除 ${code}，当前已选 ${nextState.selections.length} 门课程，共 ${nextCredits} 学分`,
+    );
     toast(`已移除 ${code}`, {
       action: {
         label: "撤销",
-        onClick: () =>
+        onClick: () => {
           setState((prev) => {
             if (prev.selections.some((selection) => selection.code === code)) return prev;
             const selections = [...prev.selections];
@@ -261,13 +521,89 @@ function Index() {
                 ? { ...prev.overrides, [code]: removedOverrides }
                 : prev.overrides,
             };
-          }),
+          });
+          setLiveAnnouncement(`已恢复 ${code}`);
+        },
       },
     });
   };
 
+  const focusCourseInPanel = (code: string) => {
+    setMobileTab("panel");
+    window.requestAnimationFrame(() => {
+      const card = document.querySelector<HTMLElement>(`[data-testid="selected-${code}"]`);
+      card?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    });
+  };
+
+  const controlPanel = (
+    <ControlPanel
+      courses={visibleCourses}
+      allCourses={allCourses}
+      courseByCode={courseByCode}
+      courseIndexByCode={courseIndexByCode}
+      exclusionIndex={exclusionIndex}
+      occupiedByDay={occupiedByDay}
+      catalogStatus={catalogStatus}
+      catalogError={catalogError}
+      hydratingSharedLink={hydratingSharedLink}
+      onEnsureCatalog={() => void ensureCatalog()}
+      onRetryCatalog={() => void retryCatalog()}
+      selectedTerm={selectedTerm}
+      onSelectTerm={setSelectedTerm}
+      selectedLevel={selectedLevel}
+      onSelectLevel={setSelectedLevel}
+      state={state}
+      conflictCodes={conflictCodes}
+      exclusionCodes={exclusionCodes}
+      onAdd={handleAdd}
+      onRemove={removeByCode}
+      onPick={(code, type, sectionId) => setState((prev) => setPick(prev, code, type, sectionId))}
+      onColors={(code, colors) => setState((prev) => setColors(prev, code, colors))}
+      onMeetings={(code, sectionId, meetings) =>
+        setState((prev) => setMeetings(prev, code, sectionId, meetings))
+      }
+      onResetMeetings={(code, sectionId) =>
+        setState((prev) => resetMeetings(prev, code, sectionId))
+      }
+      onLoadExample={() => void handleLoadExample()}
+      onOpenMobileCalendar={() => setMobileTab("calendar")}
+    />
+  );
+
+  const weekCalendar = (
+    <WeekCalendar
+      blocks={blocks}
+      slots={slots}
+      conflictKeys={conflictKeys}
+      termLabel={termLabel}
+      hasSelections={state.selections.length > 0}
+      courses={allCourses}
+      state={state}
+      onPick={(code, type, sectionId) => setState((prev) => setPick(prev, code, type, sectionId))}
+      onColors={(code, colors) => setState((prev) => setColors(prev, code, colors))}
+      onRemove={removeByCode}
+      onFocusCourse={focusCourseInPanel}
+    />
+  );
+
   return (
     <div className="flex min-h-screen flex-col bg-background" data-ready={ready}>
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground focus:shadow-lg focus:outline-hidden focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:ring-offset-background"
+      >
+        跳到主要内容
+      </a>
+      <div
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        data-testid="course-live-region"
+        className="sr-only"
+      >
+        {liveAnnouncement}
+      </div>
       <header className="border-b border-border bg-card/70">
         <div className="mx-auto grid w-full max-w-[1500px] gap-3 px-3.5 py-3.5 sm:px-4 sm:py-4 md:grid-cols-[minmax(0,1fr)_auto] md:items-center">
           <div className="min-w-0">
@@ -276,12 +612,48 @@ function Index() {
                 选课试排器
               </h1>
               <span className="rounded-full border border-primary/30 bg-primary/10 px-2.5 py-0.5 text-xs font-semibold text-primary">
-                {CREDIT}
+                2026 <span lang="en">AI Vibe Coding</span> 大赛
               </span>
             </div>
             <p className="mt-1 text-xs text-muted-foreground sm:text-sm">{DESCRIPTION}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <ScheduleSwitcher
+              schedules={store.schedules}
+              activeId={store.activeId}
+              courses={allCourses}
+              onSelect={(id) => setStore((prev) => switchSchedule(prev, id))}
+              onCreate={() => {
+                setStore((prev) => createSchedule(prev));
+                toast("已新建空白课表方案");
+              }}
+              onRename={(id, name) => {
+                setStore((prev) => renameSchedule(prev, id, name));
+                toast(`已重命名为「${name}」`);
+              }}
+              onDuplicate={(id) => {
+                setStore((prev) => duplicateSchedule(prev, id));
+                toast("已复制当前课表方案");
+              }}
+              onDelete={(id) => {
+                const previousStore = store;
+                const target = previousStore.schedules.find((s) => s.id === id);
+                setStore((prev) => deleteSchedule(prev, id));
+                if (target) {
+                  toast(
+                    previousStore.schedules.length > 1
+                      ? `已删除「${target.name}」`
+                      : `已重置「${target.name}」`,
+                    {
+                      action: {
+                        label: "撤销",
+                        onClick: () => setStore(previousStore),
+                      },
+                    },
+                  );
+                }
+              }}
+            />
             <p
               className="mr-1 text-xs tabular-nums text-muted-foreground sm:text-sm"
               data-testid="summary"
@@ -289,6 +661,16 @@ function Index() {
               已选 <span className="font-semibold text-foreground">{state.selections.length}</span>{" "}
               门 · <span className="font-semibold text-foreground">{credits}</span> 学分
             </p>
+            <ExportMenu
+              scheduleName={activeSchedule.name}
+              blocks={blocks}
+              slots={slots}
+              conflictKeys={conflictKeys}
+              courses={allCourses}
+              selectedTerm={selectedTerm}
+              credits={displayedCredits}
+              courseCount={displayedCourseCodes.length}
+            />
             <ShareButton search={hydratingSharedLink ? initialSearchRef.current : encoded} />
             <Button
               variant="outline"
@@ -302,40 +684,50 @@ function Index() {
         </div>
 
         {/* 【3 的位置】顶部主功能切换栏（排课表 / 修读进度 / 桌面对照） */}
-        <div className="border-t border-border/70 bg-background/60 px-3.5 py-2 sm:px-4">
+        <nav
+          aria-label="主视图切换"
+          className="border-t border-border/70 bg-background/60 px-3.5 py-2 sm:px-4"
+        >
           <div className="mx-auto flex w-full max-w-[1500px] flex-wrap items-center gap-2">
             <Button
               type="button"
               size="sm"
+              aria-pressed={mainView === "schedule"}
               variant={mainView === "schedule" ? "default" : "outline"}
               onClick={() => setMainView("schedule")}
               className="gap-1.5"
             >
-              <CalendarDays className="size-3.5" />
+              <CalendarDays className="size-3.5" aria-hidden="true" />
               排课表
             </Button>
             <Button
               type="button"
               size="sm"
+              aria-pressed={mainView === "progress"}
               variant={mainView === "progress" ? "default" : "outline"}
+              onMouseEnter={prefetchDegreeProgress}
+              onFocus={prefetchDegreeProgress}
               onClick={() => setMainView("progress")}
               className="gap-1.5"
             >
-              <GraduationCap className="size-3.5" />
+              <GraduationCap className="size-3.5" aria-hidden="true" />
               专业修读进度
             </Button>
             <Button
               type="button"
               size="sm"
+              aria-pressed={mainView === "split"}
               variant={mainView === "split" ? "default" : "outline"}
+              onMouseEnter={prefetchDegreeProgress}
+              onFocus={prefetchDegreeProgress}
               onClick={() => setMainView("split")}
               className="hidden gap-1.5 lg:inline-flex"
             >
-              <Columns2 className="size-3.5" />
+              <Columns2 className="size-3.5" aria-hidden="true" />
               课表 + 进度对照
             </Button>
           </div>
-        </div>
+        </nav>
 
         {/* 移动端视图切换栏（仅在“排课表”视图且 lg 以下显示） */}
         {mainView === "schedule" && (
@@ -351,13 +743,13 @@ function Index() {
                 aria-selected={mobileTab === "panel"}
                 onClick={() => setMobileTab("panel")}
                 className={cn(
-                  "flex cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-medium transition-colors",
+                  "flex min-h-9 cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
                   mobileTab === "panel"
                     ? "bg-background text-foreground shadow-xs"
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
-                <ListChecks className="size-3.5" />
+                <ListChecks className="size-3.5" aria-hidden="true" />
                 选课与已选 ({state.selections.length})
               </button>
               <button
@@ -366,13 +758,13 @@ function Index() {
                 aria-selected={mobileTab === "calendar"}
                 onClick={() => setMobileTab("calendar")}
                 className={cn(
-                  "flex cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-medium transition-colors",
+                  "flex min-h-9 cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
                   mobileTab === "calendar"
                     ? "bg-background text-foreground shadow-xs"
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
-                <CalendarDays className="size-3.5" />
+                <CalendarDays className="size-3.5" aria-hidden="true" />
                 周课表 ({blocks.length})
               </button>
             </div>
@@ -380,67 +772,43 @@ function Index() {
         )}
       </header>
 
-      <ConflictBanner conflicts={conflicts} exclusions={exclusions} />
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="mx-auto w-full max-w-[1500px] flex-1 px-3.5 py-3.5 focus:outline-hidden sm:px-4 sm:py-4"
+      >
+        <ConflictBanner conflicts={conflicts} exclusions={exclusions} />
 
-      <main className="mx-auto w-full max-w-[1500px] flex-1 px-3.5 py-3.5 sm:px-4 sm:py-4">
         {mainView === "schedule" && (
           <div className="grid items-start gap-4 sm:gap-5 lg:grid-cols-[380px_minmax(0,1fr)]">
-            <div className={cn(mobileTab !== "panel" && "hidden lg:block")}>
-              <ControlPanel
-                courses={visibleCourses}
-                allCourses={allCourses}
-                catalogStatus={catalogStatus}
-                hydratingSharedLink={hydratingSharedLink}
-                onEnsureCatalog={() => void ensureCatalog()}
-                onRetryCatalog={() => void retryCatalog()}
-                selectedTerm={selectedTerm}
-                onSelectTerm={setSelectedTerm}
-                selectedLevel={selectedLevel}
-                onSelectLevel={setSelectedLevel}
-                state={state}
-                conflictCodes={conflictCodes}
-                exclusionCodes={exclusionCodes}
-                onAdd={handleAdd}
-                onRemove={removeByCode}
-                onPick={(code, type, sectionId) =>
-                  setState((prev) => setPick(prev, code, type, sectionId))
-                }
-                onColors={(code, colors) => setState((prev) => setColors(prev, code, colors))}
-                onMeetings={(code, sectionId, meetings) =>
-                  setState((prev) => setMeetings(prev, code, sectionId, meetings))
-                }
-                onResetMeetings={(code, sectionId) =>
-                  setState((prev) => resetMeetings(prev, code, sectionId))
-                }
-                onLoadExample={() => void handleLoadExample()}
-                onOpenMobileCalendar={() => setMobileTab("calendar")}
-              />
+            <div className={cn("min-w-0", mobileTab !== "panel" && "hidden lg:block")}>
+              {controlPanel}
             </div>
 
             <div className={cn("min-w-0", mobileTab !== "calendar" && "hidden lg:block")}>
-              <WeekCalendar
-                blocks={blocks}
-                slots={slots}
-                conflictKeys={conflictKeys}
-                termLabel={termLabel}
-                hasSelections={state.selections.length > 0}
-              />
+              {weekCalendar}
             </div>
           </div>
         )}
 
-        {mainView === "progress" && <DegreeProgressPanel plannedCourseCodes={plannedCourseCodes} />}
+        {mainView === "progress" && (
+          <Suspense fallback={<DegreeProgressFallback />}>
+            <DegreeProgressPanel plannedCourseCodes={plannedCourseCodes} />
+          </Suspense>
+        )}
 
         {mainView === "split" && (
-          <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
-            <WeekCalendar
-              blocks={blocks}
-              slots={slots}
-              conflictKeys={conflictKeys}
-              termLabel={termLabel}
-              hasSelections={state.selections.length > 0}
-            />
-            <DegreeProgressPanel plannedCourseCodes={plannedCourseCodes} />
+          <div
+            data-testid="split-view"
+            className="grid items-start gap-4 lg:grid-cols-[300px_minmax(0,1fr)] xl:grid-cols-[290px_minmax(0,1.25fr)_minmax(0,1fr)] 2xl:grid-cols-[340px_minmax(0,1.25fr)_minmax(0,1fr)]"
+          >
+            <div className="min-w-0">{controlPanel}</div>
+            <div className="min-w-0 xl:sticky xl:top-4">{weekCalendar}</div>
+            <div className="min-w-0 lg:col-start-2 xl:col-start-auto">
+              <Suspense fallback={<DegreeProgressFallback />}>
+                <DegreeProgressPanel plannedCourseCodes={plannedCourseCodes} />
+              </Suspense>
+            </div>
           </div>
         )}
       </main>
@@ -448,12 +816,14 @@ function Index() {
       <footer className="border-t border-border bg-card/70">
         <div className="mx-auto grid w-full max-w-[1500px] gap-2.5 px-3.5 py-4 text-sm sm:px-4">
           <div>
-            <p className="font-display font-semibold">{CREDIT}</p>
+            <p className="font-display font-semibold" title={CREDIT}>
+              2026 <span lang="en">AI Vibe Coding</span> 大赛
+            </p>
             <p className="mt-0.5 text-xs text-muted-foreground">
               主办单位 | 香港中文大学（深圳）人文社科学院跨文化交流学科部
             </p>
           </div>
-          <div className="text-xs text-muted-foreground">
+          <div lang="en" className="text-xs text-muted-foreground">
             <p className="font-medium">2026 AI Vibe Coding Competition</p>
             <p>Presented by the Division of Intercultural Communication</p>
             <p>School of Humanities and Social Science</p>

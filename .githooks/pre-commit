@@ -6,13 +6,38 @@ if [ -z "$staged_files" ]; then
   exit 0
 fi
 
+if [ -x ./node_modules/.bin/prettier ]; then
+  PRETTIER="./node_modules/.bin/prettier"
+else
+  PRETTIER="npx --no-install prettier"
+fi
+
+if [ -x ./node_modules/.bin/eslint ]; then
+  ESLINT="./node_modules/.bin/eslint"
+else
+  ESLINT="npx --no-install eslint"
+fi
+
+if [ ! -d ./node_modules ]; then
+  echo "pre-commit: node_modules not found. Run 'npm ci' or 'bun install' before committing." >&2
+  exit 1
+fi
+
 echo "Running Prettier check on staged files..."
-git -c core.quotepath=false diff --cached --name-only --diff-filter=ACMR -z \
-  | xargs -0 npx prettier --check --ignore-unknown
+if ! git -c core.quotepath=false diff --cached --name-only --diff-filter=ACMR -z \
+  | xargs -0 $PRETTIER --check --ignore-unknown; then
+  echo "" >&2
+  echo "Prettier found formatting drift in staged files. Run 'npm run format' and re-stage." >&2
+  exit 1
+fi
 
 eslint_files=$(git -c core.quotepath=false diff --cached --name-only --diff-filter=ACMR -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.cjs')
 if [ -n "$eslint_files" ]; then
   echo "Running ESLint on staged JS/TS files..."
-  git -c core.quotepath=false diff --cached --name-only --diff-filter=ACMR -z -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.cjs' \
-    | xargs -0 npx eslint --max-warnings=0 --no-warn-ignored
+  if ! git -c core.quotepath=false diff --cached --name-only --diff-filter=ACMR -z -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.cjs' \
+    | xargs -0 $ESLINT --max-warnings=0 --no-warn-ignored; then
+    echo "" >&2
+    echo "ESLint failed on staged files. Run 'npm run lint:fix' (or 'npm run lint') and re-stage." >&2
+    exit 1
+  fi
 fi

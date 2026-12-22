@@ -179,11 +179,13 @@ describe("catalog-loader caching and deduplication", () => {
 
 describe("lazy catalog loading on / route", () => {
   beforeEach(() => {
+    localStorage.clear();
     resetCatalogCache();
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
+    localStorage.clear();
     resetCatalogCache();
   });
 
@@ -304,7 +306,7 @@ describe("lazy catalog loading on / route", () => {
       );
     });
     expect(screen.getAllByText("STA2001").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("ECO2121").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("MAT2040").length).toBeGreaterThan(0);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 

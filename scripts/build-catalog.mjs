@@ -10,7 +10,7 @@ const OUTPUT_JSON = path.join(SCHEDULE_DIR, "courses.json");
 const OUTPUT_META = path.join(SCHEDULE_DIR, "catalog-meta.ts");
 const RELATIONS_PATH = path.join(SCHEDULE_DIR, "relations.ts");
 
-const EXAMPLE_CODES = ["STA2001", "CSS3310", "ECO2121"];
+const EXAMPLE_CODES = ["STA2001", "MAT2040", "DDA3020", "ACT3141"];
 const TERMS = ["ALL", "FALL", "SPRING"];
 const LEVELS = ["ALL", "UG", "PG"];
 
