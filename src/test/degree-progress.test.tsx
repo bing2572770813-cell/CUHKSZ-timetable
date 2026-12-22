@@ -24,4 +24,14 @@ describe("study scheme picker", () => {
     );
     expect(major!.options.length).toBeLessThan(MAJOR_PLANS.length);
   });
+
+  it("uses Simplified Chinese UI copy and unified semantic theme tokens", () => {
+    const { container } = render(<DegreeProgressPanel plannedCourseCodes={[]} />);
+    expect(screen.getByText(/方案修读进度/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "一键载入示例档案" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "清空已修记录" })).toBeTruthy();
+    expect(container.textContent).not.toContain("學分");
+    expect(container.textContent).not.toContain("一鍵載入");
+    expect(container.innerHTML).not.toMatch(/\b(slate|indigo)-\d+\b/);
+  });
 });

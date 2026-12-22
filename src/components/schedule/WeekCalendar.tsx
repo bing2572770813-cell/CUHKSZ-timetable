@@ -1,25 +1,40 @@
-import { ChevronDown, ChevronUp } from "lucide-react";
+import { ChevronDown, ChevronUp, Focus, Palette, Trash2, X } from "lucide-react";
 import { useMemo, useState } from "react";
 
+import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import type { Slot } from "@/lib/schedule/conflicts";
-import { DAYS, DAY_END, DAY_START, dayLabel, formatRange, formatTime } from "@/lib/schedule/time";
-import type { Block } from "@/lib/schedule/types";
+import { getMeetings } from "@/lib/schedule/state";
+import {
+  DAYS,
+  DAY_END,
+  DAY_START,
+  dayLabel,
+  formatRange,
+  formatTime,
+  summarizeMeetings,
+} from "@/lib/schedule/time";
+import {
+  SECTION_TYPES,
+  type Block,
+  type Course,
+  type PlanState,
+  type SectionType,
+  type Selection,
+} from "@/lib/schedule/types";
 import { cn } from "@/lib/utils";
 
-const COLUMNS = "grid grid-cols-[3.25rem_repeat(6,minmax(0,1fr))]";
+import { ColorPicker } from "./ColorPicker";
+
+const COLUMNS =
+  "grid grid-cols-[2.75rem_repeat(6,minmax(0,1fr))] sm:grid-cols-[3.1rem_repeat(6,minmax(0,1fr))]";
 /** Grid lines and the auto-fitted window both snap to half hours. */
 const SNAP = 30;
 /** One pixel per minute is too cramped for a short day, so the grid keeps a minimum height. */
 const MIN_HEIGHT_PX = 460;
 const MAX_HEIGHT_PX = 780;
 
-export function WeekCalendar({
-  blocks,
-  slots,
-  conflictKeys,
-  termLabel,
-  hasSelections = false,
-}: {
+export interface WeekCalendarProps {
   blocks: Block[];
   slots: Map<string, Slot>;
   conflictKeys: Set<string>;
@@ -27,8 +42,43 @@ export function WeekCalendar({
   termLabel?: string | undefined;
   /** 已选课程不为空时，空周历的原因和「还没选课」是两回事。 */
   hasSelections?: boolean;
-}) {
+  /** 课程目录与当前状态：传入后可在课表块弹层里查看详情、切换班别/配色或移除课程。 */
+  courses?: readonly Course[];
+  state?: PlanState;
+  onPick?: (code: string, type: SectionType, sectionId: string) => void;
+  onColors?: (code: string, colors: Partial<Pick<Selection, "bg" | "fg">>) => void;
+  onRemove?: (code: string) => void;
+  onFocusCourse?: (code: string) => void;
+}
+
+export function WeekCalendar({
+  blocks,
+  slots,
+  conflictKeys,
+  termLabel,
+  hasSelections = false,
+  courses,
+  state,
+  onPick,
+  onColors,
+  onRemove,
+  onFocusCourse,
+}: WeekCalendarProps) {
   const [fullDay, setFullDay] = useState(false);
+  const [activeBlockKey, setActiveBlockKey] = useState<string | null>(null);
+  const [showColors, setShowColors] = useState(false);
+
+  const courseMap = useMemo(() => {
+    const map = new Map<string, Course>();
+    for (const course of courses ?? []) map.set(course.code, course);
+    return map;
+  }, [courses]);
+
+  const selectionMap = useMemo(() => {
+    const map = new Map<string, Selection>();
+    for (const selection of state?.selections ?? []) map.set(selection.code, selection);
+    return map;
+  }, [state]);
 
   // 渐进式披露：默认只展开有课的那几个小时，需要看整天才点开。
   const fitted = useMemo(() => {
@@ -95,7 +145,7 @@ export function WeekCalendar({
       </div>
 
       <div className="overflow-x-auto">
-        <div className="min-w-[680px] px-2 pb-4 pt-2">
+        <div className="min-w-[460px] px-1.5 pb-4 pt-2 sm:px-2 lg:min-w-0">
           <div className={cn(COLUMNS, "border-b border-border pb-2")}>
             <div />
             {DAYS.map((day) => (
@@ -110,7 +160,7 @@ export function WeekCalendar({
               {hourMarks.map((mark) => (
                 <span
                   key={mark}
-                  className="absolute right-2 -translate-y-1/2 text-[11px] tabular-nums text-muted-foreground"
+                  className="absolute right-1.5 -translate-y-1/2 text-[11px] tabular-nums text-muted-foreground sm:right-2"
                   style={{ top: percent(mark) }}
                 >
                   {formatTime(mark)}
@@ -161,45 +211,256 @@ export function WeekCalendar({
                       b.instructor,
                       conflict ? "时间冲突" : "",
                     ].filter(Boolean);
+                    const isOpen = activeBlockKey === b.key;
+                    const course = courseMap.get(b.code);
+                    const selection = selectionMap.get(b.code);
+                    const picked =
+                      course && selection
+                        ? SECTION_TYPES.flatMap((type) => {
+                            const ofType = course.sections.filter((s) => s.type === type);
+                            const current =
+                              ofType.find((s) => s.id === selection.picks[type]) ?? ofType[0];
+                            return current ? [{ type, ofType, current }] : [];
+                          })
+                        : [];
+
                     return (
-                      <div
+                      <Popover
                         key={b.key}
-                        data-testid="cal-block"
-                        data-code={b.code}
-                        data-conflict={conflict}
-                        title={details.join("\n")}
-                        role="group"
-                        tabIndex={0}
-                        aria-label={details.join("，")}
-                        className="absolute p-px focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
-                        style={{
-                          top: percent(start),
-                          height: `${(minutes / span) * 100}%`,
-                          left: `${(slot.col / slot.cols) * 100}%`,
-                          width: `${100 / slot.cols}%`,
+                        open={isOpen}
+                        onOpenChange={(open) => {
+                          setActiveBlockKey(open ? b.key : null);
+                          if (!open) setShowColors(false);
                         }}
                       >
-                        <div
-                          className={cn(
-                            "h-full overflow-hidden rounded-md px-1.5 py-1 text-[11px] leading-[1.25] shadow-sm",
-                            conflict
-                              ? "border-[3px] border-conflict px-1 py-0.5"
-                              : "border border-foreground/10",
-                          )}
-                          style={{ backgroundColor: b.bg, color: b.fg }}
+                        <PopoverTrigger asChild>
+                          <div
+                            data-testid="cal-block"
+                            data-code={b.code}
+                            data-conflict={conflict}
+                            title={details.join("\n")}
+                            role="group"
+                            tabIndex={0}
+                            aria-label={details.join("，")}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                setShowColors(false);
+                                setActiveBlockKey((current) => (current === b.key ? null : b.key));
+                              }
+                            }}
+                            className={cn(
+                              "absolute cursor-pointer p-px focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
+                              isOpen && "z-20",
+                            )}
+                            style={{
+                              top: percent(start),
+                              height: `${(minutes / span) * 100}%`,
+                              left: `${(slot.col / slot.cols) * 100}%`,
+                              width: `${100 / slot.cols}%`,
+                            }}
+                          >
+                            <div
+                              className={cn(
+                                "h-full overflow-hidden rounded-md px-1.5 py-1 text-[11px] leading-[1.25] shadow-sm transition-[filter,box-shadow] hover:brightness-95",
+                                conflict
+                                  ? "border-[3px] border-conflict px-1 py-0.5"
+                                  : "border border-foreground/10",
+                                isOpen && "ring-2 ring-ring ring-offset-1",
+                              )}
+                              style={{ backgroundColor: b.bg, color: b.fg }}
+                            >
+                              <p className="truncate font-semibold">
+                                {b.code} <span className="font-normal opacity-90">{b.label}</span>
+                              </p>
+                              {minutes >= 40 && <p className="truncate tabular-nums">{range}</p>}
+                              {minutes >= 60 && b.location && (
+                                <p className="truncate opacity-90">{b.location}</p>
+                              )}
+                              {minutes >= 80 && b.instructor && (
+                                <p className="truncate opacity-80">{b.instructor}</p>
+                              )}
+                            </div>
+                          </div>
+                        </PopoverTrigger>
+                        <PopoverContent
+                          side={day >= 5 ? "left" : "right"}
+                          align="start"
+                          collisionPadding={12}
+                          data-testid="cal-block-popover"
+                          className="w-80 max-w-[calc(100vw-1.5rem)] space-y-3 p-3.5"
                         >
-                          <p className="truncate font-semibold">
-                            {b.code} <span className="font-normal opacity-90">{b.label}</span>
-                          </p>
-                          {minutes >= 40 && <p className="truncate tabular-nums">{range}</p>}
-                          {minutes >= 60 && b.location && (
-                            <p className="truncate opacity-90">{b.location}</p>
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex min-w-0 items-start gap-2">
+                              <span
+                                aria-hidden
+                                className="mt-0.5 grid size-6 shrink-0 place-items-center rounded text-[10px] font-semibold"
+                                style={{ backgroundColor: b.bg, color: b.fg }}
+                              >
+                                Aa
+                              </span>
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="font-semibold tabular-nums">{b.code}</span>
+                                  {course && (
+                                    <span className="text-xs text-muted-foreground">
+                                      {course.credits} 学分
+                                    </span>
+                                  )}
+                                  {conflict && (
+                                    <span className="rounded bg-conflict px-1.5 py-0.5 text-[10px] font-semibold text-background">
+                                      时间冲突
+                                    </span>
+                                  )}
+                                </div>
+                                {course && (
+                                  <p
+                                    className="truncate text-xs text-muted-foreground"
+                                    title={course.name}
+                                  >
+                                    {course.name}
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              aria-label="关闭课程详情"
+                              onClick={() => {
+                                setActiveBlockKey(null);
+                                setShowColors(false);
+                              }}
+                              className="grid size-6 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+                            >
+                              <X className="size-3.5" />
+                            </button>
+                          </div>
+
+                          <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2.5 gap-y-1 rounded-md bg-muted/50 px-2.5 py-2 text-xs">
+                            <dt className="text-muted-foreground">班别</dt>
+                            <dd className="font-medium">
+                              {b.label}
+                              {termText ? ` · ${termText}` : ""}
+                            </dd>
+                            <dt className="text-muted-foreground">时间</dt>
+                            <dd className="tabular-nums">
+                              {dayLabel(b.day)} {range}
+                            </dd>
+                            {b.location && (
+                              <>
+                                <dt className="text-muted-foreground">地点</dt>
+                                <dd className="truncate" title={b.location}>
+                                  {b.location}
+                                </dd>
+                              </>
+                            )}
+                            {b.instructor && (
+                              <>
+                                <dt className="text-muted-foreground">教师</dt>
+                                <dd className="truncate" title={b.instructor}>
+                                  {b.instructor}
+                                </dd>
+                              </>
+                            )}
+                          </dl>
+
+                          {course && state && onPick && picked.length > 0 && (
+                            <div className="grid gap-1.5">
+                              {picked.map(({ type, ofType, current }) => (
+                                <label
+                                  key={type}
+                                  className="grid grid-cols-[2.25rem_minmax(0,1fr)] items-center gap-2"
+                                >
+                                  <span className="text-xs font-semibold text-muted-foreground">
+                                    {type}
+                                  </span>
+                                  <select
+                                    aria-label={`${course.code} ${type} 班别（课表）`}
+                                    value={current.id}
+                                    onChange={(e) => onPick(course.code, type, e.target.value)}
+                                    className="h-8 w-full min-w-0 cursor-pointer rounded-md border border-input bg-background px-2 text-xs focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
+                                  >
+                                    {ofType.map((section) => (
+                                      <option key={section.id} value={section.id}>
+                                        {section.term === "FALL" ? "秋季" : "春季"} ·{" "}
+                                        {section.label} ·{" "}
+                                        {summarizeMeetings(getMeetings(state, course, section.id))}{" "}
+                                        · {section.instructor}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </label>
+                              ))}
+                            </div>
                           )}
-                          {minutes >= 80 && b.instructor && (
-                            <p className="truncate opacity-80">{b.instructor}</p>
+
+                          {selection && onColors && (
+                            <div className="space-y-2">
+                              <button
+                                type="button"
+                                aria-expanded={showColors}
+                                onClick={() => setShowColors((open) => !open)}
+                                className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-primary hover:underline"
+                              >
+                                <Palette className="size-3.5" />
+                                {showColors ? "收起配色" : "切换配色"}
+                                <span
+                                  aria-hidden
+                                  className="size-3 rounded-sm border border-foreground/20"
+                                  style={{ backgroundColor: selection.bg }}
+                                />
+                              </button>
+                              {showColors && (
+                                <ColorPicker
+                                  code={b.code}
+                                  bg={selection.bg}
+                                  fg={selection.fg}
+                                  onChange={(colors) => onColors(b.code, colors)}
+                                />
+                              )}
+                            </div>
                           )}
-                        </div>
-                      </div>
+
+                          {(onFocusCourse || onRemove) && (
+                            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2.5">
+                              {onFocusCourse ? (
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => {
+                                    setActiveBlockKey(null);
+                                    setShowColors(false);
+                                    onFocusCourse(b.code);
+                                  }}
+                                  className="h-7 gap-1 px-2 text-xs"
+                                >
+                                  <Focus className="size-3.5" />
+                                  在列表定位
+                                </Button>
+                              ) : (
+                                <span />
+                              )}
+                              {onRemove && (
+                                <Button
+                                  type="button"
+                                  variant="destructive"
+                                  size="sm"
+                                  onClick={() => {
+                                    setActiveBlockKey(null);
+                                    setShowColors(false);
+                                    onRemove(b.code);
+                                  }}
+                                  className="h-7 gap-1 px-2 text-xs"
+                                >
+                                  <Trash2 className="size-3.5" />
+                                  移除课程
+                                </Button>
+                              )}
+                            </div>
+                          )}
+                        </PopoverContent>
+                      </Popover>
                     );
                   })}
               </div>

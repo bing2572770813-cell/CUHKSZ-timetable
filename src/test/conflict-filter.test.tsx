@@ -78,3 +78,18 @@ describe("conflict-aware availability", () => {
     expect(screen.getAllByTestId(/^available-/).length).toBeLessThan(before);
   });
 });
+
+describe("advanced filter drawer layout", () => {
+  it("expands as a single-column stack without stray col-start-2 direct children", () => {
+    renderPanel();
+    fireEvent.click(screen.getByRole("button", { name: /筛选/ }));
+
+    const drawer = screen.getByTestId("advanced-filters");
+    const directChildren = Array.from(drawer.children);
+    expect(directChildren.length).toBeGreaterThanOrEqual(5);
+    for (const child of directChildren) {
+      expect(child.className).not.toContain("col-start-2");
+    }
+    expect(drawer.textContent).toContain("周历只画该学期的班别");
+  });
+});
