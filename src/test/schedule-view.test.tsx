@@ -244,11 +244,12 @@ describe("calendar blocks are reachable without a mouse", () => {
     expect(popover.textContent).toContain("MAT2041 LEC 02");
   });
 
-  it("does not enforce a rigid 680px min-width that clips Saturday in split view", () => {
+  it("does not enforce a rigid min-width that clips Saturday on mobile or in split view", () => {
     const { container } = render(
       <WeekCalendar blocks={[block]} slots={slots} conflictKeys={new Set()} hasSelections />,
     );
     expect(container.innerHTML).not.toContain("min-w-[680px]");
-    expect(container.innerHTML).toContain("lg:min-w-0");
+    expect(container.innerHTML).not.toContain("min-w-[460px]");
+    expect(container.innerHTML).toContain("min-w-0");
   });
 });

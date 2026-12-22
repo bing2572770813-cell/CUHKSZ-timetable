@@ -11,7 +11,7 @@ import {
   User,
   X,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -40,7 +40,7 @@ import { cn } from "@/lib/utils";
 import { ColorPicker } from "./ColorPicker";
 
 const COLUMNS =
-  "grid grid-cols-[2.5rem_repeat(6,minmax(0,1fr))] sm:grid-cols-[2.85rem_repeat(6,minmax(0,1fr))]";
+  "grid grid-cols-[2.1rem_repeat(6,minmax(0,1fr))] sm:grid-cols-[2.85rem_repeat(6,minmax(0,1fr))]";
 /** Grid lines and the auto-fitted window both snap to half hours. */
 const SNAP = 30;
 /** One pixel per minute is too cramped for a short day, so the grid keeps a minimum height. */
@@ -81,6 +81,16 @@ export function WeekCalendar({
   const [activeBlockKey, setActiveBlockKey] = useState<string | null>(null);
   const [hoveredCode, setHoveredCode] = useState<string | null>(null);
   const [showColors, setShowColors] = useState(false);
+  const [isMobile, setIsMobile] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(max-width: 639px)");
+    const sync = () => setIsMobile(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
 
   const courseMap = useMemo(() => {
     const map = new Map<string, Course>();
@@ -167,11 +177,11 @@ export function WeekCalendar({
       </div>
 
       <div className="overflow-x-auto">
-        <div className="min-w-[460px] px-1.5 pb-4 pt-2 sm:px-2 lg:min-w-0">
+        <div className="min-w-0 px-1 pb-4 pt-2 sm:px-2">
           <div className={cn(COLUMNS, "border-b border-border pb-2")}>
             <div />
             {DAYS.map((day) => (
-              <div key={day} className="text-center font-display text-sm font-semibold">
+              <div key={day} className="text-center font-display text-xs font-semibold sm:text-sm">
                 {dayLabel(day)}
               </div>
             ))}
@@ -182,7 +192,7 @@ export function WeekCalendar({
               {hourMarks.map((mark) => (
                 <span
                   key={mark}
-                  className="absolute right-1.5 -translate-y-1/2 text-[11px] tabular-nums text-muted-foreground"
+                  className="absolute right-1 -translate-y-1/2 text-[10px] tabular-nums text-muted-foreground sm:right-1.5 sm:text-[11px]"
                   style={{ top: percent(mark) }}
                 >
                   {formatTime(mark)}
@@ -301,20 +311,22 @@ export function WeekCalendar({
                           >
                             <div
                               className={cn(
-                                "h-full overflow-hidden rounded-md px-1.5 py-1 text-[11px] leading-[1.25] shadow-sm transition-all duration-150 hover:shadow-md hover:brightness-[0.97]",
+                                "h-full overflow-hidden rounded-md px-1 py-0.5 text-[10px] leading-[1.2] shadow-sm transition-all duration-150 hover:shadow-md hover:brightness-[0.97] sm:px-1.5 sm:py-1 sm:text-[11px] sm:leading-[1.25]",
                                 conflict
-                                  ? "border-[3px] border-conflict px-1 py-0.5"
+                                  ? "border-[2px] border-conflict px-0.5 py-0.5 sm:border-[3px] sm:px-1"
                                   : "border border-foreground/10",
                                 isOpen && "ring-2 ring-ring ring-offset-1 shadow-md",
                                 isSiblingHighlighted && "ring-2 ring-ring/60 shadow-md",
                               )}
                               style={{ backgroundColor: b.bg, color: b.fg }}
                             >
-                              <div className="flex items-baseline gap-1 overflow-hidden">
-                                <span className="shrink-0 font-semibold tabular-nums">
+                              <div className="flex items-baseline gap-0.5 overflow-hidden sm:gap-1">
+                                <span className="min-w-0 truncate font-semibold tabular-nums sm:shrink-0 sm:overflow-visible">
                                   {b.code}
                                 </span>
-                                <span className="truncate font-normal opacity-85">{b.label}</span>
+                                <span className="hidden truncate font-normal opacity-85 sm:inline">
+                                  {b.label}
+                                </span>
                               </div>
                               {minutes >= 40 && <p className="truncate tabular-nums">{range}</p>}
                               {minutes >= 60 && b.location && (
@@ -327,8 +339,8 @@ export function WeekCalendar({
                           </div>
                         </PopoverTrigger>
                         <PopoverContent
-                          side={day >= 5 ? "left" : "right"}
-                          align="start"
+                          side={isMobile ? "bottom" : day >= 5 ? "left" : "right"}
+                          align={isMobile ? "center" : "start"}
                           collisionPadding={12}
                           data-testid="cal-block-popover"
                           className="w-80 max-w-[calc(100vw-1.5rem)] overflow-hidden p-0"
