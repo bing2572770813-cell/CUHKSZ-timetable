@@ -5,9 +5,23 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      environment:
+        description: Target Cloudflare Workers deployment environment
+        type: choice
+        default: preview
+        required: true
+        options:
+          - preview
+          - production
+      preview_alias:
+        description: Optional preview URL alias (lowercase letters, digits, hyphens; preview only)
+        type: string
+        required: false
+        default: ""
 
 concurrency:
-  group: deploy-production
+  group: deploy-${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'production' }}
   cancel-in-progress: false
 
 permissions:
@@ -17,18 +31,13 @@ jobs:
   verify:
     name: Verify & Build
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci
+      - name: Setup Node.js & dependencies
+        uses: ./.github/actions/setup-node-ci
 
       - name: Check formatting (Prettier)
         run: npm run format:check
@@ -45,27 +54,37 @@ jobs:
       - name: Build (Vite / Nitro Cloudflare Workers)
         run: npm run build
 
+      - name: Verify build output & generate checksums
+        run: |
+          test -f .output/server/wrangler.json
+          test -f .output/server/index.mjs
+          test -d .output/public
+          sha256sum .output/server/index.mjs .output/server/wrangler.json > .output/SHA256SUMS.txt
+
       - name: Upload build output
         uses: actions/upload-artifact@v4
         with:
-          name: cloudflare-worker-output
+          name: cloudflare-worker-output-${{ github.run_id }}
           path: .output
           include-hidden-files: true
           retention-days: 1
 
-  deploy:
-    name: Deploy Worker
+  deploy-preview:
+    name: Deploy Preview Worker
     needs: verify
+    if: github.event_name == 'workflow_dispatch' && inputs.environment == 'preview'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: preview
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
       - name: Download build output
         uses: actions/download-artifact@v4
         with:
-          name: cloudflare-worker-output
+          name: cloudflare-worker-output-${{ github.run_id }}
           path: .output
+
+      - name: Verify build artifact integrity
+        run: sha256sum -c .output/SHA256SUMS.txt
 
       - name: Validate Cloudflare secrets
         env:
@@ -73,13 +92,83 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
-            echo "::error::Missing CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID repository secret. See docs/deployment.md for setup instructions."
+            echo "::error::Missing CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID secret. See docs/deployment.md for setup instructions."
             exit 1
           fi
 
-      - name: Deploy to Cloudflare Workers
+      - name: Prepare Wrangler preview command
+        id: wrangler_cmd
+        env:
+          RAW_PREVIEW_ALIAS: ${{ inputs.preview_alias }}
+        run: |
+          if [ -n "$RAW_PREVIEW_ALIAS" ]; then
+            if ! printf '%s' "$RAW_PREVIEW_ALIAS" | grep -Eq '^[a-z0-9][a-z0-9-]{0,62}$'; then
+              echo "::error::Invalid preview_alias '$RAW_PREVIEW_ALIAS'. Use 1-63 lowercase letters, digits, or hyphens."
+              exit 1
+            fi
+            echo "command=versions upload --preview-alias $RAW_PREVIEW_ALIAS" >> "$GITHUB_OUTPUT"
+          else
+            echo "command=versions upload" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload preview version to Cloudflare Workers
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: .output/server
+          command: ${{ steps.wrangler_cmd.outputs.command }}
+
+      - name: Write deployment summary
+        run: |
+          {
+            echo "### Cloudflare Workers Preview Deployed"
+            echo "- Environment: \`preview\`"
+            echo "- Commit: \`${GITHUB_SHA}\`"
+            echo "- Command: \`wrangler ${{ steps.wrangler_cmd.outputs.command }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  deploy-production:
+    name: Deploy Production Worker
+    needs: verify
+    if: >-
+      github.event_name == 'push' ||
+      (github.event_name == 'workflow_dispatch' && inputs.environment == 'production')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: production
+    steps:
+      - name: Download build output
+        uses: actions/download-artifact@v4
+        with:
+          name: cloudflare-worker-output-${{ github.run_id }}
+          path: .output
+
+      - name: Verify build artifact integrity
+        run: sha256sum -c .output/SHA256SUMS.txt
+
+      - name: Validate Cloudflare secrets
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::Missing CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID secret. See docs/deployment.md for setup instructions."
+            exit 1
+          fi
+
+      - name: Deploy to Cloudflare Workers (Production)
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: .output/server
+
+      - name: Write deployment summary
+        run: |
+          {
+            echo "### Cloudflare Workers Production Deployed"
+            echo "- Environment: \`production\`"
+            echo "- Commit: \`${GITHUB_SHA}\`"
+            echo "- Command: \`wrangler deploy\`"
+          } >> "$GITHUB_STEP_SUMMARY"
