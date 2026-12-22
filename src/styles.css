@@ -82,10 +82,12 @@
   --color-caution-soft: var(--caution-soft);
   --color-caution-foreground: var(--caution-foreground);
   --color-grid-line: var(--grid-line);
-  --font-display: "Fraunces", "Noto Serif SC", "Songti SC", "STSong", serif;
+  --font-display:
+    "Fraunces", "Noto Serif SC", "Songti SC", "STSong", "Source Han Serif SC", "SimSun", Georgia,
+    serif;
   --font-sans:
-    "IBM Plex Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC",
-    system-ui, sans-serif;
+    "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei", "Noto Sans SC", "WenQuanYi Micro Hei", system-ui, sans-serif;
 }
 
 :root {
@@ -107,8 +109,8 @@
   --destructive: oklch(0.577 0.245 27.325);
   --destructive-foreground: oklch(0.984 0.003 247.858);
   --border: oklch(0.89 0.018 90);
-  --input: oklch(0.86 0.02 90);
-  --ring: oklch(0.55 0.07 165);
+  --input: oklch(0.6 0.02 90);
+  --ring: oklch(0.48 0.08 165);
   --chart-1: oklch(0.646 0.222 41.116);
   --chart-2: oklch(0.6 0.118 184.704);
   --chart-3: oklch(0.398 0.07 227.392);
@@ -125,7 +127,7 @@
   --conflict: oklch(0.55 0.21 27);
   --conflict-soft: oklch(0.955 0.03 25);
   --conflict-foreground: oklch(0.36 0.13 27);
-  --caution: oklch(0.8 0.14 85);
+  --caution: oklch(0.54 0.14 70);
   --caution-soft: oklch(0.965 0.05 95);
   --caution-foreground: oklch(0.37 0.07 70);
   --grid-line: oklch(0.9 0.014 90);
