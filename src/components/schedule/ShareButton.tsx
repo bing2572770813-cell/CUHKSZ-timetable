@@ -35,14 +35,32 @@ export function ShareButton({ search }: { search: PlanSearch }) {
     window.setTimeout(() => setStatus("idle"), 2000);
   };
 
+  const statusAnnouncement =
+    status === "copied"
+      ? "已复制当前课表链接"
+      : status === "failed"
+        ? "复制失败，请复制地址栏"
+        : "";
+
   return (
-    <Button onClick={() => void copy()} size="sm" aria-live="polite">
-      {status === "copied" ? <Check /> : <Link2 />}
-      {status === "copied"
-        ? "已复制"
-        : status === "failed"
-          ? "复制失败，请复制地址栏"
-          : "复制当前课表链接"}
-    </Button>
+    <>
+      <Button onClick={() => void copy()} size="sm">
+        {status === "copied" ? <Check /> : <Link2 />}
+        {status === "copied"
+          ? "已复制"
+          : status === "failed"
+            ? "复制失败，请复制地址栏"
+            : "复制当前课表链接"}
+      </Button>
+      <span
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        data-testid="share-live-region"
+        className="sr-only"
+      >
+        {statusAnnouncement}
+      </span>
+    </>
   );
 }

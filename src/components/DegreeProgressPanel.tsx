@@ -195,15 +195,29 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
 
   return (
     <div className="space-y-5 rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
+      <div
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        data-testid="degree-live-region"
+        className="sr-only"
+      >
+        已修 {summary.completedCredits} / {summary.totalTarget} 學分
+        {summary.plannedCredits > 0 ? `，本學期擬選 ${summary.plannedCredits} 學分` : ""}，還差{" "}
+        {summary.remainingCredits} 學分
+      </div>
+
       {/* 专业与副修选择器 */}
       <div className="flex flex-col gap-3 border-b border-slate-100 pb-4 lg:flex-row lg:items-end lg:justify-between">
         <div className="grid flex-1 grid-cols-1 gap-3 md:grid-cols-2">
           <label className="flex flex-col gap-1 text-sm">
-            <span className="font-medium text-slate-700">主修方案 Major Programme</span>
+            <span className="font-medium text-slate-700">
+              主修方案 <span lang="en">Major Programme</span>
+            </span>
             <select
               value={majorPlan.id}
               onChange={(e) => setState((prev) => ({ ...prev, majorId: e.target.value }))}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800"
+              className="rounded-lg border border-slate-500 bg-white px-3 py-2 text-sm text-slate-800 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-white"
             >
               {LISTED_MAJORS.map((m) => (
                 <option key={m.id} value={m.id}>
@@ -214,11 +228,13 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
           </label>
 
           <label className="flex flex-col gap-1 text-sm">
-            <span className="font-medium text-slate-700">副修方案 Minor Programme（可選）</span>
+            <span className="font-medium text-slate-700">
+              副修方案 <span lang="en">Minor Programme</span>（可選）
+            </span>
             <select
               value={minorPlan.id}
               onChange={(e) => setState((prev) => ({ ...prev, minorId: e.target.value }))}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800"
+              className="rounded-lg border border-slate-500 bg-white px-3 py-2 text-sm text-slate-800 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-white"
             >
               {LISTED_MINORS.map((m) => (
                 <option key={m.id} value={m.id}>
@@ -233,14 +249,14 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
           <button
             type="button"
             onClick={() => setState({ ...DEMO_PROGRESS_PRESET })}
-            className="rounded-lg bg-indigo-600 px-3 py-2 text-xs font-medium text-white hover:bg-indigo-700"
+            className="min-h-8 cursor-pointer rounded-lg bg-indigo-600 px-3 py-2 text-xs font-medium text-white hover:bg-indigo-700 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-white"
           >
             一鍵載入示例檔案
           </button>
           <button
             type="button"
             onClick={() => setState((prev) => ({ ...prev, completedCodes: [] }))}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            className="min-h-8 cursor-pointer rounded-lg border border-slate-500 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-white"
           >
             清空已修記錄
           </button>
@@ -250,12 +266,12 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
       {/* 总修读进度条 */}
       <div className="space-y-2 rounded-lg bg-slate-50 p-4">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <div>
-            <span className="text-base font-semibold text-slate-900">
+          <div className="flex flex-wrap items-baseline gap-x-2">
+            <h2 className="text-base font-semibold text-slate-900">
               方案修讀進度：{summary.completedCredits} / {summary.totalTarget} 學分
-            </span>
+            </h2>
             {summary.plannedCredits > 0 && (
-              <span className="ml-2 text-xs font-medium text-amber-700">
+              <span className="text-xs font-medium text-amber-800">
                 （本學期課表擬選 +{summary.plannedCredits} 學分 → 預計{" "}
                 {summary.completedCredits + summary.plannedCredits} 學分）
               </span>
@@ -272,7 +288,7 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
             style={{ width: `${summary.completedPct}%` }}
           />
           <div
-            className="bg-amber-400 transition-all duration-300"
+            className="bg-amber-700 transition-all duration-300"
             style={{ width: `${summary.plannedPct}%` }}
           />
         </div>
@@ -283,19 +299,19 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
             已修完成（點擊課程切換）
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-sm bg-amber-400" />
+            <span className="h-2.5 w-2.5 rounded-sm bg-amber-700" />
             本學期擬選（連動當前排課表）
           </span>
           <span>加入本學期課表後仍差：{summary.remainingAfterPlanned} 學分</span>
         </div>
 
         {summary.plannedCredits === 0 && plannedCourseCodes.length > 0 && (
-          <p className="text-[11px] text-slate-500">
+          <p className="text-[11px] text-slate-600">
             當前課表沒有本方案列出的課程，所以「本學期擬選」為 0 學分。
           </p>
         )}
 
-        <p className="text-[11px] text-slate-500">
+        <p className="text-[11px] text-slate-600">
           依所選培養方案估算，只統計方案內列出的課程，並非學校官方學位審核結果。
         </p>
       </div>
@@ -309,12 +325,12 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
               <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-semibold text-slate-800">{mod.label}</h3>
-                  <p className="text-xs text-slate-500">
+                  <p className="text-xs text-slate-600">
                     已修 {mod.doneCredits} / {mod.requiredCredits} 學分
                     {mod.planCredits > 0 ? ` · 擬選 +${mod.planCredits} 學分` : ""}
                   </p>
                   {mod.ruleHint && (
-                    <p className="mt-0.5 text-[11px] text-slate-500">規則提示：{mod.ruleHint}</p>
+                    <p className="mt-0.5 text-[11px] text-slate-600">規則提示：{mod.ruleHint}</p>
                   )}
                 </div>
 
@@ -335,7 +351,7 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
                     aria-expanded={open}
                     aria-label={`${open ? "收起" : "展開"}${mod.label}`}
                     onClick={() => setModuleOpen((prev) => ({ ...prev, [mod.id]: !open }))}
-                    className="grid size-6 cursor-pointer place-items-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                    className="grid size-7 cursor-pointer place-items-center rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-white"
                   >
                     {open ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
                   </button>
@@ -348,7 +364,7 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
                   style={{ width: `${mod.donePct}%` }}
                 />
                 <div
-                  className="bg-amber-400 transition-all duration-300"
+                  className="bg-amber-700 transition-all duration-300"
                   style={{ width: `${mod.planPct}%` }}
                 />
               </div>
@@ -364,13 +380,14 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
                       <button
                         key={course.code}
                         type="button"
+                        aria-pressed={isDone}
                         onClick={() => toggleCourseCompleted(course.code)}
-                        className={`flex items-center justify-between rounded-lg border px-3 py-2 text-left text-xs transition ${
+                        className={`flex cursor-pointer items-center justify-between rounded-lg border px-3 py-2 text-left text-xs transition focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-white ${
                           isDone
-                            ? "border-indigo-200 bg-indigo-50/70 text-indigo-950"
+                            ? "border-indigo-300 bg-indigo-50/70 text-indigo-950"
                             : isPlanned
-                              ? "border-amber-200 bg-amber-50/70 text-amber-950"
-                              : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                              ? "border-amber-400 bg-amber-50/70 text-amber-950"
+                              : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
                         }`}
                       >
                         <div className="min-w-0 pr-2">
@@ -381,8 +398,8 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
                             </span>
                           </div>
                           <div className="truncate text-[11px] text-slate-700">{course.nameZh}</div>
-                          <div className="truncate text-[10px] text-slate-500">
-                            {course.nameEn}
+                          <div className="truncate text-[10px] text-slate-600">
+                            <span lang="en">{course.nameEn}</span>
                             {course.note ? `（${course.note}）` : ""}
                           </div>
                         </div>
@@ -392,8 +409,8 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
                             isDone
                               ? "bg-indigo-600 text-white"
                               : isPlanned
-                                ? "bg-amber-400 text-slate-950"
-                                : "bg-slate-100 text-slate-600"
+                                ? "bg-amber-700 text-white"
+                                : "bg-slate-100 text-slate-700"
                           }`}
                         >
                           {isDone ? "已修" : isPlanned ? "擬選" : "未修"}

@@ -9,7 +9,7 @@ import {
   SlidersHorizontal,
   Sparkles,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -67,6 +67,9 @@ function hasUsableTime(course: Course): boolean {
 /** Why a course can or cannot join the current timetable; drives both the badge and the filter. */
 type FitStatus = "selected" | "no-time" | "excluded" | "clash" | "fit";
 
+const FOCUS_RING =
+  "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background";
+
 function Chips({
   label,
   options,
@@ -89,10 +92,11 @@ function Chips({
             aria-pressed={value === option}
             onClick={() => onChange(option)}
             className={cn(
-              "cursor-pointer rounded-full border px-2.5 py-1 text-xs transition-colors",
+              "min-h-7 cursor-pointer rounded-full border px-2.5 py-1 text-xs transition-colors",
+              FOCUS_RING,
               value === option
                 ? "border-primary bg-primary text-primary-foreground"
-                : "border-border bg-background hover:bg-accent",
+                : "border-input bg-background hover:bg-accent",
             )}
           >
             {option}
@@ -293,6 +297,34 @@ export function ControlPanel({
   // 没有任何检索条件时只展示引导，不渲染上千行课程。
   const hasCriteria = hasAnyFilterActive || school !== ALL;
 
+  const removeBtnRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const emptySelectedRef = useRef<HTMLDivElement>(null);
+  const pendingFocusCodeRef = useRef<string | "EMPTY" | null>(null);
+
+  useEffect(() => {
+    const target = pendingFocusCodeRef.current;
+    if (target === null) return;
+    pendingFocusCodeRef.current = null;
+    if (target === "EMPTY") {
+      emptySelectedRef.current?.focus();
+    } else {
+      removeBtnRefs.current.get(target)?.focus();
+    }
+  }, [state.selections]);
+
+  const handleRemoveCourse = (code: string) => {
+    const index = state.selections.findIndex((s) => s.code === code);
+    if (index !== -1) {
+      if (state.selections.length > 1) {
+        const nextIndex = index < state.selections.length - 1 ? index + 1 : index - 1;
+        pendingFocusCodeRef.current = state.selections[nextIndex]!.code;
+      } else {
+        pendingFocusCodeRef.current = "EMPTY";
+      }
+    }
+    onRemove(code);
+  };
+
   const [visibleLimit, setVisibleLimit] = useState(LIST_STEP);
   useEffect(() => {
     setVisibleLimit(LIST_STEP);
@@ -332,10 +364,11 @@ export function ControlPanel({
             aria-pressed={onlyAvailableNoConflict}
             onClick={() => setOnlyAvailableNoConflict((prev) => !prev)}
             className={cn(
-              "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
+              "inline-flex min-h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
+              FOCUS_RING,
               onlyAvailableNoConflict
-                ? "border-emerald-600 bg-emerald-600 text-white"
-                : "border-border bg-background text-foreground hover:bg-accent",
+                ? "border-emerald-700 bg-emerald-700 text-white"
+                : "border-input bg-background text-foreground hover:bg-accent",
             )}
           >
             <CheckCircle2 className="size-3.5" />
@@ -348,7 +381,10 @@ export function ControlPanel({
                 type="button"
                 onClick={resetAllFilters}
                 title="清空全部筛选"
-                className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+                className={cn(
+                  "inline-flex min-h-7 cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground",
+                  FOCUS_RING,
+                )}
               >
                 <RotateCcw className="size-3" />
                 重置
@@ -359,10 +395,11 @@ export function ControlPanel({
               aria-expanded={showAdvancedFilters}
               onClick={() => setShowAdvancedFilters((prev) => !prev)}
               className={cn(
-                "inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors",
+                "inline-flex min-h-7 cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors",
+                FOCUS_RING,
                 showAdvancedFilters || activeAdvancedCount > 0
                   ? "border-primary/40 bg-primary/10 text-primary"
-                  : "border-border bg-background text-muted-foreground hover:text-foreground",
+                  : "border-input bg-background text-muted-foreground hover:text-foreground",
               )}
             >
               <SlidersHorizontal className="size-3.5" />
@@ -427,10 +464,11 @@ export function ControlPanel({
                   aria-pressed={selectedDays.length === 0}
                   onClick={() => setSelectedDays([])}
                   className={cn(
-                    "cursor-pointer rounded-full border px-2.5 py-1 text-xs transition-colors",
+                    "min-h-7 cursor-pointer rounded-full border px-2.5 py-1 text-xs transition-colors",
+                    FOCUS_RING,
                     selectedDays.length === 0
                       ? "border-primary bg-primary text-primary-foreground"
-                      : "border-border bg-background hover:bg-accent",
+                      : "border-input bg-background hover:bg-accent",
                   )}
                 >
                   不限
@@ -444,10 +482,11 @@ export function ControlPanel({
                       aria-pressed={active}
                       onClick={() => toggleDay(day.value)}
                       className={cn(
-                        "cursor-pointer rounded-full border px-2.5 py-1 text-xs transition-colors",
+                        "min-h-7 cursor-pointer rounded-full border px-2.5 py-1 text-xs transition-colors",
+                        FOCUS_RING,
                         active
                           ? "border-primary bg-primary text-primary-foreground"
-                          : "border-border bg-background hover:bg-accent",
+                          : "border-input bg-background hover:bg-accent",
                       )}
                     >
                       {day.label}
@@ -470,10 +509,11 @@ export function ControlPanel({
                       aria-pressed={active}
                       onClick={() => setSelectedTimeSlot(slot.id)}
                       className={cn(
-                        "cursor-pointer rounded-full border px-2.5 py-1 text-xs transition-colors",
+                        "min-h-7 cursor-pointer rounded-full border px-2.5 py-1 text-xs transition-colors",
+                        FOCUS_RING,
                         active
                           ? "border-primary bg-primary text-primary-foreground"
-                          : "border-border bg-background hover:bg-accent",
+                          : "border-input bg-background hover:bg-accent",
                       )}
                     >
                       {slot.label}
@@ -481,7 +521,7 @@ export function ControlPanel({
                         <span
                           className={cn(
                             "ml-1 text-[10px]",
-                            active ? "text-primary-foreground/85" : "text-muted-foreground",
+                            active ? "text-primary-foreground" : "text-muted-foreground",
                           )}
                         >
                           {slot.hint}
@@ -497,7 +537,11 @@ export function ControlPanel({
 
             <div className="grid grid-cols-[2.75rem_minmax(0,1fr)] items-center gap-2">
               <span className="text-xs text-muted-foreground">学期</span>
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div
+                className="flex flex-wrap items-center gap-1.5"
+                role="group"
+                aria-label="学期筛选"
+              >
                 {(
                   [
                     { value: "ALL", label: "全部" },
@@ -510,12 +554,15 @@ export function ControlPanel({
                     <button
                       key={item.value}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => onSelectTerm(item.value)}
-                      className={
+                      className={cn(
+                        "min-h-7 cursor-pointer rounded-full border px-2.5 py-1 text-xs transition-colors",
+                        FOCUS_RING,
                         active
-                          ? "cursor-pointer rounded-full bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground"
-                          : "cursor-pointer rounded-full border border-border bg-background px-2.5 py-1 text-xs text-foreground hover:bg-muted"
-                      }
+                          ? "border-primary bg-primary font-medium text-primary-foreground"
+                          : "border-input bg-background text-foreground hover:bg-muted",
+                      )}
                     >
                       {item.label}
                     </button>
@@ -530,7 +577,11 @@ export function ControlPanel({
 
             <div className="grid grid-cols-[2.75rem_minmax(0,1fr)] items-center gap-2">
               <span className="text-xs text-muted-foreground">层次</span>
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div
+                className="flex flex-wrap items-center gap-1.5"
+                role="group"
+                aria-label="层次筛选"
+              >
                 {(
                   [
                     { value: "ALL", label: "全部" },
@@ -543,12 +594,15 @@ export function ControlPanel({
                     <button
                       key={item.value}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => onSelectLevel(item.value)}
-                      className={
+                      className={cn(
+                        "min-h-7 cursor-pointer rounded-full border px-2.5 py-1 text-xs transition-colors",
+                        FOCUS_RING,
                         active
-                          ? "cursor-pointer rounded-full bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground"
-                          : "cursor-pointer rounded-full border border-border bg-background px-2.5 py-1 text-xs text-foreground hover:bg-muted"
-                      }
+                          ? "border-primary bg-primary font-medium text-primary-foreground"
+                          : "border-input bg-background text-foreground hover:bg-muted",
+                      )}
                     >
                       {item.label}
                     </button>
@@ -572,7 +626,10 @@ export function ControlPanel({
             <button
               type="button"
               onClick={onOpenMobileCalendar}
-              className="inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-primary hover:underline lg:hidden"
+              className={cn(
+                "inline-flex min-h-7 cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-primary hover:bg-accent/60 hover:underline lg:hidden",
+                FOCUS_RING,
+              )}
             >
               <CalendarDays className="size-3.5" />
               查看课表
@@ -580,7 +637,12 @@ export function ControlPanel({
           )}
         </div>
         {state.selections.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-border bg-card/60 p-4 text-sm text-muted-foreground">
+          <div
+            ref={emptySelectedRef}
+            tabIndex={-1}
+            data-testid="empty-selected-courses"
+            className="rounded-lg border border-dashed border-border bg-card/60 p-4 text-sm text-muted-foreground focus:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+          >
             <p>还没有选课。从下方列表加入课程，或先看一份示例。</p>
             <Button variant="outline" size="sm" className="mt-3" onClick={onLoadExample}>
               <Sparkles />
@@ -604,7 +666,14 @@ export function ControlPanel({
                   onColors={(colors) => onColors(course.code, colors)}
                   onMeetings={(sectionId, meetings) => onMeetings(course.code, sectionId, meetings)}
                   onResetMeetings={(sectionId) => onResetMeetings(course.code, sectionId)}
-                  onRemove={() => onRemove(course.code)}
+                  onRemove={() => handleRemoveCourse(course.code)}
+                  removeButtonRef={(node) => {
+                    if (node) {
+                      removeBtnRefs.current.set(course.code, node);
+                    } else {
+                      removeBtnRefs.current.delete(course.code);
+                    }
+                  }}
                 />
               );
             })}
@@ -613,6 +682,19 @@ export function ControlPanel({
       </section>
 
       <section aria-labelledby="available-heading" className="grid gap-2">
+        <p
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+          data-testid="filter-live-region"
+          className="sr-only"
+        >
+          {hasCriteria
+            ? filtered.length === 0
+              ? "没有符合当前筛选条件的课程"
+              : `已筛选出 ${filtered.length} 门课程，共 ${courses.length} 门`
+            : ""}
+        </p>
         <h2 id="available-heading" className="font-display text-base font-semibold">
           可选课程
           {hasCriteria && (
@@ -630,7 +712,10 @@ export function ControlPanel({
                   key={name}
                   type="button"
                   onClick={() => setSchool(name)}
-                  className="cursor-pointer rounded-full border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+                  className={cn(
+                    "min-h-7 cursor-pointer rounded-full border border-input bg-background px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-accent",
+                    FOCUS_RING,
+                  )}
                 >
                   {name}
                   <span className="ml-1 text-muted-foreground">{count}</span>

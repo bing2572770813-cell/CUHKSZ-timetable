@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronUp } from "lucide-react";
+import { AlertTriangle, ChevronDown, ChevronUp } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import type { Slot } from "@/lib/schedule/conflicts";
@@ -77,7 +77,7 @@ export function WeekCalendar({
             type="button"
             aria-pressed={fullDay}
             onClick={() => setFullDay((open) => !open)}
-            className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            className="inline-flex min-h-7 cursor-pointer items-center gap-1 rounded-md px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
           >
             {fullDay ? (
               <>
@@ -188,15 +188,23 @@ export function WeekCalendar({
                           )}
                           style={{ backgroundColor: b.bg, color: b.fg }}
                         >
+                          {conflict && (
+                            <span
+                              data-testid="conflict-badge"
+                              aria-hidden="true"
+                              className="mb-0.5 inline-flex items-center gap-0.5 rounded bg-conflict px-1 py-0.5 text-[10px] font-semibold leading-none text-background"
+                            >
+                              <AlertTriangle className="size-2.5 shrink-0" />
+                              冲突
+                            </span>
+                          )}
                           <p className="truncate font-semibold">
-                            {b.code} <span className="font-normal opacity-90">{b.label}</span>
+                            {b.code} <span className="font-normal">{b.label}</span>
                           </p>
                           {minutes >= 40 && <p className="truncate tabular-nums">{range}</p>}
-                          {minutes >= 60 && b.location && (
-                            <p className="truncate opacity-90">{b.location}</p>
-                          )}
+                          {minutes >= 60 && b.location && <p className="truncate">{b.location}</p>}
                           {minutes >= 80 && b.instructor && (
-                            <p className="truncate opacity-80">{b.instructor}</p>
+                            <p className="truncate">{b.instructor}</p>
                           )}
                         </div>
                       </div>
