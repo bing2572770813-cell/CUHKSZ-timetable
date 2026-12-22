@@ -432,20 +432,22 @@ bun run dev
 
 演示入口：<https://cuhksz-timetable.vercel.app/> · <http://43.129.234.187/>（香港轻量服务器，反向代理到本机 3000，跑 Vite 开发服务器，仅作演示）。
 
-### Automated Deployment (GitHub Actions → Cloudflare Workers)
+### Automated CI/CD (GitHub Actions → Cloudflare Workers)
 
-Pushes to `main` (or manual `workflow_dispatch` runs) automatically verify formatting, linting, typechecking, tests, and the production build before deploying to Cloudflare Workers via `.github/workflows/deploy.yml`.
+- **CI (`.github/workflows/ci.yml`)**: Runs formatting (`prettier`), linting (`eslint --max-warnings=0`), typechecking (`tsc --noEmit`), tests (`vitest`), and the production Vite/Nitro build in parallel on every PR and push to `main`.
+- **Deploy (`.github/workflows/deploy.yml`)**: Gates Cloudflare Workers deployments on the full verification suite. Pushes to `main` deploy to **production** (`wrangler deploy`); manual `workflow_dispatch` runs support both **preview** (`wrangler versions upload`) and **production** deploys.
 
 Configure these repository secrets in **Settings → Secrets and variables → Actions**:
 
 - `CLOUDFLARE_API_TOKEN` — Cloudflare API token with **Workers Scripts: Edit** permission
 - `CLOUDFLARE_ACCOUNT_ID` — Target Cloudflare Account ID
 
-See [`docs/deployment.md`](docs/deployment.md) for full CI/CD, secrets setup, and local pre-commit guardrail instructions.
+See [`docs/deployment.md`](docs/deployment.md) for full CI/CD, secrets/environments, preview & production deployment, rollback, and local pre-commit guardrail instructions.
 
 ### Manual Local Deployment
 
 ```bash
-bun run build                              # 构建 → .output（nitro / Cloudflare Workers 预设）
-npx wrangler --cwd .output/server deploy   # 部署到 Cloudflare Workers
+npm run check                                       # 本地完整校验（format + lint + typecheck + test + build）
+npx wrangler --cwd .output/server versions upload   # 上传 Cloudflare Workers 预览版
+npx wrangler --cwd .output/server deploy            # 部署到 Cloudflare Workers 生产环境
 ```
