@@ -1,6 +1,7 @@
 import { CalendarClock, Palette, X } from "lucide-react";
 import { useState } from "react";
 
+import { formatTerm, isUsableMeeting } from "@/lib/schedule/filters";
 import { getMeetings, isOverridden } from "@/lib/schedule/state";
 import { summarizeMeetings } from "@/lib/schedule/time";
 import {
@@ -53,8 +54,7 @@ export function SelectedCourseCard({
 
   // 没有可用时间段时，这门课不会出现在周历上，也不参与冲突检测 —— 必须说清楚。
   const missingTimes = picked.some(
-    ({ current }) =>
-      !getMeetings(state, course, current.id).some((meeting) => meeting.start < meeting.end),
+    ({ current }) => !getMeetings(state, course, current.id).some(isUsableMeeting),
   );
 
   return (
@@ -116,7 +116,7 @@ export function SelectedCourseCard({
             >
               {ofType.map((section) => (
                 <option key={section.id} value={section.id}>
-                  {section.term === "FALL" ? "秋季" : "春季"} · {section.label} ·{" "}
+                  {formatTerm(section.term)} · {section.label} ·{" "}
                   {summarizeMeetings(getMeetings(state, course, section.id))} · {section.instructor}
                 </option>
               ))}

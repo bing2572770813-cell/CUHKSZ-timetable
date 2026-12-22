@@ -12,6 +12,12 @@ import { Button } from "@/components/ui/button";
 import { findConflicts, findExclusions, layoutBlocks } from "@/lib/schedule/conflicts";
 import { COURSES, EXAMPLE_CODES } from "@/lib/schedule/courses";
 import {
+  filterCoursesByTermAndLevel,
+  occupiedMeetingsForTerm,
+  optionalTermLabel,
+  type LevelFilter,
+} from "@/lib/schedule/filters";
+import {
   addCourse,
   blocksForTerm,
   EMPTY_STATE,
@@ -23,7 +29,7 @@ import {
   setMeetings,
   setPick,
 } from "@/lib/schedule/state";
-import type { PlanState } from "@/lib/schedule/types";
+import type { PlanState, TermFilter } from "@/lib/schedule/types";
 import { decodeState, encodeState, type PlanSearch } from "@/lib/schedule/url-state";
 import { cn } from "@/lib/utils";
 
@@ -63,8 +69,8 @@ function Index() {
   // effect below mirrors it back into the address bar.
   const [state, setState] = useState<PlanState>(() => decodeState(search, COURSES));
   const [ready, setReady] = useState(false);
-  const [selectedTerm, setSelectedTerm] = useState<"ALL" | "FALL" | "SPRING">("ALL");
-  const [selectedLevel, setSelectedLevel] = useState<"ALL" | "UG" | "PG">("ALL");
+  const [selectedTerm, setSelectedTerm] = useState<TermFilter>("ALL");
+  const [selectedLevel, setSelectedLevel] = useState<LevelFilter>("ALL");
   const [mobileTab, setMobileTab] = useState<"panel" | "calendar">("panel");
   const [mainView, setMainView] = useState<MainView>("schedule");
   useEffect(() => setReady(true), []);
@@ -72,18 +78,10 @@ function Index() {
   // 【2 的位置】从 state.selections 提取当前已选课程代码，传给修读进度组件做“本学期拟选”双色预览
   const plannedCourseCodes = useMemo(() => state.selections.map((s) => s.code), [state.selections]);
 
-  const visibleCourses = useMemo(() => {
-    return COURSES.filter((course) => {
-      const terms = (course as { terms?: string[] }).terms;
-      const matchesTerm =
-        selectedTerm === "ALL" || (Array.isArray(terms) ? terms.includes(selectedTerm) : true);
-
-      const level = (course as { level?: string }).level;
-      const matchesLevel = selectedLevel === "ALL" || (level ? level === selectedLevel : true);
-
-      return matchesTerm && matchesLevel;
-    });
-  }, [selectedTerm, selectedLevel]);
+  const visibleCourses = useMemo(
+    () => filterCoursesByTermAndLevel(COURSES, selectedTerm, selectedLevel),
+    [selectedTerm, selectedLevel],
+  );
 
   const encoded = useMemo(() => encodeState(state), [state]);
   useEffect(() => {
@@ -97,7 +95,7 @@ function Index() {
   // 学期筛选现在也作用于周历：选「秋季」时只画秋季班别，冲突也只在这批块之间计算。
   const allBlocks = useMemo(() => resolveBlocks(state, COURSES), [state]);
   const blocks = useMemo(() => blocksForTerm(allBlocks, selectedTerm), [allBlocks, selectedTerm]);
-  const termLabel = selectedTerm === "ALL" ? undefined : selectedTerm === "FALL" ? "秋季" : "春季";
+  const termLabel = optionalTermLabel(selectedTerm);
   const conflicts = useMemo(() => findConflicts(blocks), [blocks]);
   const slots = useMemo(() => layoutBlocks(blocks), [blocks]);
   const exclusions = useMemo(
@@ -131,12 +129,7 @@ function Index() {
     if (!course) return prev;
     // 优先挑一组不撞当前课表的班别；若正在按学期筛选，先试该学期的班别。
     // 只按当前学期视图里看得见的时间来避让，否则切到秋季视图后仍会被春季班别挡住。
-    const occupied = blocksForTerm(resolveBlocks(prev, COURSES), selectedTerm).map((block) => ({
-      day: block.day,
-      start: block.start,
-      end: block.end,
-      location: block.location,
-    }));
+    const occupied = occupiedMeetingsForTerm(prev, COURSES, selectedTerm);
     const preferredTerm = selectedTerm === "ALL" ? undefined : selectedTerm;
     const picks = fittingPicks(prev, course, occupied, preferredTerm);
     return picks ? addCourse(prev, course, picks) : addCourse(prev, course);

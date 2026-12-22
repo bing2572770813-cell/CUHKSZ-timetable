@@ -2,6 +2,17 @@ import { describe, expect, it } from "vitest";
 
 import { findConflicts, findExclusions, layoutBlocks, overlaps } from "@/lib/schedule/conflicts";
 import { COURSES } from "@/lib/schedule/courses";
+import {
+  ALL_FILTER,
+  evaluateCourseFits,
+  excludedCodesForSelection,
+  filterCourses,
+  filterCoursesByTermAndLevel,
+  formatTerm,
+  hasUsableTime,
+  occupiedMeetingsForTerm,
+  optionalTermLabel,
+} from "@/lib/schedule/filters";
 import { PRESETS } from "@/lib/schedule/palette";
 import {
   addCourse,
@@ -272,5 +283,74 @@ describe("resolved blocks", () => {
     expect(blocksForTerm(blocks, "FALL").map((block) => block.key)).toEqual(["fall", "custom"]);
     expect(blocksForTerm(blocks, "SPRING").map((block) => block.key)).toEqual(["spring", "custom"]);
     expect(blocksForTerm(blocks, "ALL")).toHaveLength(3);
+  });
+});
+
+describe("schedule filter rules", () => {
+  it("formats term labels consistently", () => {
+    expect(formatTerm("FALL")).toBe("秋季");
+    expect(formatTerm("SPRING")).toBe("春季");
+    expect(optionalTermLabel("ALL")).toBeUndefined();
+    expect(optionalTermLabel("FALL")).toBe("秋季");
+    expect(optionalTermLabel("SPRING")).toBe("春季");
+  });
+
+  it("filters courses by term and level", () => {
+    const springPg: Course = {
+      ...BETA,
+      code: "GAMMA5000",
+      level: "PG",
+      terms: ["SPRING"],
+    };
+    const pool = [ALPHA, springPg];
+    expect(filterCoursesByTermAndLevel(pool, "ALL", "ALL")).toHaveLength(2);
+    expect(filterCoursesByTermAndLevel(pool, "FALL", "ALL").map((c) => c.code)).toEqual([
+      "ALPHA1000",
+    ]);
+    expect(filterCoursesByTermAndLevel(pool, "ALL", "PG").map((c) => c.code)).toEqual([
+      "GAMMA5000",
+    ]);
+    expect(filterCoursesByTermAndLevel(pool, "FALL", "PG")).toHaveLength(0);
+  });
+
+  it("identifies excluded codes in either direction and evaluates course fit status", () => {
+    const noTime: Course = {
+      ...BETA,
+      code: "NOTIME1000",
+      sections: [{ ...section("FALL_L09", "LEC", 1), meetings: [] }],
+    };
+    const excluded: Course = {
+      ...BETA,
+      code: "EXCL1000",
+      exclusions: ["ALPHA1000"],
+    };
+    const clashing: Course = {
+      ...BETA,
+      code: "CLASH1000",
+      sections: [section("FALL_L04", "LEC", 1, 540)],
+    };
+    const pool = [ALPHA, BETA, noTime, excluded, clashing];
+    const state = addCourse(EMPTY_STATE, ALPHA);
+
+    expect(hasUsableTime(noTime)).toBe(false);
+    expect(hasUsableTime(ALPHA)).toBe(true);
+    expect(occupiedMeetingsForTerm(state, pool, "FALL")).toHaveLength(2);
+    expect(excludedCodesForSelection(["ALPHA1000"], pool).has("EXCL1000")).toBe(true);
+
+    const fitMap = evaluateCourseFits(pool, pool, state, "ALL");
+    expect(fitMap.get("ALPHA1000")?.status).toBe("selected");
+    expect(fitMap.get("EXCL1000")?.status).toBe("excluded");
+    expect(fitMap.get("NOTIME1000")?.status).toBe("no-time");
+    expect(fitMap.get("CLASH1000")?.status).toBe("clash");
+    expect(fitMap.get("BETA2000")?.status).toBe("fit");
+
+    const available = filterCourses(pool, state, fitMap, {
+      school: ALL_FILTER,
+      keyword: "",
+      onlyAvailableNoConflict: true,
+      selectedDays: [3],
+      selectedTimeSlot: "MORNING",
+    });
+    expect(available.map((c) => c.code)).toEqual(["BETA2000"]);
   });
 });

@@ -13,59 +13,32 @@ import { useEffect, useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { blocksForTerm, fittingPicks, resolveBlocks } from "@/lib/schedule/state";
-import { summarizeMeetings } from "@/lib/schedule/time";
+import {
+  ALL_FILTER,
+  evaluateCourseFits,
+  filterCourses,
+  formatTerm,
+  isUsableMeeting,
+  TIME_SLOT_OPTIONS,
+  type LevelFilter,
+  type TimeSlotId,
+} from "@/lib/schedule/filters";
+import { getMeetings } from "@/lib/schedule/state";
+import { DAYS, dayLabel, summarizeMeetings } from "@/lib/schedule/time";
 import type {
   Course,
   Meeting,
   PlanState,
-  Section,
   SectionType,
   Selection,
+  TermFilter,
 } from "@/lib/schedule/types";
 import { cn } from "@/lib/utils";
 
 import { SelectedCourseCard } from "./SelectedCourseCard";
 
-const ALL = "全部";
 /** 首屏不渲染全部课程：每次「显示更多」追加这么多行。 */
 const LIST_STEP = 60;
-
-const DAY_OPTIONS = [
-  { value: 1, label: "周一" },
-  { value: 2, label: "周二" },
-  { value: 3, label: "周三" },
-  { value: 4, label: "周四" },
-  { value: 5, label: "周五" },
-  { value: 6, label: "周六" },
-] as const;
-
-type TimeSlotId = "ALL" | "MORNING" | "AFTERNOON" | "EVENING";
-
-const TIME_SLOT_OPTIONS: readonly {
-  id: TimeSlotId;
-  label: string;
-  hint: string;
-  startMin: number;
-  endMin: number;
-}[] = [
-  { id: "ALL", label: "不限时段", hint: "", startMin: 0, endMin: 24 * 60 },
-  { id: "MORNING", label: "上午", hint: "08:00-12:30", startMin: 8 * 60, endMin: 12 * 60 + 30 },
-  { id: "AFTERNOON", label: "下午", hint: "12:30-18:00", startMin: 12 * 60 + 30, endMin: 18 * 60 },
-  { id: "EVENING", label: "晚间", hint: "18:00后", startMin: 18 * 60, endMin: 24 * 60 },
-];
-
-function getEffectiveMeetings(courseCode: string, section: Section, state: PlanState): Meeting[] {
-  return state.overrides[courseCode]?.[section.id] ?? section.meetings;
-}
-
-/** Without a single section that has real times there is nothing to check against the timetable. */
-function hasUsableTime(course: Course): boolean {
-  return course.sections.some((section) => section.meetings.some((m) => m.start < m.end));
-}
-
-/** Why a course can or cannot join the current timetable; drives both the badge and the filter. */
-type FitStatus = "selected" | "no-time" | "excluded" | "clash" | "fit";
 
 function Chips({
   label,
@@ -82,7 +55,7 @@ function Chips({
     <div className="grid grid-cols-[2.75rem_minmax(0,1fr)] items-start gap-2">
       <span className="pt-1 text-xs text-muted-foreground">{label}</span>
       <div className="flex flex-wrap gap-1.5" role="group" aria-label={`${label}筛选`}>
-        {[ALL, ...options].map((option) => (
+        {[ALL_FILTER, ...options].map((option) => (
           <button
             key={option}
             type="button"
@@ -108,10 +81,10 @@ export interface ControlPanelProps {
   courses: readonly Course[];
   /** Every course in the catalogue; lookups, occupancy and exclusions must not use the filtered list. */
   allCourses: readonly Course[];
-  selectedTerm: "ALL" | "FALL" | "SPRING";
-  onSelectTerm: (term: "ALL" | "FALL" | "SPRING") => void;
-  selectedLevel: "ALL" | "UG" | "PG";
-  onSelectLevel: (level: "ALL" | "UG" | "PG") => void;
+  selectedTerm: TermFilter;
+  onSelectTerm: (term: TermFilter) => void;
+  selectedLevel: LevelFilter;
+  onSelectLevel: (level: LevelFilter) => void;
   state: PlanState;
   conflictCodes: Set<string>;
   exclusionCodes: Set<string>;
@@ -145,7 +118,7 @@ export function ControlPanel({
   onOpenMobileCalendar,
 }: ControlPanelProps) {
   const [query, setQuery] = useState("");
-  const [school, setSchool] = useState(ALL);
+  const [school, setSchool] = useState(ALL_FILTER);
 
   // 渐进式披露：第一层高频开关 + 第二层折叠高级筛选
   const [onlyAvailableNoConflict, setOnlyAvailableNoConflict] = useState(false);
@@ -160,61 +133,22 @@ export function ControlPanel({
     for (const course of courses) counts.set(course.school, (counts.get(course.school) ?? 0) + 1);
     return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4);
   }, [courses]);
-  const selectedCodeList = useMemo(() => state.selections.map((s) => s.code), [state.selections]);
-  const selectedCodes = useMemo(() => new Set(selectedCodeList), [selectedCodeList]);
-
-  // 已选课表占用的时间块。只算当前学期视图里的块：切到秋季后，春季班别不该挡住新增课程。
-  const occupiedMeetings = useMemo<Meeting[]>(() => {
-    const blocks = blocksForTerm(resolveBlocks(state, allCourses), selectedTerm);
-    return blocks.map((b) => ({
-      day: b.day,
-      start: b.start,
-      end: b.end,
-      location: b.location,
-    }));
-  }, [state, allCourses, selectedTerm]);
-
-  // 与已选课程互为互斥的课程代码（任一方列出即算）。
-  const excludedBySelection = useMemo(() => {
-    const blocked = new Set<string>();
-    if (selectedCodeList.length === 0) return blocked;
-    const selected = new Set(selectedCodeList);
-    for (const course of allCourses) {
-      if (course.exclusions.some((code) => selected.has(code))) blocked.add(course.code);
-    }
-    for (const code of selectedCodeList) {
-      const course = allCourses.find((c) => c.code === code);
-      for (const other of course?.exclusions ?? []) blocked.add(other);
-    }
-    return blocked;
-  }, [allCourses, selectedCodeList]);
+  const selectedCodes = useMemo(
+    () => new Set(state.selections.map((s) => s.code)),
+    [state.selections],
+  );
 
   // 每门课的加入判定：既有真实的“能否排出无冲突班别组合”，也对时间未知的课诚实。
   // picks 就是点「加入」时真正会用的班别，列表摘要因此可以显示真实时间而不是默认班别。
-  const fitMap = useMemo(() => {
-    const map = new Map<
-      string,
-      { status: FitStatus; picks: Partial<Record<SectionType, string>> | null }
-    >();
-    for (const course of courses) {
-      if (selectedCodes.has(course.code)) {
-        map.set(course.code, { status: "selected", picks: null });
-      } else if (excludedBySelection.has(course.code)) {
-        map.set(course.code, { status: "excluded", picks: null });
-      } else if (!hasUsableTime(course)) {
-        map.set(course.code, { status: "no-time", picks: null });
-      } else {
-        const picks = fittingPicks(state, course, occupiedMeetings);
-        map.set(course.code, { status: picks ? "fit" : "clash", picks });
-      }
-    }
-    return map;
-  }, [courses, selectedCodes, excludedBySelection, state, occupiedMeetings]);
+  const fitMap = useMemo(
+    () => evaluateCourseFits(courses, allCourses, state, selectedTerm),
+    [courses, allCourses, state, selectedTerm],
+  );
 
   // 统计高级筛选抽屉里当前激活的条件数量（用于在折叠态展示角标）
   const activeAdvancedCount = useMemo(() => {
     let count = 0;
-    if (school !== ALL) count += 1;
+    if (school !== ALL_FILTER) count += 1;
     if (selectedTerm !== "ALL") count += 1;
     if (selectedLevel !== "ALL") count += 1;
     if (selectedDays.length > 0) count += 1;
@@ -230,7 +164,7 @@ export function ControlPanel({
 
   const resetAllFilters = () => {
     setQuery("");
-    setSchool(ALL);
+    setSchool(ALL_FILTER);
     onSelectTerm("ALL");
     onSelectLevel("ALL");
     setSelectedDays([]);
@@ -242,56 +176,30 @@ export function ControlPanel({
   const activeSlotConfig =
     TIME_SLOT_OPTIONS.find((t) => t.id === selectedTimeSlot) ?? TIME_SLOT_OPTIONS[0];
 
-  const filtered = useMemo(() => {
-    return courses.filter((c) => {
-      // 1. 关键词与学院
-      if (school !== ALL && c.school !== school) return false;
-      if (
-        keyword !== "" &&
-        !c.code.toLowerCase().includes(keyword) &&
-        !c.name.toLowerCase().includes(keyword)
-      ) {
-        return false;
-      }
-
-      // 2. 仅看能真正无冲突加入的课程（时间未知的课也会被过滤掉）
-      if (onlyAvailableNoConflict && fitMap.get(c.code)?.status !== "fit") {
-        return false;
-      }
-
-      // 3. 周几与上课时段精细筛选（只要该课存在任意班别在所选周几/时段上课即命中）
-      if (selectedDays.length > 0 || selectedTimeSlot !== "ALL") {
-        const hasMatchingSection = c.sections.some((sec) => {
-          const meetings = getEffectiveMeetings(c.code, sec, state);
-          return meetings.some((m) => {
-            const matchDay = selectedDays.length === 0 || selectedDays.includes(m.day);
-            const matchSlot =
-              !activeSlotConfig ||
-              activeSlotConfig.id === "ALL" ||
-              (m.start < activeSlotConfig.endMin && m.end > activeSlotConfig.startMin);
-            return matchDay && matchSlot;
-          });
-        });
-        if (!hasMatchingSection) return false;
-      }
-
-      return true;
-    });
-  }, [
-    courses,
-    school,
-    keyword,
-    onlyAvailableNoConflict,
-    fitMap,
-    selectedDays,
-    selectedTimeSlot,
-    activeSlotConfig,
-    state,
-  ]);
+  const filtered = useMemo(
+    () =>
+      filterCourses(courses, state, fitMap, {
+        school,
+        keyword: query,
+        onlyAvailableNoConflict,
+        selectedDays,
+        selectedTimeSlot,
+      }),
+    [
+      courses,
+      state,
+      fitMap,
+      school,
+      query,
+      onlyAvailableNoConflict,
+      selectedDays,
+      selectedTimeSlot,
+    ],
+  );
 
   const hasAnyFilterActive = keyword !== "" || onlyAvailableNoConflict || activeAdvancedCount > 0;
   // 没有任何检索条件时只展示引导，不渲染上千行课程。
-  const hasCriteria = hasAnyFilterActive || school !== ALL;
+  const hasCriteria = hasAnyFilterActive || school !== ALL_FILTER;
 
   const [visibleLimit, setVisibleLimit] = useState(LIST_STEP);
   useEffect(() => {
@@ -385,14 +293,14 @@ export function ControlPanel({
         {!showAdvancedFilters && activeAdvancedCount > 0 && (
           <div className="flex flex-wrap items-center gap-1.5 rounded-lg bg-muted/50 px-2.5 py-1.5 text-[11px] text-muted-foreground">
             <span>已启用：</span>
-            {school !== ALL && (
+            {school !== ALL_FILTER && (
               <span className="rounded bg-background px-1.5 py-0.5 text-foreground shadow-2xs">
                 {school}
               </span>
             )}
             {selectedTerm !== "ALL" && (
               <span className="rounded bg-background px-1.5 py-0.5 text-foreground shadow-2xs">
-                {selectedTerm === "FALL" ? "秋季" : "春季"}
+                {formatTerm(selectedTerm)}
               </span>
             )}
             {selectedLevel !== "ALL" && (
@@ -402,9 +310,7 @@ export function ControlPanel({
             )}
             {selectedDays.length > 0 && (
               <span className="rounded bg-background px-1.5 py-0.5 text-foreground shadow-2xs">
-                {selectedDays
-                  .map((d) => DAY_OPTIONS.find((item) => item.value === d)?.label)
-                  .join("/")}
+                {selectedDays.map(dayLabel).join("/")}
               </span>
             )}
             {selectedTimeSlot !== "ALL" && activeSlotConfig && (
@@ -435,14 +341,14 @@ export function ControlPanel({
                 >
                   不限
                 </button>
-                {DAY_OPTIONS.map((day) => {
-                  const active = selectedDays.includes(day.value);
+                {DAYS.map((day) => {
+                  const active = selectedDays.includes(day);
                   return (
                     <button
-                      key={day.value}
+                      key={day}
                       type="button"
                       aria-pressed={active}
-                      onClick={() => toggleDay(day.value)}
+                      onClick={() => toggleDay(day)}
                       className={cn(
                         "cursor-pointer rounded-full border px-2.5 py-1 text-xs transition-colors",
                         active
@@ -450,7 +356,7 @@ export function ControlPanel({
                           : "border-border bg-background hover:bg-accent",
                       )}
                     >
-                      {day.label}
+                      {dayLabel(day)}
                     </button>
                   );
                 })}
@@ -659,13 +565,11 @@ export function ControlPanel({
                 const lecture =
                   course.sections.find((s) => s.id === fit?.picks?.LEC) ??
                   course.sections.find(
-                    (s) => s.type === "LEC" && s.meetings.some((m) => m.start < m.end),
+                    (s) => s.type === "LEC" && s.meetings.some(isUsableMeeting),
                   ) ??
                   course.sections.find((s) => s.type === "LEC");
                 const lectureMeetings = lecture
-                  ? getEffectiveMeetings(course.code, lecture, state).filter(
-                      (meeting) => meeting.start < meeting.end,
-                    )
+                  ? getMeetings(state, course, lecture.id).filter(isUsableMeeting)
                   : [];
                 return (
                   <li
