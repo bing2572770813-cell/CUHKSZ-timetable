@@ -1,5 +1,6 @@
 import { ChevronDown, ChevronUp } from "lucide-react";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useAnnounce } from "./a11y/live-announcer-context";
 import {
   DEMO_PROGRESS_PRESET,
   MAJOR_PLANS,
@@ -79,6 +80,13 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
   });
 
   const [moduleOpen, setModuleOpen] = useState<Record<string, boolean>>({});
+  const announce = useAnnounce();
+  const pendingAnnouncementRef = useRef<
+    | { type: "toggle"; code: string; completed: boolean }
+    | { type: "preset" }
+    | { type: "clear" }
+    | null
+  >(null);
 
   useEffect(() => {
     try {
@@ -180,8 +188,25 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
     });
   }, [majorPlan, minorPlan, activeCourses, completedSet, plannedSet]);
 
+  useEffect(() => {
+    const action = pendingAnnouncementRef.current;
+    if (!action) return;
+    pendingAnnouncementRef.current = null;
+
+    const creditSummary = `當前已修 ${summary.completedCredits} / ${summary.totalTarget} 學分，還差 ${summary.remainingCredits} 學分`;
+    if (action.type === "toggle") {
+      announce(`已標記 ${action.code} 為${action.completed ? "已修" : "未修"}，${creditSummary}`);
+    } else if (action.type === "preset") {
+      announce(`已載入示例檔案，${creditSummary}`);
+    } else {
+      announce(`已清空已修記錄，${creditSummary}`);
+    }
+  }, [state, summary.completedCredits, summary.totalTarget, summary.remainingCredits, announce]);
+
   const toggleCourseCompleted = (code: string) => {
     const upper = code.trim().toUpperCase();
+    const willBeCompleted = !completedSet.has(upper);
+    pendingAnnouncementRef.current = { type: "toggle", code: upper, completed: willBeCompleted };
     setState((prev) => {
       const exists = prev.completedCodes.some((c) => c.trim().toUpperCase() === upper);
       return {
@@ -232,14 +257,20 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
-            onClick={() => setState({ ...DEMO_PROGRESS_PRESET })}
+            onClick={() => {
+              pendingAnnouncementRef.current = { type: "preset" };
+              setState({ ...DEMO_PROGRESS_PRESET });
+            }}
             className="rounded-lg bg-indigo-600 px-3 py-2 text-xs font-medium text-white hover:bg-indigo-700"
           >
             一鍵載入示例檔案
           </button>
           <button
             type="button"
-            onClick={() => setState((prev) => ({ ...prev, completedCodes: [] }))}
+            onClick={() => {
+              pendingAnnouncementRef.current = { type: "clear" };
+              setState((prev) => ({ ...prev, completedCodes: [] }));
+            }}
             className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
           >
             清空已修記錄
@@ -251,9 +282,9 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
       <div className="space-y-2 rounded-lg bg-slate-50 p-4">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <div>
-            <span className="text-base font-semibold text-slate-900">
+            <h2 className="inline text-base font-semibold text-slate-900">
               方案修讀進度：{summary.completedCredits} / {summary.totalTarget} 學分
-            </span>
+            </h2>
             {summary.plannedCredits > 0 && (
               <span className="ml-2 text-xs font-medium text-amber-700">
                 （本學期課表擬選 +{summary.plannedCredits} 學分 → 預計{" "}

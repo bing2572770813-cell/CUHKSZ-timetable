@@ -9,8 +9,9 @@ import {
   SlidersHorizontal,
   Sparkles,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
+import { useAnnounce } from "@/components/a11y/live-announcer-context";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { blocksForTerm, fittingPicks, resolveBlocks } from "@/lib/schedule/state";
@@ -146,6 +147,7 @@ export function ControlPanel({
 }: ControlPanelProps) {
   const [query, setQuery] = useState("");
   const [school, setSchool] = useState(ALL);
+  const announce = useAnnounce();
 
   // 渐进式披露：第一层高频开关 + 第二层折叠高级筛选
   const [onlyAvailableNoConflict, setOnlyAvailableNoConflict] = useState(false);
@@ -305,6 +307,44 @@ export function ControlPanel({
     selectedTimeSlot,
     onlyAvailableNoConflict,
   ]);
+
+  const filterSignature = useMemo(
+    () =>
+      JSON.stringify([
+        keyword,
+        school,
+        selectedTerm,
+        selectedLevel,
+        selectedDays,
+        selectedTimeSlot,
+        onlyAvailableNoConflict,
+      ]),
+    [
+      keyword,
+      school,
+      selectedTerm,
+      selectedLevel,
+      selectedDays,
+      selectedTimeSlot,
+      onlyAvailableNoConflict,
+    ],
+  );
+  const prevFilterSignatureRef = useRef(filterSignature);
+
+  useEffect(() => {
+    if (prevFilterSignatureRef.current === filterSignature) return;
+    prevFilterSignatureRef.current = filterSignature;
+
+    if (!hasCriteria) {
+      announce(`已清空筛选条件，共 ${courses.length} 门可选课程`, { debounceMs: 300 });
+    } else if (filtered.length === 0) {
+      announce("没有符合当前筛选条件的课程", { debounceMs: 300 });
+    } else {
+      announce(`找到 ${filtered.length} 门符合条件的课程，共 ${courses.length} 门`, {
+        debounceMs: 300,
+      });
+    }
+  }, [filterSignature, hasCriteria, filtered.length, courses.length, announce]);
 
   return (
     <aside

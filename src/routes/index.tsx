@@ -3,6 +3,8 @@ import { CalendarDays, Columns2, GraduationCap, ListChecks } from "lucide-react"
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
+import { useAnnounce } from "@/components/a11y/live-announcer-context";
+import { SkipLink } from "@/components/a11y/SkipLink";
 import { DegreeProgressPanel } from "@/components/DegreeProgressPanel";
 import { ConflictBanner } from "@/components/schedule/ConflictBanner";
 import { ControlPanel } from "@/components/schedule/ControlPanel";
@@ -59,6 +61,7 @@ export const Route = createFileRoute("/")({
 function Index() {
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
+  const announce = useAnnounce();
   // The link is read once on load; afterwards this state is the working copy and the
   // effect below mirrors it back into the address bar.
   const [state, setState] = useState<PlanState>(() => decodeState(search, COURSES));
@@ -154,7 +157,15 @@ function Index() {
       toast(`${code} 没有可用的上课时间`, {
         description: "课表上不会显示它；可在卡片里的「编辑时间段」补上。",
       });
+      return;
     }
+    const nextCredits = preview.selections.reduce(
+      (sum, sel) => sum + (COURSES.find((c) => c.code === sel.code)?.credits ?? 0),
+      0,
+    );
+    announce(
+      `已加入 ${code}，当前已选 ${preview.selections.length} 门课程，共 ${nextCredits} 学分`,
+    );
   };
 
   // 清空与移除都是破坏性操作：即时生效，但给 5 秒撤销窗口。
@@ -195,6 +206,7 @@ function Index() {
 
   return (
     <div className="flex min-h-screen flex-col bg-background" data-ready={ready}>
+      <SkipLink />
       <header className="border-b border-border bg-card/70">
         <div className="mx-auto grid w-full max-w-[1500px] gap-3 px-3.5 py-3.5 sm:px-4 sm:py-4 md:grid-cols-[minmax(0,1fr)_auto] md:items-center">
           <div className="min-w-0">
@@ -309,7 +321,11 @@ function Index() {
 
       <ConflictBanner conflicts={conflicts} exclusions={exclusions} />
 
-      <main className="mx-auto w-full max-w-[1500px] flex-1 px-3.5 py-3.5 sm:px-4 sm:py-4">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="mx-auto w-full max-w-[1500px] flex-1 px-3.5 py-3.5 focus:outline-none sm:px-4 sm:py-4"
+      >
         {mainView === "schedule" && (
           <div className="grid items-start gap-4 sm:gap-5 lg:grid-cols-[380px_minmax(0,1fr)]">
             <div className={cn(mobileTab !== "panel" && "hidden lg:block")}>
@@ -376,7 +392,7 @@ function Index() {
               主办单位 | 香港中文大学（深圳）人文社科学院跨文化交流学科部
             </p>
           </div>
-          <div className="text-xs text-muted-foreground">
+          <div lang="en" className="text-xs text-muted-foreground">
             <p className="font-medium">2026 AI Vibe Coding Competition</p>
             <p>Presented by the Division of Intercultural Communication</p>
             <p>School of Humanities and Social Science</p>
