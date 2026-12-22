@@ -1,16 +1,17 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { CalendarDays, Columns2, GraduationCap, ListChecks } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { DegreeProgressPanel } from "@/components/DegreeProgressPanel";
 import { ConflictBanner } from "@/components/schedule/ConflictBanner";
-import { ControlPanel } from "@/components/schedule/ControlPanel";
+import { type CatalogStatus, ControlPanel } from "@/components/schedule/ControlPanel";
 import { ShareButton } from "@/components/schedule/ShareButton";
 import { WeekCalendar } from "@/components/schedule/WeekCalendar";
 import { Button } from "@/components/ui/button";
+import { getCachedCatalog, loadCatalog } from "@/lib/schedule/catalog-loader";
+import { EXAMPLE_CODES } from "@/lib/schedule/catalog-meta";
 import { findConflicts, findExclusions, layoutBlocks } from "@/lib/schedule/conflicts";
-import { COURSES, EXAMPLE_CODES } from "@/lib/schedule/courses";
 import {
   addCourse,
   blocksForTerm,
@@ -23,7 +24,7 @@ import {
   setMeetings,
   setPick,
 } from "@/lib/schedule/state";
-import type { PlanState } from "@/lib/schedule/types";
+import type { Course, PlanState } from "@/lib/schedule/types";
 import { decodeState, encodeState, type PlanSearch } from "@/lib/schedule/url-state";
 import { cn } from "@/lib/utils";
 
@@ -59,9 +60,21 @@ export const Route = createFileRoute("/")({
 function Index() {
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
+  const initialSearchRef = useRef(search);
+
+  const [catalog, setCatalog] = useState<readonly Course[] | null>(() => getCachedCatalog());
+  const [catalogStatus, setCatalogStatus] = useState<CatalogStatus>(() =>
+    getCachedCatalog() ? "ready" : "idle",
+  );
+  const [hydratingSharedLink, setHydratingSharedLink] = useState<boolean>(
+    () => Boolean(search.s) && !getCachedCatalog(),
+  );
   // The link is read once on load; afterwards this state is the working copy and the
   // effect below mirrors it back into the address bar.
-  const [state, setState] = useState<PlanState>(() => decodeState(search, COURSES));
+  const [state, setState] = useState<PlanState>(() => {
+    const cached = getCachedCatalog();
+    return cached && search.s ? decodeState(search, cached) : EMPTY_STATE;
+  });
   const [ready, setReady] = useState(false);
   const [selectedTerm, setSelectedTerm] = useState<"ALL" | "FALL" | "SPRING">("ALL");
   const [selectedLevel, setSelectedLevel] = useState<"ALL" | "UG" | "PG">("ALL");
@@ -69,11 +82,62 @@ function Index() {
   const [mainView, setMainView] = useState<MainView>("schedule");
   useEffect(() => setReady(true), []);
 
+  const allCourses = useMemo(() => catalog ?? [], [catalog]);
+
+  const ensureCatalog = useCallback(async (): Promise<readonly Course[] | null> => {
+    const cached = getCachedCatalog();
+    if (cached) {
+      setCatalog(cached);
+      setCatalogStatus("ready");
+      return cached;
+    }
+    setCatalogStatus("loading");
+    try {
+      const loaded = await loadCatalog();
+      setCatalog(loaded);
+      setCatalogStatus("ready");
+      return loaded;
+    } catch {
+      setCatalogStatus("error");
+      return null;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!hydratingSharedLink) return;
+    let cancelled = false;
+    setCatalogStatus("loading");
+    loadCatalog()
+      .then((loaded) => {
+        if (cancelled) return;
+        setCatalog(loaded);
+        setCatalogStatus("ready");
+        setState(decodeState(initialSearchRef.current, loaded));
+        setHydratingSharedLink(false);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setCatalogStatus("error");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [hydratingSharedLink]);
+
+  const retryCatalog = useCallback(async () => {
+    const loaded = await ensureCatalog();
+    if (!loaded) return;
+    if (hydratingSharedLink) {
+      setState(decodeState(initialSearchRef.current, loaded));
+      setHydratingSharedLink(false);
+    }
+  }, [ensureCatalog, hydratingSharedLink]);
+
   // 【2 的位置】从 state.selections 提取当前已选课程代码，传给修读进度组件做“本学期拟选”双色预览
   const plannedCourseCodes = useMemo(() => state.selections.map((s) => s.code), [state.selections]);
 
   const visibleCourses = useMemo(() => {
-    return COURSES.filter((course) => {
+    return allCourses.filter((course) => {
       const terms = (course as { terms?: string[] }).terms;
       const matchesTerm =
         selectedTerm === "ALL" || (Array.isArray(terms) ? terms.includes(selectedTerm) : true);
@@ -83,19 +147,20 @@ function Index() {
 
       return matchesTerm && matchesLevel;
     });
-  }, [selectedTerm, selectedLevel]);
+  }, [allCourses, selectedTerm, selectedLevel]);
 
   const encoded = useMemo(() => encodeState(state), [state]);
   useEffect(() => {
+    if (hydratingSharedLink) return;
     // Short delay: dragging a color picker would otherwise hit the browser's history rate limit.
     const timer = window.setTimeout(() => {
       void navigate({ to: ".", search: encoded, replace: true, resetScroll: false });
     }, 150);
     return () => window.clearTimeout(timer);
-  }, [encoded, navigate]);
+  }, [encoded, hydratingSharedLink, navigate]);
 
   // 学期筛选现在也作用于周历：选「秋季」时只画秋季班别，冲突也只在这批块之间计算。
-  const allBlocks = useMemo(() => resolveBlocks(state, COURSES), [state]);
+  const allBlocks = useMemo(() => resolveBlocks(state, allCourses), [state, allCourses]);
   const blocks = useMemo(() => blocksForTerm(allBlocks, selectedTerm), [allBlocks, selectedTerm]);
   const termLabel = selectedTerm === "ALL" ? undefined : selectedTerm === "FALL" ? "秋季" : "春季";
   const conflicts = useMemo(() => findConflicts(blocks), [blocks]);
@@ -104,9 +169,9 @@ function Index() {
     () =>
       findExclusions(
         state.selections.map((s) => s.code),
-        COURSES,
+        allCourses,
       ),
-    [state.selections],
+    [state.selections, allCourses],
   );
   const conflictKeys = useMemo(
     () => new Set(conflicts.flatMap((c) => [c.a.key, c.b.key])),
@@ -122,16 +187,16 @@ function Index() {
   );
 
   const credits = state.selections.reduce(
-    (sum, sel) => sum + (COURSES.find((c) => c.code === sel.code)?.credits ?? 0),
+    (sum, sel) => sum + (allCourses.find((c) => c.code === sel.code)?.credits ?? 0),
     0,
   );
 
-  const addByCode = (prev: PlanState, code: string) => {
-    const course = COURSES.find((c) => c.code === code);
+  const addByCodeWithCatalog = (prev: PlanState, code: string, courseList: readonly Course[]) => {
+    const course = courseList.find((c) => c.code === code);
     if (!course) return prev;
     // 优先挑一组不撞当前课表的班别；若正在按学期筛选，先试该学期的班别。
     // 只按当前学期视图里看得见的时间来避让，否则切到秋季视图后仍会被春季班别挡住。
-    const occupied = blocksForTerm(resolveBlocks(prev, COURSES), selectedTerm).map((block) => ({
+    const occupied = blocksForTerm(resolveBlocks(prev, courseList), selectedTerm).map((block) => ({
       day: block.day,
       start: block.start,
       end: block.end,
@@ -142,19 +207,27 @@ function Index() {
     return picks ? addCourse(prev, course, picks) : addCourse(prev, course);
   };
 
-  // 加入课程是用户操作，可能产生提示；保持 addByCode 纯函数给批量载入示例用。
+  // 加入课程是用户操作，可能产生提示；保持 addByCodeWithCatalog 纯函数给批量载入示例用。
   const handleAdd = (code: string) => {
     // 状态更新仍走函数式，连续点击不会互相覆盖。
-    setState((prev) => addByCode(prev, code));
+    setState((prev) => addByCodeWithCatalog(prev, code, allCourses));
     // 用当前状态预判结果：只是用来决定要不要提示，不参与写入。
-    const preview = addByCode(state, code);
+    const preview = addByCodeWithCatalog(state, code, allCourses);
     if (preview === state) return;
     // 目录里有大量没有上课时间的班别：加进去课表是空的，必须当场说清楚。
-    if (!resolveBlocks(preview, COURSES).some((block) => block.code === code)) {
+    if (!resolveBlocks(preview, allCourses).some((block) => block.code === code)) {
       toast(`${code} 没有可用的上课时间`, {
         description: "课表上不会显示它；可在卡片里的「编辑时间段」补上。",
       });
     }
+  };
+
+  const handleLoadExample = async () => {
+    const loaded = catalog ?? (await ensureCatalog());
+    if (!loaded) return;
+    setState(
+      EXAMPLE_CODES.reduce((prev, code) => addByCodeWithCatalog(prev, code, loaded), EMPTY_STATE),
+    );
   };
 
   // 清空与移除都是破坏性操作：即时生效，但给 5 秒撤销窗口。
@@ -216,7 +289,7 @@ function Index() {
               已选 <span className="font-semibold text-foreground">{state.selections.length}</span>{" "}
               门 · <span className="font-semibold text-foreground">{credits}</span> 学分
             </p>
-            <ShareButton search={encoded} />
+            <ShareButton search={hydratingSharedLink ? initialSearchRef.current : encoded} />
             <Button
               variant="outline"
               size="sm"
@@ -315,7 +388,11 @@ function Index() {
             <div className={cn(mobileTab !== "panel" && "hidden lg:block")}>
               <ControlPanel
                 courses={visibleCourses}
-                allCourses={COURSES}
+                allCourses={allCourses}
+                catalogStatus={catalogStatus}
+                hydratingSharedLink={hydratingSharedLink}
+                onEnsureCatalog={() => void ensureCatalog()}
+                onRetryCatalog={() => void retryCatalog()}
                 selectedTerm={selectedTerm}
                 onSelectTerm={setSelectedTerm}
                 selectedLevel={selectedLevel}
@@ -335,7 +412,7 @@ function Index() {
                 onResetMeetings={(code, sectionId) =>
                   setState((prev) => resetMeetings(prev, code, sectionId))
                 }
-                onLoadExample={() => setState(EXAMPLE_CODES.reduce(addByCode, EMPTY_STATE))}
+                onLoadExample={() => void handleLoadExample()}
                 onOpenMobileCalendar={() => setMobileTab("calendar")}
               />
             </div>

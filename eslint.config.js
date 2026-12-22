@@ -12,7 +12,7 @@ export default tseslint.config(
       ".output",
       ".vinxi",
       ".oj-cache",
-      "src/lib/schedule/courses.ts",
+      "src/lib/schedule/courses.json",
       "src/lib/degreeRequirements.generated.ts",
     ],
   },

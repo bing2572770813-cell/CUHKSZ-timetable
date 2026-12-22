@@ -1,8 +1,10 @@
 import {
+  AlertCircle,
   CalendarDays,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Loader2,
   Plus,
   RotateCcw,
   Search,
@@ -13,6 +15,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { getCatalogSummary } from "@/lib/schedule/catalog-meta";
 import { blocksForTerm, fittingPicks, resolveBlocks } from "@/lib/schedule/state";
 import { summarizeMeetings } from "@/lib/schedule/time";
 import type {
@@ -103,11 +106,17 @@ function Chips({
   );
 }
 
+export type CatalogStatus = "idle" | "loading" | "ready" | "error";
+
 export interface ControlPanelProps {
   /** Courses offered in the current term/level filter, i.e. the rows this panel lists. */
   courses: readonly Course[];
   /** Every course in the catalogue; lookups, occupancy and exclusions must not use the filtered list. */
   allCourses: readonly Course[];
+  catalogStatus?: CatalogStatus;
+  hydratingSharedLink?: boolean;
+  onEnsureCatalog?: () => void;
+  onRetryCatalog?: () => void;
   selectedTerm: "ALL" | "FALL" | "SPRING";
   onSelectTerm: (term: "ALL" | "FALL" | "SPRING") => void;
   selectedLevel: "ALL" | "UG" | "PG";
@@ -128,6 +137,10 @@ export interface ControlPanelProps {
 export function ControlPanel({
   courses,
   allCourses,
+  catalogStatus = "ready",
+  hydratingSharedLink = false,
+  onEnsureCatalog,
+  onRetryCatalog,
   selectedTerm,
   onSelectTerm,
   selectedLevel,
@@ -153,13 +166,26 @@ export function ControlPanel({
   const [selectedDays, setSelectedDays] = useState<number[]>([]);
   const [selectedTimeSlot, setSelectedTimeSlot] = useState<TimeSlotId>("ALL");
 
-  const schools = useMemo(() => Array.from(new Set(courses.map((c) => c.school))), [courses]);
+  const catalogSummary = useMemo(
+    () => getCatalogSummary(selectedTerm, selectedLevel),
+    [selectedTerm, selectedLevel],
+  );
+  const useSummaryFallback = catalogStatus !== "ready" && courses.length === 0;
+  const schools = useMemo(
+    () =>
+      useSummaryFallback
+        ? [...catalogSummary.schools]
+        : Array.from(new Set(courses.map((c) => c.school))),
+    [useSummaryFallback, catalogSummary, courses],
+  );
   // 首屏的「从学院开始」快捷入口，按课程数取前四个。
   const topSchools = useMemo(() => {
+    if (useSummaryFallback) return catalogSummary.topSchools;
     const counts = new Map<string, number>();
     for (const course of courses) counts.set(course.school, (counts.get(course.school) ?? 0) + 1);
     return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4);
-  }, [courses]);
+  }, [useSummaryFallback, catalogSummary, courses]);
+  const totalCourseCount = useSummaryFallback ? catalogSummary.total : courses.length;
   const selectedCodeList = useMemo(() => state.selections.map((s) => s.code), [state.selections]);
   const selectedCodes = useMemo(() => new Set(selectedCodeList), [selectedCodeList]);
 
@@ -223,6 +249,7 @@ export function ControlPanel({
   }, [school, selectedTerm, selectedLevel, selectedDays, selectedTimeSlot]);
 
   const toggleDay = (day: number) => {
+    onEnsureCatalog?.();
     setSelectedDays((prev) =>
       prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day].sort((a, b) => a - b),
     );
@@ -320,7 +347,11 @@ export function ControlPanel({
             aria-label="搜索课程"
             placeholder="按课号或中文课名搜索，如 STA2001"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              const value = e.target.value;
+              setQuery(value);
+              if (value.trim() !== "") onEnsureCatalog?.();
+            }}
             className="pl-8"
           />
         </div>
@@ -330,7 +361,11 @@ export function ControlPanel({
           <button
             type="button"
             aria-pressed={onlyAvailableNoConflict}
-            onClick={() => setOnlyAvailableNoConflict((prev) => !prev)}
+            onClick={() => {
+              const next = !onlyAvailableNoConflict;
+              setOnlyAvailableNoConflict(next);
+              if (next) onEnsureCatalog?.();
+            }}
             className={cn(
               "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
               onlyAvailableNoConflict
@@ -357,7 +392,11 @@ export function ControlPanel({
             <button
               type="button"
               aria-expanded={showAdvancedFilters}
-              onClick={() => setShowAdvancedFilters((prev) => !prev)}
+              onClick={() => {
+                const next = !showAdvancedFilters;
+                setShowAdvancedFilters(next);
+                if (next) onEnsureCatalog?.();
+              }}
               className={cn(
                 "inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors",
                 showAdvancedFilters || activeAdvancedCount > 0
@@ -468,7 +507,10 @@ export function ControlPanel({
                       key={slot.id}
                       type="button"
                       aria-pressed={active}
-                      onClick={() => setSelectedTimeSlot(slot.id)}
+                      onClick={() => {
+                        setSelectedTimeSlot(slot.id);
+                        if (slot.id !== "ALL") onEnsureCatalog?.();
+                      }}
                       className={cn(
                         "cursor-pointer rounded-full border px-2.5 py-1 text-xs transition-colors",
                         active
@@ -493,7 +535,15 @@ export function ControlPanel({
               </div>
             </div>
 
-            <Chips label="学院" options={schools} value={school} onChange={setSchool} />
+            <Chips
+              label="学院"
+              options={schools}
+              value={school}
+              onChange={(value) => {
+                setSchool(value);
+                if (value !== ALL) onEnsureCatalog?.();
+              }}
+            />
 
             <div className="grid grid-cols-[2.75rem_minmax(0,1fr)] items-center gap-2">
               <span className="text-xs text-muted-foreground">学期</span>
@@ -510,7 +560,10 @@ export function ControlPanel({
                     <button
                       key={item.value}
                       type="button"
-                      onClick={() => onSelectTerm(item.value)}
+                      onClick={() => {
+                        onSelectTerm(item.value);
+                        if (item.value !== "ALL") onEnsureCatalog?.();
+                      }}
                       className={
                         active
                           ? "cursor-pointer rounded-full bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground"
@@ -543,7 +596,10 @@ export function ControlPanel({
                     <button
                       key={item.value}
                       type="button"
-                      onClick={() => onSelectLevel(item.value)}
+                      onClick={() => {
+                        onSelectLevel(item.value);
+                        if (item.value !== "ALL") onEnsureCatalog?.();
+                      }}
                       className={
                         active
                           ? "cursor-pointer rounded-full bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground"
@@ -579,12 +635,26 @@ export function ControlPanel({
             </button>
           )}
         </div>
-        {state.selections.length === 0 ? (
+        {hydratingSharedLink && catalogStatus === "loading" ? (
+          <div
+            role="status"
+            className="flex items-center gap-2 rounded-lg border border-dashed border-border bg-card/60 p-4 text-sm text-muted-foreground"
+          >
+            <Loader2 className="size-4 animate-spin" />
+            <span>正在恢复分享的课表…</span>
+          </div>
+        ) : state.selections.length === 0 ? (
           <div className="rounded-lg border border-dashed border-border bg-card/60 p-4 text-sm text-muted-foreground">
             <p>还没有选课。从下方列表加入课程，或先看一份示例。</p>
-            <Button variant="outline" size="sm" className="mt-3" onClick={onLoadExample}>
-              <Sparkles />
-              载入示例课表
+            <Button
+              variant="outline"
+              size="sm"
+              className="mt-3"
+              disabled={catalogStatus === "loading"}
+              onClick={onLoadExample}
+            >
+              {catalogStatus === "loading" ? <Loader2 className="animate-spin" /> : <Sparkles />}
+              {catalogStatus === "loading" ? "正在加载课程数据…" : "载入示例课表"}
             </Button>
           </div>
         ) : (
@@ -615,13 +685,44 @@ export function ControlPanel({
       <section aria-labelledby="available-heading" className="grid gap-2">
         <h2 id="available-heading" className="font-display text-base font-semibold">
           可选课程
-          {hasCriteria && (
+          {hasCriteria && catalogStatus === "ready" && (
             <span className="ml-2 text-sm font-normal text-muted-foreground">
-              {filtered.length} / {courses.length} 门
+              {filtered.length} / {totalCourseCount} 门
             </span>
           )}
         </h2>
-        {!hasCriteria ? (
+        {catalogStatus === "error" ? (
+          <div
+            role="alert"
+            className="rounded-lg border border-destructive/40 bg-destructive/5 p-4 text-sm text-destructive"
+          >
+            <div className="flex items-start gap-2">
+              <AlertCircle className="mt-0.5 size-4 shrink-0" />
+              <div className="grid gap-2">
+                <p>课程目录加载失败，请检查网络后重试。</p>
+                <div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => (onRetryCatalog ?? onEnsureCatalog)?.()}
+                  >
+                    <RotateCcw className="size-3.5" />
+                    重试
+                  </Button>
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : catalogStatus === "loading" && hasCriteria ? (
+          <div
+            role="status"
+            className="flex items-center gap-2 rounded-lg border border-dashed border-border bg-card/60 p-4 text-sm text-muted-foreground"
+          >
+            <Loader2 className="size-4 animate-spin" />
+            <span>正在加载课程目录…</span>
+          </div>
+        ) : !hasCriteria ? (
           <div className="rounded-lg border border-dashed border-border bg-card/60 p-4 text-sm text-muted-foreground">
             <p>输入课号或课名开始，也可以先挑一个学院。</p>
             <div className="mt-3 flex flex-wrap gap-2">
@@ -629,7 +730,10 @@ export function ControlPanel({
                 <button
                   key={name}
                   type="button"
-                  onClick={() => setSchool(name)}
+                  onClick={() => {
+                    setSchool(name);
+                    onEnsureCatalog?.();
+                  }}
                   className="cursor-pointer rounded-full border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-accent"
                 >
                   {name}
@@ -637,7 +741,7 @@ export function ControlPanel({
                 </button>
               ))}
             </div>
-            <p className="mt-2.5 text-[11px]">共 {courses.length} 门课程</p>
+            <p className="mt-2.5 text-[11px]">共 {totalCourseCount} 门课程</p>
           </div>
         ) : filtered.length === 0 ? (
           <div className="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">
