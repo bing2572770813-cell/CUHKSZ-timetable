@@ -31,6 +31,10 @@ export function renderErrorPage(): string {
       p { color: #5b6d66; font-size: 0.875rem; margin: 0 0 1.5rem; }
       .actions { display: flex; gap: 0.5rem; justify-content: center; flex-wrap: wrap; }
       a, button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 2.25rem;
         padding: 0.5rem 1rem;
         border-radius: 0.5rem;
         font: inherit;
@@ -41,6 +45,7 @@ export function renderErrorPage(): string {
         border: 1px solid transparent;
         transition: opacity 0.15s ease, background-color 0.15s ease;
       }
+      a:focus-visible, button:focus-visible { outline: 2px solid #1f5c4e; outline-offset: 2px; }
       .primary { background: #265c4b; color: #f8f6f0; }
       .primary:hover { opacity: 0.92; }
       .secondary { background: #f8f6f0; color: #20312c; border-color: #d6d0c4; }
@@ -48,14 +53,14 @@ export function renderErrorPage(): string {
     </style>
   </head>
   <body>
-    <div class="card">
+    <main class="card">
       <h1>页面加载失败</h1>
       <p>服务器处理请求时遇到异常，请尝试重新加载或返回选课试排器首页。</p>
       <div class="actions">
         <a class="primary" href="">重新加载</a>
         <a class="secondary" href="/">返回首页</a>
       </div>
-    </div>
+    </main>
   </body>
 </html>`;
 }

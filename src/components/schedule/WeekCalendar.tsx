@@ -145,7 +145,13 @@ export function WeekCalendar({
   const hidden = blocks.filter((b) => b.end <= DAY_START || b.start >= DAY_END).length;
 
   return (
-    <section aria-label="周历课程表" className="rounded-xl border border-border bg-card shadow-sm">
+    <section
+      aria-labelledby="calendar-heading"
+      className="rounded-xl border border-border bg-card shadow-sm"
+    >
+      <h2 id="calendar-heading" className="sr-only">
+        周历课程表
+      </h2>
       <div className="flex flex-wrap items-center justify-between gap-2 px-3 pt-2.5">
         <p className="text-xs tabular-nums text-muted-foreground">
           {formatTime(rangeStart)}–{formatTime(rangeEnd)}
@@ -160,16 +166,16 @@ export function WeekCalendar({
             type="button"
             aria-pressed={fullDay}
             onClick={() => setFullDay((open) => !open)}
-            className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            className="inline-flex min-h-7 cursor-pointer items-center gap-1 rounded-md px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
           >
             {fullDay ? (
               <>
-                <ChevronUp className="size-3.5" />
+                <ChevronUp className="size-3.5" aria-hidden="true" />
                 收起到有课时间
               </>
             ) : (
               <>
-                <ChevronDown className="size-3.5" />
+                <ChevronDown className="size-3.5" aria-hidden="true" />
                 显示全天
               </>
             )}
@@ -177,7 +183,12 @@ export function WeekCalendar({
         )}
       </div>
 
-      <div className="overflow-x-auto">
+      <div
+        tabIndex={0}
+        role="region"
+        aria-label="周历课程表横向滚动区域"
+        className="overflow-x-auto rounded-b-xl focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      >
         <div className="min-w-0 px-1 pb-4 pt-2 sm:px-2">
           <div className={cn(COLUMNS, "border-b border-border pb-2")}>
             <div />
@@ -321,20 +332,30 @@ export function WeekCalendar({
                               )}
                               style={{ backgroundColor: b.bg, color: b.fg }}
                             >
+                              {conflict && (
+                                <span
+                                  data-testid="conflict-badge"
+                                  aria-hidden="true"
+                                  className="mb-0.5 inline-flex items-center gap-0.5 rounded bg-conflict px-1 py-0.5 text-[10px] font-semibold leading-none text-background ring-1 ring-background/85 shadow-xs"
+                                >
+                                  <AlertTriangle className="size-2.5 shrink-0" aria-hidden="true" />
+                                  冲突
+                                </span>
+                              )}
                               <div className="flex items-baseline gap-0.5 overflow-hidden sm:gap-1">
                                 <span className="min-w-0 truncate font-semibold tabular-nums sm:shrink-0 sm:overflow-visible">
                                   {b.code}
                                 </span>
-                                <span className="hidden truncate font-normal opacity-85 sm:inline">
+                                <span className="hidden truncate font-normal sm:inline">
                                   {b.label}
                                 </span>
                               </div>
                               {minutes >= 40 && <p className="truncate tabular-nums">{range}</p>}
                               {minutes >= 60 && b.location && (
-                                <p className="truncate opacity-90">{b.location}</p>
+                                <p className="truncate">{b.location}</p>
                               )}
                               {minutes >= 80 && b.instructor && (
-                                <p className="truncate opacity-80">{b.instructor}</p>
+                                <p className="truncate">{b.instructor}</p>
                               )}
                             </div>
                           </div>

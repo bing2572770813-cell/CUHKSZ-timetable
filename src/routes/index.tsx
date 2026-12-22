@@ -164,6 +164,7 @@ function Index() {
   const [mainView, setMainView] = useState<MainView>("schedule");
   const lastSyncedRef = useRef<PlanSearch>(search);
   const hydratedOnceRef = useRef(false);
+  const [liveAnnouncement, setLiveAnnouncement] = useState("");
 
   const activeSchedule = useMemo(() => getActiveSchedule(store), [store]);
   const state = activeSchedule.state;
@@ -176,7 +177,6 @@ function Index() {
       return updateActiveScheduleState(prevStore, resolved);
     });
   }, []);
-
   useEffect(() => setReady(true), []);
 
   useEffect(() => {
@@ -381,6 +381,13 @@ function Index() {
     // 状态更新仍走函数式，连续点击不会互相覆盖。
     setState((prev) => (prev === state ? preview : addByCode(prev, code)));
     if (preview === state) return;
+    const nextCredits = preview.selections.reduce(
+      (sum, sel) => sum + (COURSES.find((c) => c.code === sel.code)?.credits ?? 0),
+      0,
+    );
+    setLiveAnnouncement(
+      `已加入 ${code}，当前已选 ${preview.selections.length} 门课程，共 ${nextCredits} 学分`,
+    );
     // 目录里有大量没有上课时间的班别：加进去课表是空的，必须当场说清楚。
     const hasVisibleBlocks =
       selectedTerm === "ALL"
@@ -400,9 +407,16 @@ function Index() {
     const previous = state;
     if (previous.selections.length === 0) return;
     setState(EMPTY_STATE);
+    setLiveAnnouncement(`已清空 ${previous.selections.length} 门课程`);
     toast(`已清空 ${previous.selections.length} 门课程`, {
       description: "整张课表已移除",
-      action: { label: "撤销", onClick: () => setState(previous) },
+      action: {
+        label: "撤销",
+        onClick: () => {
+          setState(previous);
+          setLiveAnnouncement(`已恢复 ${previous.selections.length} 门课程`);
+        },
+      },
     });
   };
 
@@ -411,11 +425,19 @@ function Index() {
     if (index === -1) return;
     const removed = state.selections[index]!;
     const removedOverrides = state.overrides[code];
+    const nextState = removeCourse(state, code);
+    const nextCredits = nextState.selections.reduce(
+      (sum, sel) => sum + (COURSES.find((c) => c.code === sel.code)?.credits ?? 0),
+      0,
+    );
     setState((prev) => removeCourse(prev, code));
+    setLiveAnnouncement(
+      `已移除 ${code}，当前已选 ${nextState.selections.length} 门课程，共 ${nextCredits} 学分`,
+    );
     toast(`已移除 ${code}`, {
       action: {
         label: "撤销",
-        onClick: () =>
+        onClick: () => {
           setState((prev) => {
             if (prev.selections.some((selection) => selection.code === code)) return prev;
             const selections = [...prev.selections];
@@ -426,7 +448,9 @@ function Index() {
                 ? { ...prev.overrides, [code]: removedOverrides }
                 : prev.overrides,
             };
-          }),
+          });
+          setLiveAnnouncement(`已恢复 ${code}`);
+        },
       },
     });
   };
@@ -468,7 +492,11 @@ function Index() {
       onResetMeetings={(code, sectionId) =>
         setState((prev) => resetMeetings(prev, code, sectionId))
       }
-      onLoadExample={() => setState(EXAMPLE_CODES.reduce(addByCode, EMPTY_STATE))}
+      onLoadExample={() => {
+        const next = EXAMPLE_CODES.reduce(addByCode, EMPTY_STATE);
+        setState(next);
+        setLiveAnnouncement(`已载入示例课表，共 ${next.selections.length} 门课程`);
+      }}
       onOpenMobileCalendar={() => setMobileTab("calendar")}
     />
   );
@@ -491,6 +519,21 @@ function Index() {
 
   return (
     <div className="flex min-h-screen flex-col bg-background" data-ready={ready}>
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground focus:shadow-lg focus:outline-hidden focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:ring-offset-background"
+      >
+        跳到主要内容
+      </a>
+      <div
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        data-testid="course-live-region"
+        className="sr-only"
+      >
+        {liveAnnouncement}
+      </div>
       <header className="border-b border-border bg-card/70">
         <div className="mx-auto grid w-full max-w-[1500px] gap-3 px-3.5 py-3.5 sm:px-4 sm:py-4 md:grid-cols-[minmax(0,1fr)_auto] md:items-center">
           <div className="min-w-0">
@@ -499,7 +542,7 @@ function Index() {
                 选课试排器
               </h1>
               <span className="rounded-full border border-primary/30 bg-primary/10 px-2.5 py-0.5 text-xs font-semibold text-primary">
-                {CREDIT}
+                2026 <span lang="en">AI Vibe Coding</span> 大赛
               </span>
             </div>
             <p className="mt-1 text-xs text-muted-foreground sm:text-sm">{DESCRIPTION}</p>
@@ -571,44 +614,50 @@ function Index() {
         </div>
 
         {/* 【3 的位置】顶部主功能切换栏（排课表 / 修读进度 / 桌面对照） */}
-        <div className="border-t border-border/70 bg-background/60 px-3.5 py-2 sm:px-4">
+        <nav
+          aria-label="主视图切换"
+          className="border-t border-border/70 bg-background/60 px-3.5 py-2 sm:px-4"
+        >
           <div className="mx-auto flex w-full max-w-[1500px] flex-wrap items-center gap-2">
             <Button
               type="button"
               size="sm"
+              aria-pressed={mainView === "schedule"}
               variant={mainView === "schedule" ? "default" : "outline"}
               onClick={() => setMainView("schedule")}
               className="gap-1.5"
             >
-              <CalendarDays className="size-3.5" />
+              <CalendarDays className="size-3.5" aria-hidden="true" />
               排课表
             </Button>
             <Button
               type="button"
               size="sm"
+              aria-pressed={mainView === "progress"}
               variant={mainView === "progress" ? "default" : "outline"}
               onMouseEnter={prefetchDegreeProgress}
               onFocus={prefetchDegreeProgress}
               onClick={() => setMainView("progress")}
               className="gap-1.5"
             >
-              <GraduationCap className="size-3.5" />
+              <GraduationCap className="size-3.5" aria-hidden="true" />
               专业修读进度
             </Button>
             <Button
               type="button"
               size="sm"
+              aria-pressed={mainView === "split"}
               variant={mainView === "split" ? "default" : "outline"}
               onMouseEnter={prefetchDegreeProgress}
               onFocus={prefetchDegreeProgress}
               onClick={() => setMainView("split")}
               className="hidden gap-1.5 lg:inline-flex"
             >
-              <Columns2 className="size-3.5" />
+              <Columns2 className="size-3.5" aria-hidden="true" />
               课表 + 进度对照
             </Button>
           </div>
-        </div>
+        </nav>
 
         {/* 移动端视图切换栏（仅在“排课表”视图且 lg 以下显示） */}
         {mainView === "schedule" && (
@@ -624,13 +673,13 @@ function Index() {
                 aria-selected={mobileTab === "panel"}
                 onClick={() => setMobileTab("panel")}
                 className={cn(
-                  "flex cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-medium transition-colors",
+                  "flex min-h-9 cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
                   mobileTab === "panel"
                     ? "bg-background text-foreground shadow-xs"
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
-                <ListChecks className="size-3.5" />
+                <ListChecks className="size-3.5" aria-hidden="true" />
                 选课与已选 ({state.selections.length})
               </button>
               <button
@@ -639,13 +688,13 @@ function Index() {
                 aria-selected={mobileTab === "calendar"}
                 onClick={() => setMobileTab("calendar")}
                 className={cn(
-                  "flex cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-medium transition-colors",
+                  "flex min-h-9 cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
                   mobileTab === "calendar"
                     ? "bg-background text-foreground shadow-xs"
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
-                <CalendarDays className="size-3.5" />
+                <CalendarDays className="size-3.5" aria-hidden="true" />
                 周课表 ({blocks.length})
               </button>
             </div>
@@ -653,9 +702,13 @@ function Index() {
         )}
       </header>
 
-      <ConflictBanner conflicts={conflicts} exclusions={exclusions} />
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="mx-auto w-full max-w-[1500px] flex-1 px-3.5 py-3.5 focus:outline-hidden sm:px-4 sm:py-4"
+      >
+        <ConflictBanner conflicts={conflicts} exclusions={exclusions} />
 
-      <main className="mx-auto w-full max-w-[1500px] flex-1 px-3.5 py-3.5 sm:px-4 sm:py-4">
         {mainView === "schedule" && (
           <div className="grid items-start gap-4 sm:gap-5 lg:grid-cols-[380px_minmax(0,1fr)]">
             <div className={cn("min-w-0", mobileTab !== "panel" && "hidden lg:block")}>
@@ -693,12 +746,14 @@ function Index() {
       <footer className="border-t border-border bg-card/70">
         <div className="mx-auto grid w-full max-w-[1500px] gap-2.5 px-3.5 py-4 text-sm sm:px-4">
           <div>
-            <p className="font-display font-semibold">{CREDIT}</p>
+            <p className="font-display font-semibold" title={CREDIT}>
+              2026 <span lang="en">AI Vibe Coding</span> 大赛
+            </p>
             <p className="mt-0.5 text-xs text-muted-foreground">
               主办单位 | 香港中文大学（深圳）人文社科学院跨文化交流学科部
             </p>
           </div>
-          <div className="text-xs text-muted-foreground">
+          <div lang="en" className="text-xs text-muted-foreground">
             <p className="font-medium">2026 AI Vibe Coding Competition</p>
             <p>Presented by the Division of Intercultural Communication</p>
             <p>School of Humanities and Social Science</p>
