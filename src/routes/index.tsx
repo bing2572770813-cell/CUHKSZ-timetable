@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { CalendarDays, Columns2, GraduationCap, ListChecks } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { DegreeProgressPanel } from "@/components/DegreeProgressPanel";
@@ -67,7 +67,15 @@ function Index() {
   const [selectedLevel, setSelectedLevel] = useState<"ALL" | "UG" | "PG">("ALL");
   const [mobileTab, setMobileTab] = useState<"panel" | "calendar">("panel");
   const [mainView, setMainView] = useState<MainView>("schedule");
+  const [highlightedCode, setHighlightedCode] = useState<string | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
   useEffect(() => setReady(true), []);
+  useEffect(
+    () => () => {
+      if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current);
+    },
+    [],
+  );
 
   // 【2 的位置】从 state.selections 提取当前已选课程代码，传给修读进度组件做“本学期拟选”双色预览
   const plannedCourseCodes = useMemo(() => state.selections.map((s) => s.code), [state.selections]);
@@ -190,6 +198,23 @@ function Index() {
             };
           }),
       },
+    });
+  };
+
+  const handlePick = (code: string, type: Parameters<typeof setPick>[2], sectionId: string) =>
+    setState((prev) => setPick(prev, code, type, sectionId));
+
+  const focusCourse = (code: string) => {
+    setMobileTab("panel");
+    setHighlightedCode(code);
+    if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current);
+    highlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedCode((current) => (current === code ? null : current));
+      highlightTimerRef.current = null;
+    }, 1800);
+    window.requestAnimationFrame(() => {
+      const target = document.querySelector(`[data-testid="selected-${code}"]`);
+      target?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
     });
   };
 
@@ -325,9 +350,7 @@ function Index() {
                 exclusionCodes={exclusionCodes}
                 onAdd={handleAdd}
                 onRemove={removeByCode}
-                onPick={(code, type, sectionId) =>
-                  setState((prev) => setPick(prev, code, type, sectionId))
-                }
+                onPick={handlePick}
                 onColors={(code, colors) => setState((prev) => setColors(prev, code, colors))}
                 onMeetings={(code, sectionId, meetings) =>
                   setState((prev) => setMeetings(prev, code, sectionId, meetings))
@@ -337,6 +360,7 @@ function Index() {
                 }
                 onLoadExample={() => setState(EXAMPLE_CODES.reduce(addByCode, EMPTY_STATE))}
                 onOpenMobileCalendar={() => setMobileTab("calendar")}
+                highlightedCode={highlightedCode}
               />
             </div>
 
@@ -347,6 +371,12 @@ function Index() {
                 conflictKeys={conflictKeys}
                 termLabel={termLabel}
                 hasSelections={state.selections.length > 0}
+                courses={COURSES}
+                selections={state.selections}
+                state={state}
+                onPick={handlePick}
+                onRemove={removeByCode}
+                onFocusCourse={focusCourse}
               />
             </div>
           </div>
@@ -362,6 +392,11 @@ function Index() {
               conflictKeys={conflictKeys}
               termLabel={termLabel}
               hasSelections={state.selections.length > 0}
+              courses={COURSES}
+              selections={state.selections}
+              state={state}
+              onPick={handlePick}
+              onRemove={removeByCode}
             />
             <DegreeProgressPanel plannedCourseCodes={plannedCourseCodes} />
           </div>

@@ -23,6 +23,7 @@ export interface SelectedCourseCardProps {
   state: PlanState;
   hasConflict: boolean;
   hasExclusion: boolean;
+  highlighted?: boolean;
   onPick: (type: SectionType, sectionId: string) => void;
   onColors: (colors: Partial<Pick<Selection, "bg" | "fg">>) => void;
   onMeetings: (sectionId: string, meetings: Meeting[]) => void;
@@ -36,6 +37,7 @@ export function SelectedCourseCard({
   state,
   hasConflict,
   hasExclusion,
+  highlighted = false,
   onPick,
   onColors,
   onMeetings,
@@ -60,9 +62,11 @@ export function SelectedCourseCard({
   return (
     <li
       data-testid={`selected-${course.code}`}
+      data-highlighted={highlighted ? "true" : undefined}
       className={cn(
-        "rounded-lg border bg-card p-3 shadow-xs",
+        "rounded-lg border bg-card p-3 shadow-xs transition-shadow",
         hasConflict ? "border-conflict" : hasExclusion ? "border-caution" : "border-border",
+        highlighted && "ring-2 ring-primary ring-offset-2 ring-offset-background",
       )}
     >
       <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-2">

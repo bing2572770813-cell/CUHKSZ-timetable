@@ -123,6 +123,7 @@ export interface ControlPanelProps {
   onResetMeetings: (code: string, sectionId: string) => void;
   onLoadExample: () => void;
   onOpenMobileCalendar?: () => void;
+  highlightedCode?: string | null | undefined;
 }
 
 export function ControlPanel({
@@ -143,6 +144,7 @@ export function ControlPanel({
   onResetMeetings,
   onLoadExample,
   onOpenMobileCalendar,
+  highlightedCode,
 }: ControlPanelProps) {
   const [query, setQuery] = useState("");
   const [school, setSchool] = useState(ALL);
@@ -192,6 +194,7 @@ export function ControlPanel({
   // 每门课的加入判定：既有真实的“能否排出无冲突班别组合”，也对时间未知的课诚实。
   // picks 就是点「加入」时真正会用的班别，列表摘要因此可以显示真实时间而不是默认班别。
   const fitMap = useMemo(() => {
+    const preferredTerm = selectedTerm === "ALL" ? undefined : selectedTerm;
     const map = new Map<
       string,
       { status: FitStatus; picks: Partial<Record<SectionType, string>> | null }
@@ -204,12 +207,12 @@ export function ControlPanel({
       } else if (!hasUsableTime(course)) {
         map.set(course.code, { status: "no-time", picks: null });
       } else {
-        const picks = fittingPicks(state, course, occupiedMeetings);
+        const picks = fittingPicks(state, course, occupiedMeetings, preferredTerm);
         map.set(course.code, { status: picks ? "fit" : "clash", picks });
       }
     }
     return map;
-  }, [courses, selectedCodes, excludedBySelection, state, occupiedMeetings]);
+  }, [courses, selectedCodes, excludedBySelection, state, occupiedMeetings, selectedTerm]);
 
   // 统计高级筛选抽屉里当前激活的条件数量（用于在折叠态展示角标）
   const activeAdvancedCount = useMemo(() => {
@@ -600,6 +603,7 @@ export function ControlPanel({
                   state={state}
                   hasConflict={conflictCodes.has(course.code)}
                   hasExclusion={exclusionCodes.has(course.code)}
+                  highlighted={highlightedCode === course.code}
                   onPick={(type, sectionId) => onPick(course.code, type, sectionId)}
                   onColors={(colors) => onColors(course.code, colors)}
                   onMeetings={(sectionId, meetings) => onMeetings(course.code, sectionId, meetings)}
