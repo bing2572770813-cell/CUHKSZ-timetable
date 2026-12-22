@@ -1,28 +1,59 @@
 export function renderErrorPage(): string {
   return `<!doctype html>
-<html lang="en">
+<html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
-    <title>This page didn't load</title>
+    <title>页面加载失败｜选课试排器</title>
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <style>
-      body { font: 15px/1.5 system-ui, -apple-system, sans-serif; background: #fafafa; color: #111; display: grid; place-items: center; min-height: 100vh; margin: 0; padding: 1.5rem; }
-      .card { max-width: 28rem; width: 100%; text-align: center; padding: 2rem; }
-      h1 { font-size: 1.25rem; margin: 0 0 0.5rem; }
-      p { color: #4b5563; margin: 0 0 1.5rem; }
+      :root { color-scheme: light; }
+      body {
+        font: 15px/1.6 "IBM Plex Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+        background: #f8f6f0;
+        color: #20312c;
+        display: grid;
+        place-items: center;
+        min-height: 100vh;
+        margin: 0;
+        padding: 1.5rem;
+      }
+      .card {
+        max-width: 26rem;
+        width: 100%;
+        text-align: center;
+        background: #fdfcf9;
+        border: 1px solid #e2ddd2;
+        border-radius: 0.75rem;
+        padding: 2rem 1.75rem;
+        box-shadow: 0 1px 3px rgba(32, 49, 44, 0.06);
+      }
+      h1 { font-size: 1.25rem; font-weight: 600; margin: 0 0 0.5rem; letter-spacing: -0.01em; }
+      p { color: #5b6d66; font-size: 0.875rem; margin: 0 0 1.5rem; }
       .actions { display: flex; gap: 0.5rem; justify-content: center; flex-wrap: wrap; }
-      a, button { padding: 0.5rem 1rem; border-radius: 0.375rem; font: inherit; cursor: pointer; text-decoration: none; border: 1px solid transparent; }
-      .primary { background: #111; color: #fff; }
-      .secondary { background: #fff; color: #111; border-color: #d1d5db; }
+      a, button {
+        padding: 0.5rem 1rem;
+        border-radius: 0.5rem;
+        font: inherit;
+        font-size: 0.875rem;
+        font-weight: 500;
+        cursor: pointer;
+        text-decoration: none;
+        border: 1px solid transparent;
+        transition: opacity 0.15s ease, background-color 0.15s ease;
+      }
+      .primary { background: #265c4b; color: #f8f6f0; }
+      .primary:hover { opacity: 0.92; }
+      .secondary { background: #f8f6f0; color: #20312c; border-color: #d6d0c4; }
+      .secondary:hover { background: #efeadd; }
     </style>
   </head>
   <body>
     <div class="card">
-      <h1>This page didn't load</h1>
-      <p>Something went wrong on our end. You can try refreshing or head back home.</p>
+      <h1>页面加载失败</h1>
+      <p>服务器处理请求时遇到异常，请尝试重新加载或返回选课试排器首页。</p>
       <div class="actions">
-        <button class="primary" onclick="location.reload()">Try again</button>
-        <a class="secondary" href="/">Go home</a>
+        <button class="primary" onclick="location.reload()">重新加载</button>
+        <a class="secondary" href="/">返回首页</a>
       </div>
     </div>
   </body>

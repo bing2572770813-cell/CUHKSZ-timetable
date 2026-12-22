@@ -194,7 +194,7 @@ const MANUAL_MAJOR_PLANS: ProgramPlan[] = [
       {
         code: "DDA3020",
         nameEn: "Machine Learning",
-        nameZh: "机器学習",
+        nameZh: "机器学习",
         credits: 3,
         category: "major-core",
         note: "可选 DDA3020H",
@@ -268,7 +268,7 @@ const MANUAL_MAJOR_PLANS: ProgramPlan[] = [
       {
         code: "DDA4220",
         nameEn: "Deep Learning and Applications",
-        nameZh: "深度学習与应用",
+        nameZh: "深度学习与应用",
         credits: 3,
         category: "major-elective",
         note: "Group (a)",
@@ -418,14 +418,14 @@ const MANUAL_MAJOR_PLANS: ProgramPlan[] = [
       {
         code: "ECO3080",
         nameEn: "Machine Learning for Business",
-        nameZh: "商业运用中的机器学習",
+        nameZh: "商业运用中的机器学习",
         credits: 3,
         category: "major-core",
       },
       {
         code: "ECO3090",
         nameEn: "Machine Learning for Financial Economics",
-        nameZh: "机器学習与金融经济学",
+        nameZh: "机器学习与金融经济学",
         credits: 3,
         category: "major-core",
       },
@@ -594,14 +594,14 @@ const MANUAL_MAJOR_PLANS: ProgramPlan[] = [
       {
         code: "ECO3080",
         nameEn: "Machine Learning for Business",
-        nameZh: "商业运用中的机器学習",
+        nameZh: "商业运用中的机器学习",
         credits: 3,
         category: "major-core",
       },
       {
         code: "ECO3090",
         nameEn: "Machine Learning for Financial Economics",
-        nameZh: "机器学習与金融经济学",
+        nameZh: "机器学习与金融经济学",
         credits: 3,
         category: "major-core",
       },

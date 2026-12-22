@@ -2,6 +2,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { createRouter, rootRouteId } from "@tanstack/react-router";
 import { describe, expect, it } from "vitest";
 
+import { renderErrorPage } from "@/lib/error-page";
 import { routeTree } from "@/routeTree.gen";
 import { Route as RootRoute } from "@/routes/__root";
 
@@ -20,5 +21,13 @@ describe("App routing", () => {
     const headResult = await RootRoute.options.head?.({} as never);
     const metaJson = JSON.stringify(headResult?.meta ?? []);
     expect(metaJson).not.toMatch(/lovable/i);
+  });
+
+  it("renders a Simplified Chinese server error page without Lovable references", () => {
+    const html = renderErrorPage();
+    expect(html).toContain('lang="zh-CN"');
+    expect(html).toContain("页面加载失败");
+    expect(html).toContain("重新加载");
+    expect(html).not.toMatch(/lovable/i);
   });
 });

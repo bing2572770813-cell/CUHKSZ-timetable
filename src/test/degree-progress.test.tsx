@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { DegreeProgressPanel } from "@/components/DegreeProgressPanel";
@@ -32,6 +32,12 @@ describe("study scheme picker", () => {
     expect(screen.getByRole("button", { name: "清空已修记录" })).toBeTruthy();
     expect(container.textContent).not.toContain("學分");
     expect(container.textContent).not.toContain("一鍵載入");
-    expect(container.innerHTML).not.toMatch(/\b(slate|indigo)-\d+\b/);
+    expect(container.textContent).not.toContain("学習");
+    expect(container.innerHTML).not.toMatch(/\b(slate|indigo|amber|emerald)-\d+\b/);
+
+    // Verify expand/collapse all modules toggle works
+    const toggleAll = screen.getByRole("button", { name: /全部收起/ });
+    fireEvent.click(toggleAll);
+    expect(screen.getByRole("button", { name: /全部展开/ })).toBeTruthy();
   });
 });

@@ -211,6 +211,39 @@ describe("calendar blocks are reachable without a mouse", () => {
     expect(onRemove).toHaveBeenCalledWith("CSC3050");
   });
 
+  it("shows exact overlapping course details in the popover when a block has a conflict", () => {
+    const clashBlock: Block = {
+      ...block,
+      key: "MAT2041:FALL_L01:0",
+      code: "MAT2041",
+      label: "LEC 02",
+      start: 560,
+      end: 640,
+      location: "Teaching A 102",
+      instructor: "Lin ZHANG",
+    };
+    const clashSlots = new Map<string, Slot>([
+      [block.key, { col: 0, cols: 2 }],
+      [clashBlock.key, { col: 1, cols: 2 }],
+    ]);
+
+    render(
+      <WeekCalendar
+        blocks={[block, clashBlock]}
+        slots={clashSlots}
+        conflictKeys={new Set([block.key, clashBlock.key])}
+        hasSelections
+      />,
+    );
+
+    const item = screen.getByRole("group", { name: /CSC3050 LEC 01/ });
+    fireEvent.keyDown(item, { key: " " });
+
+    const popover = screen.getByTestId("cal-block-popover");
+    expect(popover.textContent).toContain("时间冲突");
+    expect(popover.textContent).toContain("MAT2041 LEC 02");
+  });
+
   it("does not enforce a rigid 680px min-width that clips Saturday in split view", () => {
     const { container } = render(
       <WeekCalendar blocks={[block]} slots={slots} conflictKeys={new Set()} hasSelections />,

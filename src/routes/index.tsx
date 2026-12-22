@@ -377,10 +377,10 @@ function Index() {
         {mainView === "split" && (
           <div
             data-testid="split-view"
-            className="grid items-start gap-4 lg:grid-cols-[310px_minmax(0,1fr)] xl:grid-cols-[300px_minmax(0,1.18fr)_minmax(0,1fr)] 2xl:grid-cols-[340px_minmax(0,1.2fr)_minmax(0,1fr)]"
+            className="grid items-start gap-4 lg:grid-cols-[300px_minmax(0,1fr)] xl:grid-cols-[290px_minmax(0,1.25fr)_minmax(0,1fr)] 2xl:grid-cols-[340px_minmax(0,1.25fr)_minmax(0,1fr)]"
           >
             <div className="min-w-0">{controlPanel}</div>
-            <div className="min-w-0">{weekCalendar}</div>
+            <div className="min-w-0 xl:sticky xl:top-4">{weekCalendar}</div>
             <div className="min-w-0 lg:col-start-2 xl:col-start-auto">
               <DegreeProgressPanel plannedCourseCodes={plannedCourseCodes} />
             </div>
