@@ -67,9 +67,11 @@ def main() -> None:
     raise FileNotFoundError(f"找不到目錄: {DOC_DIR.resolve()}")
 
   pdf_files = sorted(DOC_DIR.rglob("*.pdf"))
-  majors = []
-  minors = []
-  pending = []
+  # 只输出已完成课程录入的真实修读方案；未解析的 PDF 不生成 TODO-* 占位骨架，
+  # 避免把死数据打进前端包，同时将待解析清单写入非运行时文件。
+  majors: list[dict] = []
+  minors: list[dict] = []
+  pending: list[dict] = []
 
   for idx, pdf_path in enumerate(pdf_files, start=1):
     item = build_skeleton(pdf_path, idx)
