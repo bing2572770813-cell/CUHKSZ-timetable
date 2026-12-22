@@ -384,7 +384,7 @@ export function WeekCalendar({
                                   "ring-2 ring-ring ring-offset-1 ring-offset-card shadow-md",
                                 isSiblingHighlighted &&
                                   "scale-[1.01] ring-2 ring-ring/80 ring-offset-1 ring-offset-card shadow-md",
-                                isDimmed && "opacity-55 saturate-75",
+                                isDimmed && "opacity-85 saturate-50",
                               )}
                               style={{ backgroundColor: b.bg, color: b.fg }}
                             >

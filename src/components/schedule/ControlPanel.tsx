@@ -17,7 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { buildCourseIndex, buildCourseSearchIndex } from "@/lib/schedule/catalog";
 import { ALL_FILTER, formatTerm, isUsableMeeting, type LevelFilter } from "@/lib/schedule/filters";
-import { isSearchShortcut } from "@/lib/schedule/keyboard";
+import { hasOpenModalDialog, isSearchShortcut } from "@/lib/schedule/keyboard";
 import {
   buildExclusionIndex,
   evaluateCourseFit,
@@ -245,7 +245,9 @@ export function ControlPanel({
 
       if (
         event.key === "Escape" &&
+        !event.defaultPrevented &&
         showAdvancedFilters &&
+        !hasOpenModalDialog() &&
         document.activeElement !== effectiveSearchRef.current &&
         !document.querySelector("[data-radix-popper-content-wrapper]")
       ) {

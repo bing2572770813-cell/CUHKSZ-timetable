@@ -1224,4 +1224,18 @@ describe("keyboard shortcut helpers", () => {
       isSearchShortcut({ key: "k", metaKey: true, isComposing: true, target: bodyTarget }),
     ).toBe(false);
   });
+
+  it("ignores / and Cmd/Ctrl+K while a modal dialog is open", () => {
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
+    dialog.setAttribute("aria-modal", "true");
+    document.body.appendChild(dialog);
+    try {
+      expect(isSearchShortcut({ key: "/", target: document.body })).toBe(false);
+      expect(isSearchShortcut({ key: "k", metaKey: true, target: document.body })).toBe(false);
+      expect(isSearchShortcut({ key: "k", ctrlKey: true, target: dialog })).toBe(false);
+    } finally {
+      dialog.remove();
+    }
+  });
 });

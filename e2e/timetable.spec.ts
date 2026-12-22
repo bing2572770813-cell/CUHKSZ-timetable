@@ -141,24 +141,28 @@ test.describe("CUHKSZ Timetable E2E & WCAG 2.2 Accessibility", () => {
     errors.assertNoErrors();
   });
 
-  test("opens schedule export menu with accessible export options", async ({ page }, testInfo) => {
+  test("opens schedule export studio dialog with accessible export options", async ({
+    page,
+  }, testInfo) => {
     const errors = trackPageErrors(page);
 
     await gotoAndWaitForCatalog(page);
 
-    const exportTrigger = page.getByRole("button", { name: "导出课表" });
-    await expect(exportTrigger).toBeDisabled();
-
     await page.getByRole("button", { name: "载入示例课表" }).click();
+
+    const exportTrigger = page.getByRole("button", { name: "导出课表" });
     await expect(exportTrigger).toBeEnabled();
 
     await exportTrigger.click();
-    const exportMenu = page.getByRole("menu", { name: "导出课表选项" });
-    await expect(exportMenu).toBeVisible();
-    await expect(exportMenu.getByRole("menuitem", { name: /导出日历 \(\.ics\)/ })).toBeVisible();
-    await expect(exportMenu.getByRole("menuitem", { name: /导出图片 \(\.png\)/ })).toBeVisible();
+    const exportDialog = page.getByRole("dialog");
+    await expect(exportDialog).toBeVisible();
+    await expect(exportDialog.getByRole("tab", { name: /日历导出 \(\.ics\)/ })).toBeVisible();
+    await expect(exportDialog.getByRole("tab", { name: /高清壁纸 \(\.png\)/ })).toBeVisible();
 
-    await assertNoHorizontalOverflow(page, `${testInfo.project.name} export menu open`);
+    await assertNoHorizontalOverflow(page, `${testInfo.project.name} export studio dialog open`);
+
+    await page.keyboard.press("Escape");
+    await expect(exportDialog).toBeHidden();
     errors.assertNoErrors();
   });
 

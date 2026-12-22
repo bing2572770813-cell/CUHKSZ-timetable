@@ -74,96 +74,98 @@ export function PlanSwitcher({
       role="region"
       aria-label="备选课表方案切换"
     >
-      <div
-        role="tablist"
-        aria-label="课表方案"
-        className="flex max-w-full flex-wrap items-center gap-1 rounded-lg border border-border bg-muted/50 p-1"
-      >
-        {plans.map((plan) => {
-          const isActive = plan.id === activeId;
-          const isEditing = editingId === plan.id;
-          const stats = statsById.get(plan.id) ?? { courseCount: 0, credits: 0 };
+      <div className="flex max-w-full flex-wrap items-center gap-1 rounded-lg border border-border bg-muted/50 p-1">
+        <div role="tablist" aria-label="课表方案" className="flex flex-wrap items-center gap-1">
+          {plans.map((plan) => {
+            const isActive = plan.id === activeId;
+            const isEditing = editingId === plan.id;
+            const stats = statsById.get(plan.id) ?? { courseCount: 0, credits: 0 };
 
-          if (isEditing) {
-            return (
-              <form
-                key={plan.id}
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  commitRename();
-                }}
-                className="flex items-center gap-1 rounded-md bg-background px-1.5 py-0.5 shadow-xs ring-1 ring-ring"
-              >
-                <Input
-                  value={draftName}
-                  onChange={(e) => setDraftName(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Escape") {
-                      e.stopPropagation();
-                      cancelRename();
-                    }
+            if (isEditing) {
+              return (
+                <form
+                  key={plan.id}
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    commitRename();
                   }}
-                  aria-label="重命名方案"
-                  maxLength={MAX_PLAN_NAME_LENGTH}
-                  autoFocus
-                  className="h-7 w-28 border-0 bg-transparent px-1.5 text-xs shadow-none focus-visible:ring-0"
-                />
-                <Button
-                  type="submit"
-                  size="icon"
-                  variant="ghost"
-                  className="size-6 shrink-0"
-                  aria-label="保存方案名称"
+                  className="flex items-center gap-1 rounded-md bg-background px-1.5 py-0.5 shadow-xs ring-1 ring-ring"
                 >
-                  <Check className="size-3.5" aria-hidden="true" />
-                </Button>
-                <Button
-                  type="button"
-                  size="icon"
-                  variant="ghost"
-                  className="size-6 shrink-0"
-                  aria-label="取消重命名"
-                  onClick={cancelRename}
-                >
-                  <X className="size-3.5" aria-hidden="true" />
-                </Button>
-              </form>
-            );
-          }
+                  <Input
+                    value={draftName}
+                    onChange={(e) => setDraftName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") {
+                        e.stopPropagation();
+                        cancelRename();
+                        return;
+                      }
+                      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+                        e.stopPropagation();
+                      }
+                    }}
+                    aria-label="重命名方案"
+                    maxLength={MAX_PLAN_NAME_LENGTH}
+                    autoFocus
+                    className="h-7 w-28 border-0 bg-transparent px-1.5 text-xs shadow-none focus-visible:ring-0"
+                  />
+                  <Button
+                    type="submit"
+                    size="icon"
+                    variant="ghost"
+                    className="size-6 shrink-0"
+                    aria-label="保存方案名称"
+                  >
+                    <Check className="size-3.5" aria-hidden="true" />
+                  </Button>
+                  <Button
+                    type="button"
+                    size="icon"
+                    variant="ghost"
+                    className="size-6 shrink-0"
+                    aria-label="取消重命名"
+                    onClick={cancelRename}
+                  >
+                    <X className="size-3.5" aria-hidden="true" />
+                  </Button>
+                </form>
+              );
+            }
 
-          return (
-            <button
-              key={plan.id}
-              type="button"
-              role="tab"
-              aria-selected={isActive}
-              data-testid={`plan-tab-${plan.id}`}
-              onClick={() => {
-                if (editingId) cancelRename();
-                onSelect(plan.id);
-              }}
-              onDoubleClick={() => {
-                if (isActive) startRename();
-              }}
-              className={cn(
-                "flex min-h-8 cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-all focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
-                isActive
-                  ? "bg-background text-foreground shadow-xs ring-1 ring-border/80"
-                  : "text-muted-foreground hover:bg-background/60 hover:text-foreground",
-              )}
-            >
-              <span className="max-w-[110px] truncate">{plan.name}</span>
-              <span
+            return (
+              <button
+                key={plan.id}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                data-testid={`plan-tab-${plan.id}`}
+                onClick={() => {
+                  if (editingId) cancelRename();
+                  onSelect(plan.id);
+                }}
+                onDoubleClick={() => {
+                  if (isActive) startRename();
+                }}
                 className={cn(
-                  "rounded-full px-1.5 py-0.2 text-[10px] font-normal tabular-nums",
-                  isActive ? "bg-primary/12 text-primary" : "bg-muted text-muted-foreground",
+                  "flex min-h-8 cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-all focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
+                  isActive
+                    ? "bg-background text-foreground shadow-xs ring-1 ring-border/80"
+                    : "text-muted-foreground hover:bg-background/60 hover:text-foreground",
                 )}
               >
-                {stats.courseCount > 0 ? `${stats.courseCount}门·${stats.credits}分` : "空"}
-              </span>
-            </button>
-          );
-        })}
+                <span className="max-w-[110px] truncate">{plan.name}</span>
+                <span
+                  className={cn(
+                    "rounded-full px-1.5 py-0.2 text-[10px] font-normal tabular-nums",
+                    isActive ? "bg-primary/12 text-primary" : "bg-muted text-muted-foreground",
+                  )}
+                >
+                  {stats.courseCount > 0 ? `${stats.courseCount}门·${stats.credits}分` : "空"}
+                </span>
+              </button>
+            );
+          })}
+        </div>
 
         {canAddMore && (
           <Button
