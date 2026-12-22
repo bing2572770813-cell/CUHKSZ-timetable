@@ -59,13 +59,19 @@ export function findExclusions(codes: string[], courses: CourseLookup): Exclusio
   const byCode: ReadonlyMap<string, Course> = isCourseMap(courses)
     ? courses
     : new Map(courses.map((course) => [course.code, course]));
-  const excludes = (from: string, to: string) => byCode.get(from)?.exclusions.includes(to) ?? false;
+  const selected = codes.map((code) => byCode.get(code));
   const pairs: ExclusionPair[] = [];
-  codes.forEach((a, i) => {
-    for (const b of codes.slice(i + 1)) {
-      if (excludes(a, b) || excludes(b, a)) pairs.push({ a, b });
+  for (let i = 0; i < codes.length; i += 1) {
+    const a = codes[i]!;
+    const courseA = selected[i];
+    for (let j = i + 1; j < codes.length; j += 1) {
+      const b = codes[j]!;
+      const courseB = selected[j];
+      if (courseA?.exclusions.includes(b) || courseB?.exclusions.includes(a)) {
+        pairs.push({ a, b });
+      }
     }
-  });
+  }
   return pairs;
 }
 

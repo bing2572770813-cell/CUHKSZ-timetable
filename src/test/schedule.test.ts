@@ -500,4 +500,102 @@ describe("optimized fit checking & color-change invariance", () => {
     expect(threeWay).toHaveLength(3);
     expect(threeWay.map((c) => `${c.a.code}-${c.b.code}`)).toEqual(["A-B", "A-C", "B-C"]);
   });
+
+  it("completes schedule-edit conflict checks, O(selected) exclusions, and visible fitMap in < 5ms", () => {
+    const catalog = buildCourseCatalog(COURSES);
+    const sampleCodes = ["STA2001", "CSC3050", "MAT3007", "DDA2001", "ECO2011", "ENG2002"];
+    let state = EMPTY_STATE;
+    for (const code of sampleCodes) {
+      const c = catalog.byCode.get(code);
+      if (c) state = addCourse(state, c);
+    }
+
+    // Warm up JIT once before measuring steady-state interactive edit latency.
+    const sig = scheduleSignature(state.selections);
+    const warmBlocks = resolveScheduleBlocks(sig, state.overrides, catalog.byCode, "ALL");
+    findConflicts(warmBlocks);
+    layoutBlocks(warmBlocks);
+    const warmOcc = groupMeetingsByDay(warmBlocks);
+    const selectedSet = new Set(state.selections.map((s) => s.code));
+    const selectedList = [...selectedSet];
+    const warmExcluded = getExcludedCodes(selectedList, catalog.exclusionIndex);
+    for (const c of catalog.courses.slice(0, 60)) {
+      evaluateCourseFit(
+        c,
+        state.overrides,
+        selectedSet,
+        warmExcluded,
+        warmOcc,
+        undefined,
+        catalog.indexByCode.get(c.code),
+      );
+    }
+
+    // 1. Schedule edit pipeline (resolve geometry + sweep-line conflicts + layout + merged intervals + O(selected) exclusions)
+    const editStart = performance.now();
+    const geom = resolveScheduleBlocks(sig, state.overrides, catalog.byCode, "ALL");
+    const conflicts = findConflicts(geom);
+    const slots = layoutBlocks(geom);
+    const occupied = groupMeetingsByDay(geom);
+    const exclusions = findExclusions(selectedList, catalog.byCode);
+    const excluded = getExcludedCodes(selectedList, catalog.exclusionIndex);
+    const editMs = performance.now() - editStart;
+
+    expect(geom.length).toBeGreaterThan(0);
+    expect(slots.size).toBe(geom.length);
+    expect(conflicts.length).toBeGreaterThanOrEqual(0);
+    expect(exclusions.length).toBeGreaterThanOrEqual(0);
+    expect(editMs).toBeLessThan(5);
+
+    // 2. Visible window fitMap (60 rows against merged intervals & pre-indexed sections)
+    const fitStart = performance.now();
+    let evaluated = 0;
+    for (const c of catalog.courses.slice(0, 60)) {
+      evaluateCourseFit(
+        c,
+        state.overrides,
+        selectedSet,
+        excluded,
+        occupied,
+        undefined,
+        catalog.indexByCode.get(c.code),
+      );
+      evaluated += 1;
+    }
+    const fitMs = performance.now() - fitStart;
+    expect(evaluated).toBe(60);
+    expect(fitMs).toBeLessThan(5);
+
+    // 3. O(selected) proof: resolveScheduleBlocks + findExclusions only reads selected codes from the Map, never iterates full catalog.
+    let mapGetCount = 0;
+    class InstrumentedCourseMap extends Map<string, Course> {
+      override get(key: string): Course | undefined {
+        mapGetCount += 1;
+        return super.get(key);
+      }
+      override forEach(): never {
+        throw new Error("O(catalog) iteration detected during schedule conflict check");
+      }
+      override entries(): never {
+        throw new Error("O(catalog) iteration detected during schedule conflict check");
+      }
+      override keys(): never {
+        throw new Error("O(catalog) iteration detected during schedule conflict check");
+      }
+      override values(): never {
+        throw new Error("O(catalog) iteration detected during schedule conflict check");
+      }
+      override [Symbol.iterator](): never {
+        throw new Error("O(catalog) iteration detected during schedule conflict check");
+      }
+    }
+    const instrumentedByCode = new InstrumentedCourseMap(catalog.byCode);
+
+    const selectedCount = state.selections.length;
+    const oSelectedBlocks = resolveScheduleBlocks(sig, state.overrides, instrumentedByCode, "ALL");
+    findConflicts(oSelectedBlocks);
+    findExclusions(selectedList, instrumentedByCode);
+    // At most 2 Map.get calls per selected course (1 in resolveScheduleBlocks, 1 in findExclusions) — strictly O(selected), never O(1,243).
+    expect(mapGetCount).toBeLessThanOrEqual(selectedCount * 2);
+  });
 });
