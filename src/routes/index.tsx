@@ -8,6 +8,7 @@ import { ControlPanel } from "@/components/schedule/ControlPanel";
 import { ExportMenu } from "@/components/schedule/ExportMenu";
 import { ScheduleSwitcher } from "@/components/schedule/ScheduleSwitcher";
 import { ShareButton } from "@/components/schedule/ShareButton";
+import { ThemeToggle } from "@/components/schedule/ThemeToggle";
 import { WeekCalendar } from "@/components/schedule/WeekCalendar";
 import { Button } from "@/components/ui/button";
 import {
@@ -22,6 +23,7 @@ import {
   optionalTermLabel,
   type LevelFilter,
 } from "@/lib/schedule/filters";
+import { isSearchShortcut } from "@/lib/schedule/keyboard";
 import {
   addCourse,
   blocksForTerm,
@@ -156,6 +158,8 @@ function Index() {
   const [selectedLevel, setSelectedLevel] = useState<LevelFilter>("ALL");
   const [mobileTab, setMobileTab] = useState<"panel" | "calendar">("panel");
   const [mainView, setMainView] = useState<MainView>("schedule");
+  const [highlightedCode, setHighlightedCode] = useState<string | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const lastSyncedRef = useRef<PlanSearch>(search);
   const hydratedOnceRef = useRef(false);
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
@@ -457,6 +461,29 @@ function Index() {
     });
   };
 
+  const handleBeforeSearchFocus = useCallback(() => {
+    setMobileTab("panel");
+  }, []);
+
+  // When viewing Degree Progress alone, `/` or `Cmd/Ctrl+K` switches back to schedule and focuses search.
+  useEffect(() => {
+    if (mainView !== "progress") return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (!isSearchShortcut(event)) return;
+      event.preventDefault();
+      setMainView("schedule");
+      setMobileTab("panel");
+      window.requestAnimationFrame(() => {
+        const input = searchInputRef.current;
+        if (!input) return;
+        input.focus();
+        input.select();
+      });
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [mainView]);
+
   const controlPanel = (
     <ControlPanel
       courses={visibleCourses}
@@ -492,6 +519,10 @@ function Index() {
         setLiveAnnouncement(`已载入示例课表，共 ${next.selections.length} 门课程`);
       }}
       onOpenMobileCalendar={() => setMobileTab("calendar")}
+      searchInputRef={searchInputRef}
+      onBeforeSearchFocus={handleBeforeSearchFocus}
+      highlightedCode={highlightedCode}
+      onHighlightCourse={setHighlightedCode}
     />
   );
 
@@ -508,6 +539,8 @@ function Index() {
       onColors={(code, colors) => setState((prev) => setColors(prev, code, colors))}
       onRemove={removeByCode}
       onFocusCourse={focusCourseInPanel}
+      highlightedCode={highlightedCode}
+      onHighlightCourse={setHighlightedCode}
     />
   );
 
@@ -541,7 +574,7 @@ function Index() {
             </div>
             <p className="mt-1 text-xs text-muted-foreground sm:text-sm">{DESCRIPTION}</p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
             <ScheduleSwitcher
               schedules={store.schedules}
               activeId={store.activeId}
@@ -579,7 +612,7 @@ function Index() {
               }}
             />
             <p
-              className="mr-1 text-xs tabular-nums text-muted-foreground sm:text-sm"
+              className="mr-0.5 text-xs tabular-nums text-muted-foreground sm:mr-1 sm:text-sm"
               data-testid="summary"
             >
               已选 <span className="font-semibold text-foreground">{state.selections.length}</span>{" "}
@@ -604,6 +637,7 @@ function Index() {
             >
               清空课表
             </Button>
+            <ThemeToggle />
           </div>
         </div>
 

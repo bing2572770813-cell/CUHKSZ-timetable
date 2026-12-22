@@ -32,6 +32,8 @@ export interface SelectedCourseCardProps {
   onResetMeetings: (sectionId: string) => void;
   onRemove: () => void;
   removeButtonRef?: (node: HTMLButtonElement | null) => void;
+  isHighlighted?: boolean;
+  onHighlight?: (highlighted: boolean) => void;
 }
 
 export function SelectedCourseCard({
@@ -47,6 +49,8 @@ export function SelectedCourseCard({
   onResetMeetings,
   onRemove,
   removeButtonRef,
+  isHighlighted = false,
+  onHighlight,
 }: SelectedCourseCardProps) {
   const [editing, setEditing] = useState(false);
   const [showColors, setShowColors] = useState(false);
@@ -91,9 +95,19 @@ export function SelectedCourseCard({
   return (
     <li
       data-testid={`selected-${course.code}`}
+      data-highlighted={isHighlighted}
+      onMouseEnter={() => onHighlight?.(true)}
+      onMouseLeave={() => onHighlight?.(false)}
+      onFocus={() => onHighlight?.(true)}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          onHighlight?.(false);
+        }
+      }}
       className={cn(
-        "rounded-lg border bg-card p-3 shadow-xs",
+        "rounded-lg border bg-card p-2.5 shadow-xs transition-[box-shadow,border-color] duration-150 sm:p-3",
         hasConflict ? "border-conflict" : hasExclusion ? "border-caution" : "border-border",
+        isHighlighted && "ring-2 ring-ring/50 shadow-sm",
       )}
     >
       <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-2">
@@ -216,7 +230,7 @@ export function SelectedCourseCard({
           type="button"
           aria-expanded={showColors}
           onClick={() => setShowColors((open) => !open)}
-          className="inline-flex min-h-7 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-primary hover:bg-accent/60 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+          className="inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-primary hover:bg-accent/60 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:min-h-7"
         >
           <Palette className="size-3.5" aria-hidden="true" />
           {showColors ? "收起配色" : "配色"}
@@ -230,7 +244,7 @@ export function SelectedCourseCard({
           type="button"
           aria-expanded={editing}
           onClick={() => setEditing((open) => !open)}
-          className="inline-flex min-h-7 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-primary hover:bg-accent/60 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+          className="inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-primary hover:bg-accent/60 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:min-h-7"
         >
           <CalendarClock className="size-3.5" aria-hidden="true" />
           {editing ? "收起时间段编辑" : "编辑时间段"}

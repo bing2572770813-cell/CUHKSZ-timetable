@@ -9,13 +9,15 @@ import {
   Search,
   SlidersHorizontal,
   Sparkles,
+  X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { buildCourseIndex, buildCourseSearchIndex } from "@/lib/schedule/catalog";
 import { ALL_FILTER, formatTerm, isUsableMeeting, type LevelFilter } from "@/lib/schedule/filters";
+import { isSearchShortcut } from "@/lib/schedule/keyboard";
 import {
   buildExclusionIndex,
   evaluateCourseFit,
@@ -171,6 +173,13 @@ export interface ControlPanelProps {
   onResetMeetings: (code: string, sectionId: string) => void;
   onLoadExample: () => void;
   onOpenMobileCalendar?: () => void;
+  /** Optional external ref for the course search input (used by global keyboard shortcuts). */
+  searchInputRef?: RefObject<HTMLInputElement | null>;
+  /** Called right before focusing search via keyboard shortcut (e.g. to switch mobile tab). */
+  onBeforeSearchFocus?: () => void;
+  /** Bidirectional highlight state shared with WeekCalendar. */
+  highlightedCode?: string | null;
+  onHighlightCourse?: (code: string | null) => void;
 }
 
 export function ControlPanel({
@@ -199,15 +208,53 @@ export function ControlPanel({
   onResetMeetings,
   onLoadExample,
   onOpenMobileCalendar,
+  searchInputRef,
+  onBeforeSearchFocus,
+  highlightedCode = null,
+  onHighlightCourse,
 }: ControlPanelProps) {
   const [query, setQuery] = useState("");
   const [school, setSchool] = useState(ALL_FILTER);
+  const internalSearchRef = useRef<HTMLInputElement | null>(null);
+  const effectiveSearchRef = searchInputRef ?? internalSearchRef;
 
   // 渐进式披露：第一层高频开关 + 第二层折叠高级筛选
   const [onlyAvailableNoConflict, setOnlyAvailableNoConflict] = useState(false);
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
   const [selectedDays, setSelectedDays] = useState<number[]>([]);
   const [selectedTimeSlot, setSelectedTimeSlot] = useState<TimeSlotId>("ALL");
+
+  // 键盘快捷键：`/` 或 `Cmd/Ctrl+K` 立即聚焦搜索框；`Escape` 在未打开弹层时收起高级筛选抽屉。
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (isSearchShortcut(event)) {
+        event.preventDefault();
+        onBeforeSearchFocus?.();
+        const focusSearch = () => {
+          const input = effectiveSearchRef.current;
+          if (!input) return;
+          input.focus();
+          input.select();
+        };
+        focusSearch();
+        if (document.activeElement !== effectiveSearchRef.current) {
+          window.requestAnimationFrame(focusSearch);
+        }
+        return;
+      }
+
+      if (
+        event.key === "Escape" &&
+        showAdvancedFilters &&
+        document.activeElement !== effectiveSearchRef.current &&
+        !document.querySelector("[data-radix-popper-content-wrapper]")
+      ) {
+        setShowAdvancedFilters(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [effectiveSearchRef, onBeforeSearchFocus, showAdvancedFilters]);
 
   const courseIndex = useMemo(
     () => courseByCode ?? buildCourseIndex(allCourses),
@@ -475,13 +522,56 @@ export function ControlPanel({
             aria-hidden="true"
           />
           <Input
+            ref={effectiveSearchRef}
             type="search"
             aria-label="搜索课程"
+            aria-keyshortcuts="/ Control+K Meta+K"
+            title="按 / 或 ⌘K 快速搜索，Esc 清空或退出"
             placeholder="按课号或中文课名搜索，如 STA2001"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            className="pl-8"
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.preventDefault();
+                if (query !== "") {
+                  setQuery("");
+                } else {
+                  e.currentTarget.blur();
+                }
+              }
+            }}
+            className={cn(
+              "pl-8 [&::-webkit-search-cancel-button]:hidden",
+              query !== "" ? "pr-10" : "pr-3 sm:pr-10",
+            )}
           />
+          {query !== "" ? (
+            <button
+              type="button"
+              aria-label="清空搜索"
+              title="清空搜索 (Esc)"
+              onClick={() => {
+                setQuery("");
+                effectiveSearchRef.current?.focus();
+              }}
+              className={cn(
+                "absolute right-1.5 top-1/2 grid size-7 -translate-y-1/2 cursor-pointer place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
+                FOCUS_RING,
+              )}
+            >
+              <X className="size-3.5" aria-hidden="true" />
+            </button>
+          ) : (
+            <span
+              aria-hidden="true"
+              data-testid="search-shortcut-hint"
+              className="pointer-events-none absolute right-2 top-1/2 hidden -translate-y-1/2 items-center gap-0.5 sm:inline-flex"
+            >
+              <kbd className="rounded border border-border bg-muted/80 px-1.5 py-0.5 font-mono text-[10px] font-medium leading-none text-muted-foreground shadow-[0_1px_0_var(--border)]">
+                /
+              </kbd>
+            </span>
+          )}
         </div>
 
         {/* 第一层：高频快捷开关 + 渐进式高级筛选触发器 */}
@@ -491,7 +581,7 @@ export function ControlPanel({
             aria-pressed={onlyAvailableNoConflict}
             onClick={() => setOnlyAvailableNoConflict((prev) => !prev)}
             className={cn(
-              "inline-flex min-h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
+              "inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors sm:min-h-7",
               FOCUS_RING,
               onlyAvailableNoConflict
                 ? "border-primary bg-primary text-primary-foreground shadow-2xs"
@@ -509,7 +599,7 @@ export function ControlPanel({
                 onClick={resetAllFilters}
                 title="清空全部筛选"
                 className={cn(
-                  "inline-flex min-h-7 cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground",
+                  "inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground sm:min-h-7",
                   FOCUS_RING,
                 )}
               >
@@ -522,7 +612,7 @@ export function ControlPanel({
               aria-expanded={showAdvancedFilters}
               onClick={() => setShowAdvancedFilters((prev) => !prev)}
               className={cn(
-                "inline-flex min-h-7 cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors",
+                "inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors sm:min-h-7",
                 FOCUS_RING,
                 showAdvancedFilters || activeAdvancedCount > 0
                   ? "border-primary bg-primary/10 text-primary"
@@ -834,6 +924,8 @@ export function ControlPanel({
                   onMeetings={(sectionId, meetings) => onMeetings(course.code, sectionId, meetings)}
                   onResetMeetings={(sectionId) => onResetMeetings(course.code, sectionId)}
                   onRemove={() => handleRemoveCourse(course.code)}
+                  isHighlighted={highlightedCode === course.code}
+                  onHighlight={(active) => onHighlightCourse?.(active ? course.code : null)}
                   removeButtonRef={(node) => {
                     if (node) {
                       removeBtnRefs.current.set(course.code, node);
@@ -962,7 +1054,7 @@ export function ControlPanel({
                   <li
                     key={course.code}
                     data-testid={`available-${course.code}`}
-                    className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2.5 rounded-lg border border-border bg-card p-3"
+                    className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2.5 rounded-lg border border-border bg-card p-2.5 sm:p-3"
                   >
                     <div className="min-w-0">
                       <p className="flex flex-wrap items-center gap-1.5">

@@ -15,7 +15,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import type { Slot } from "@/lib/schedule/conflicts";
+import { indexConflictsByBlockKey, type Slot } from "@/lib/schedule/conflicts";
 import { formatTerm } from "@/lib/schedule/filters";
 import { PRESETS } from "@/lib/schedule/palette";
 import { getMeetings } from "@/lib/schedule/state";
@@ -63,6 +63,9 @@ export interface WeekCalendarProps {
   onColors?: (code: string, colors: Partial<Pick<Selection, "bg" | "fg">>) => void;
   onRemove?: (code: string) => void;
   onFocusCourse?: (code: string) => void;
+  /** 外部联动高亮的课程代码（例如在左侧已选列表悬停/聚焦时）。 */
+  highlightedCode?: string | null;
+  onHighlightCourse?: (code: string | null) => void;
 }
 
 export function WeekCalendar({
@@ -77,10 +80,13 @@ export function WeekCalendar({
   onColors,
   onRemove,
   onFocusCourse,
+  highlightedCode = null,
+  onHighlightCourse,
 }: WeekCalendarProps) {
   const [fullDay, setFullDay] = useState(false);
   const [activeBlockKey, setActiveBlockKey] = useState<string | null>(null);
   const [hoveredCode, setHoveredCode] = useState<string | null>(null);
+  const [focusedCode, setFocusedCode] = useState<string | null>(null);
   const [showColors, setShowColors] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
 
@@ -109,6 +115,11 @@ export function WeekCalendar({
     () => blocks.find((block) => block.key === activeBlockKey)?.code ?? null,
     [blocks, activeBlockKey],
   );
+
+  const effectiveHighlightedCode =
+    activeCourseCode ?? hoveredCode ?? focusedCode ?? highlightedCode ?? null;
+
+  const conflictDetailsByKey = useMemo(() => indexConflictsByBlockKey(blocks), [blocks]);
 
   // 渐进式披露：默认只展开有课的那几个小时，需要看整天才点开。
   const fitted = useMemo(() => {
@@ -158,7 +169,13 @@ export function WeekCalendar({
           {termLabel && <span className="ml-1.5">· 仅{termLabel}班别</span>}
           {!fullDay && blocks.length > 0 && <span className="ml-1.5">· 仅显示有课时段</span>}
           {blocks.length > 0 && (
-            <span className="ml-1.5 hidden sm:inline">· 点击课程块快速调整</span>
+            <span className="ml-1.5 hidden sm:inline">
+              · 点击课程块快速调整 · 按{" "}
+              <kbd className="rounded border border-border bg-muted/70 px-1 py-0.2 font-mono text-[10px] leading-none text-foreground/80">
+                /
+              </kbd>{" "}
+              搜索
+            </span>
           )}
         </p>
         {blocks.length > 0 && (
@@ -166,7 +183,7 @@ export function WeekCalendar({
             type="button"
             aria-pressed={fullDay}
             onClick={() => setFullDay((open) => !open)}
-            className="inline-flex min-h-7 cursor-pointer items-center gap-1 rounded-md px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+            className="inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-md px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:min-h-7"
           >
             {fullDay ? (
               <>
@@ -244,6 +261,21 @@ export function WeekCalendar({
                     if (end <= start) return null;
                     const slot = slots.get(b.key) ?? { col: 0, cols: 1 };
                     const conflict = conflictKeys.has(b.key);
+                    const blockConflicts = conflict ? (conflictDetailsByKey.get(b.key) ?? []) : [];
+                    const conflictSummary =
+                      blockConflicts.length > 0
+                        ? `时间冲突：${blockConflicts
+                            .map(
+                              (item) =>
+                                `${dayLabel(item.day)} ${formatRange(item.start, item.end)} 与 ${item.other.code} ${item.other.label} 重叠`,
+                            )
+                            .join("；")}`
+                        : conflict
+                          ? "时间冲突"
+                          : "";
+                    const collidingCodes = Array.from(
+                      new Set(blockConflicts.map((item) => item.other.code)),
+                    );
                     const minutes = end - start;
                     const range = formatRange(b.start, b.end);
                     const termText = b.term ? formatTerm(b.term) : "";
@@ -253,22 +285,23 @@ export function WeekCalendar({
                       termText,
                       b.location,
                       b.instructor,
+                      conflictSummary,
+                    ].filter(Boolean);
+                    const ariaNameParts = [
+                      `${b.code} ${b.label}`,
+                      `${dayLabel(b.day)} ${range}`,
+                      termText,
+                      b.location,
+                      b.instructor,
                       conflict ? "时间冲突" : "",
                     ].filter(Boolean);
                     const isOpen = activeBlockKey === b.key;
-                    const isSiblingHighlighted =
-                      !isOpen && (hoveredCode === b.code || activeCourseCode === b.code);
+                    const isCourseHighlighted = effectiveHighlightedCode === b.code;
+                    const isSiblingHighlighted = !isOpen && isCourseHighlighted;
+                    const isDimmed =
+                      effectiveHighlightedCode !== null && effectiveHighlightedCode !== b.code;
                     const course = courseMap.get(b.code);
                     const selection = selectionMap.get(b.code);
-                    const overlappingBlocks = conflict
-                      ? blocks.filter(
-                          (other) =>
-                            other.key !== b.key &&
-                            other.day === b.day &&
-                            other.start < b.end &&
-                            b.start < other.end,
-                        )
-                      : [];
                     const picked =
                       course && selection
                         ? SECTION_TYPES.flatMap((type) => {
@@ -293,21 +326,41 @@ export function WeekCalendar({
                             data-testid="cal-block"
                             data-code={b.code}
                             data-conflict={conflict}
+                            data-highlighted={isCourseHighlighted}
+                            data-dimmed={isDimmed}
                             title={details.join("\n")}
                             role="group"
                             tabIndex={0}
                             aria-haspopup="dialog"
                             aria-expanded={isOpen}
-                            aria-label={details.join("，")}
-                            onMouseEnter={() => setHoveredCode(b.code)}
-                            onMouseLeave={() =>
-                              setHoveredCode((curr) => (curr === b.code ? null : curr))
-                            }
+                            aria-label={ariaNameParts.join("，")}
+                            aria-description={conflictSummary || undefined}
+                            onMouseEnter={() => {
+                              setHoveredCode(b.code);
+                              onHighlightCourse?.(b.code);
+                            }}
+                            onMouseLeave={() => {
+                              setHoveredCode((curr) => (curr === b.code ? null : curr));
+                              onHighlightCourse?.(null);
+                            }}
+                            onFocus={() => {
+                              setFocusedCode(b.code);
+                              onHighlightCourse?.(b.code);
+                            }}
+                            onBlur={() => {
+                              setFocusedCode((curr) => (curr === b.code ? null : curr));
+                              onHighlightCourse?.(null);
+                            }}
                             onKeyDown={(e) => {
                               if (e.key === "Enter" || e.key === " ") {
                                 e.preventDefault();
                                 setShowColors(false);
                                 setActiveBlockKey((current) => (current === b.key ? null : b.key));
+                              } else if (e.key === "Escape" && !isOpen) {
+                                e.preventDefault();
+                                setFocusedCode(null);
+                                onHighlightCourse?.(null);
+                                e.currentTarget.blur();
                               }
                             }}
                             className={cn(
@@ -327,20 +380,38 @@ export function WeekCalendar({
                                 conflict
                                   ? "border-[2px] border-conflict px-0.5 py-0.5 sm:border-[3px] sm:px-1"
                                   : "border border-foreground/10",
-                                isOpen && "ring-2 ring-ring ring-offset-1 shadow-md",
-                                isSiblingHighlighted && "ring-2 ring-ring/60 shadow-md",
+                                isOpen &&
+                                  "ring-2 ring-ring ring-offset-1 ring-offset-card shadow-md",
+                                isSiblingHighlighted &&
+                                  "scale-[1.01] ring-2 ring-ring/80 ring-offset-1 ring-offset-card shadow-md",
+                                isDimmed && "opacity-55 saturate-75",
                               )}
                               style={{ backgroundColor: b.bg, color: b.fg }}
                             >
                               {conflict && (
-                                <span
-                                  data-testid="conflict-badge"
-                                  aria-hidden="true"
-                                  className="mb-0.5 inline-flex items-center gap-0.5 rounded bg-conflict px-1 py-0.5 text-[10px] font-semibold leading-none text-background ring-1 ring-background/85 shadow-xs"
-                                >
-                                  <AlertTriangle className="size-2.5 shrink-0" aria-hidden="true" />
-                                  冲突
-                                </span>
+                                <div className="mb-0.5 flex flex-nowrap items-center gap-1 overflow-hidden">
+                                  <span
+                                    data-testid="conflict-badge"
+                                    aria-hidden="true"
+                                    className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded bg-conflict px-1 py-0.5 text-[10px] font-semibold leading-none text-background ring-1 ring-background/85 shadow-xs"
+                                  >
+                                    <AlertTriangle
+                                      className="size-2.5 shrink-0"
+                                      aria-hidden="true"
+                                    />
+                                    <span className={cn(slot.cols > 1 && "sr-only sm:not-sr-only")}>
+                                      冲突
+                                    </span>
+                                  </span>
+                                  {collidingCodes.length > 0 && minutes >= 50 && (
+                                    <span
+                                      aria-hidden="true"
+                                      className="hidden min-w-0 truncate rounded bg-background/90 px-1 py-0.5 text-[9px] font-semibold leading-none text-conflict-foreground xl:inline-block"
+                                    >
+                                      撞 {collidingCodes.join("/")}
+                                    </span>
+                                  )}
+                                </div>
                               )}
                               <div className="flex items-baseline gap-0.5 overflow-hidden sm:gap-1">
                                 <span className="min-w-0 truncate font-semibold tabular-nums sm:shrink-0 sm:overflow-visible">
@@ -411,32 +482,33 @@ export function WeekCalendar({
                               <button
                                 type="button"
                                 aria-label="关闭课程详情"
+                                title="关闭 (Esc)"
                                 onClick={() => {
                                   setActiveBlockKey(null);
                                   setShowColors(false);
                                 }}
-                                className="grid size-6 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                                className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring sm:size-6"
                               >
                                 <X className="size-3.5" />
                               </button>
                             </div>
 
                             {conflict && (
-                              <div className="flex items-start gap-2 rounded-lg border border-conflict/30 bg-conflict-soft px-2.5 py-2 text-xs text-conflict-foreground">
+                              <div className="flex items-start gap-2 rounded-lg border border-conflict/35 bg-conflict-soft px-2.5 py-2 text-xs text-conflict-foreground">
                                 <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-conflict" />
-                                <div className="min-w-0">
+                                <div className="min-w-0 flex-1">
                                   <p className="font-semibold">时间冲突</p>
-                                  {overlappingBlocks.length > 0 && (
-                                    <p className="mt-0.5 text-[11px] tabular-nums">
-                                      与{" "}
-                                      {overlappingBlocks
-                                        .map(
-                                          (other) =>
-                                            `${other.code} ${other.label} (${formatRange(other.start, other.end)})`,
-                                        )
-                                        .join("、")}{" "}
-                                      重叠
-                                    </p>
+                                  {blockConflicts.length > 0 && (
+                                    <ul className="mt-1 grid gap-0.5 text-[11px] tabular-nums">
+                                      {blockConflicts.map((item) => (
+                                        <li key={`${item.other.key}-${item.start}-${item.end}`}>
+                                          <span className="font-semibold">
+                                            {dayLabel(item.day)} {formatRange(item.start, item.end)}
+                                          </span>{" "}
+                                          · 与 {item.other.code} {item.other.label} 重叠
+                                        </li>
+                                      ))}
+                                    </ul>
                                   )}
                                 </div>
                               </div>
@@ -556,7 +628,7 @@ export function WeekCalendar({
                                             onColors(b.code, { bg: preset.bg, fg: preset.fg })
                                           }
                                           className={cn(
-                                            "size-4 cursor-pointer rounded-full border transition-transform hover:scale-110",
+                                            "size-5 cursor-pointer rounded-full border transition-transform hover:scale-110 sm:size-4",
                                             active
                                               ? "border-foreground ring-2 ring-ring"
                                               : "border-foreground/20",
@@ -590,7 +662,7 @@ export function WeekCalendar({
                                       setShowColors(false);
                                       onFocusCourse(b.code);
                                     }}
-                                    className="h-7 gap-1 px-2 text-xs"
+                                    className="min-h-8 gap-1 px-2.5 text-xs sm:h-7 sm:min-h-0 sm:px-2"
                                   >
                                     <Focus className="size-3.5" />
                                     在列表定位
@@ -608,7 +680,7 @@ export function WeekCalendar({
                                       setShowColors(false);
                                       onRemove(b.code);
                                     }}
-                                    className="h-7 gap-1 px-2 text-xs"
+                                    className="min-h-8 gap-1 px-2.5 text-xs sm:h-7 sm:min-h-0 sm:px-2"
                                   >
                                     <Trash2 className="size-3.5" />
                                     移除课程

@@ -8,7 +8,13 @@ import {
   loadCourseCatalog,
   resetCourseCatalogCache,
 } from "@/lib/schedule/catalog";
-import { findConflicts, findExclusions, layoutBlocks, overlaps } from "@/lib/schedule/conflicts";
+import {
+  findConflicts,
+  findExclusions,
+  indexConflictsByBlockKey,
+  layoutBlocks,
+  overlaps,
+} from "@/lib/schedule/conflicts";
 import { COURSES, EXAMPLE_CODES } from "@/lib/schedule/courses";
 import { drawTimetableCanvas, generateIcs } from "@/lib/schedule/export";
 import {
@@ -24,6 +30,7 @@ import {
   optionalTermLabel,
   pickSummaryLecture,
 } from "@/lib/schedule/filters";
+import { isEditableTarget, isSearchShortcut } from "@/lib/schedule/keyboard";
 import { PRESETS } from "@/lib/schedule/palette";
 import {
   addCourse,
@@ -1169,5 +1176,52 @@ describe("PNG canvas timetable renderer", () => {
     expect(drawnTexts).toContain("ALPHA1000 LEC 01");
     expect(drawnTexts).toContain("Fixture Alpha");
     expect(drawnTexts).toContain("冲突");
+  });
+});
+
+describe("indexConflictsByBlockKey", () => {
+  it("indexes overlapping blocks symmetrically with exact shared overlap windows", () => {
+    const a = block("A", 1, 540, 620); // 9:00-10:20
+    const b = block("B", 1, 560, 640); // 9:20-10:40
+    const c = block("C", 2, 540, 620); // Tuesday 9:00-10:20 (no clash)
+
+    const indexed = indexConflictsByBlockKey([a, b, c]);
+    expect(indexed.has("C")).toBe(false);
+    expect(indexed.get("A")).toEqual([{ other: b, day: 1, start: 560, end: 620 }]);
+    expect(indexed.get("B")).toEqual([{ other: a, day: 1, start: 560, end: 620 }]);
+  });
+});
+
+describe("keyboard shortcut helpers", () => {
+  it("detects editable targets accurately", () => {
+    expect(isEditableTarget({ tagName: "INPUT" } as unknown as EventTarget)).toBe(true);
+    expect(isEditableTarget({ tagName: "textarea" } as unknown as EventTarget)).toBe(true);
+    expect(isEditableTarget({ tagName: "SELECT" } as unknown as EventTarget)).toBe(true);
+    expect(
+      isEditableTarget({ tagName: "DIV", isContentEditable: true } as unknown as EventTarget),
+    ).toBe(true);
+    expect(
+      isEditableTarget({ tagName: "DIV", isContentEditable: false } as unknown as EventTarget),
+    ).toBe(false);
+    expect(isEditableTarget(null)).toBe(false);
+  });
+
+  it("matches / outside editable elements and Cmd/Ctrl+K anywhere except during IME composition", () => {
+    const bodyTarget = { tagName: "BODY", isContentEditable: false } as unknown as EventTarget;
+    const inputTarget = { tagName: "INPUT" } as unknown as EventTarget;
+
+    expect(isSearchShortcut({ key: "/", target: bodyTarget })).toBe(true);
+    expect(isSearchShortcut({ key: "/", target: inputTarget })).toBe(false);
+    expect(isSearchShortcut({ key: "/", ctrlKey: true, target: bodyTarget })).toBe(false);
+    expect(isSearchShortcut({ key: "/", isComposing: true, target: bodyTarget })).toBe(false);
+
+    expect(isSearchShortcut({ key: "k", metaKey: true, target: inputTarget })).toBe(true);
+    expect(isSearchShortcut({ key: "K", ctrlKey: true, target: bodyTarget })).toBe(true);
+    expect(isSearchShortcut({ key: "k", ctrlKey: true, altKey: true, target: bodyTarget })).toBe(
+      false,
+    );
+    expect(
+      isSearchShortcut({ key: "k", metaKey: true, isComposing: true, target: bodyTarget }),
+    ).toBe(false);
   });
 });
