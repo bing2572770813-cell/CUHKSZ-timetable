@@ -7,6 +7,7 @@
     "dev": "vite dev",
     "build": "vite build",
     "build:dev": "vite build --mode development",
+    "deploy": "wrangler --cwd .output/server deploy",
     "preview": "vite preview",
     "lint": "eslint . --max-warnings=0",
     "format": "prettier --write .",
@@ -97,6 +98,7 @@
     "typescript": "^5.8.3",
     "typescript-eslint": "^8.73.0",
     "vite": "8.1.7",
-    "vitest": "^4.1.12"
+    "vitest": "^4.1.12",
+    "wrangler": "4.176.1"
   }
 }

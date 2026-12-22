@@ -12,7 +12,7 @@ The Chinese University of Hong Kong, Shenzhen
 
 **An integrated course planning and academic progress tracking tool for CUHK-Shenzhen students.**
 
-[Live Demo](https://cuhksz-timetable.vercel.app/) | [Self-hosted Server（自建伺服器）](http://43.129.234.187/) | [GitHub Repository](https://github.com/bing2572770813-cell/CUHKSZ-timetable)
+[Live Demo](https://cuhksz-timetable.vercel.app/) | [GitHub Repository](https://github.com/bing2572770813-cell/CUHKSZ-timetable)
 
 ---
 
@@ -430,22 +430,19 @@ bun run dev
 
 ## 10. Deployment
 
-演示入口：<https://cuhksz-timetable.vercel.app/> · <http://43.129.234.187/>（香港轻量服务器，反向代理到本机 3000，跑 Vite 开发服务器，仅作演示）。
+### Automated Deployment & Signed Releases (GitHub Actions → Cloudflare Workers)
 
-### Automated Deployment (GitHub Actions → Cloudflare Workers)
+Production releases and deployments are automated by `.github/workflows/deploy.yml` on pushes to `main`, version tags matching `v*`, and manual `workflow_dispatch` triggers.
 
-Pushes to `main` (or manual `workflow_dispatch` runs) automatically verify formatting, linting, typechecking, tests, and the production build before deploying to Cloudflare Workers via `.github/workflows/deploy.yml`.
+The workflow enforces least-privilege permissions (`contents: read` at the top level) across three isolated jobs:
 
-Configure these repository secrets in **Settings → Secrets and variables → Actions**:
+1. **`build-and-package`** — Installs locked dependencies with `bun install --frozen-lockfile`, runs `bun run build` (generating `.output/server/wrangler.json` via Nitro), packages `.output` into a versioned `.tar.gz` archive with `SHA256SUMS.txt`, and uploads it under a commit-scoped artifact name (`cuhksz-timetable-worker-<sha>`).
+2. **`attest-and-release`** (`v*` tags only) — Verifies `SHA256SUMS.txt`, generates a GitHub build provenance attestation via `actions/attest-build-provenance`, and publishes a GitHub Release containing the archive and `SHA256SUMS.txt`.
+3. **`deploy-cloudflare`** (`production` environment) — Downloads and verifies the commit-scoped artifact, extracts `.output/server`, and deploys it to Cloudflare Workers while recording a GitHub Deployment.
+
+Configure these secrets in **Settings → Environments → `production` → Environment secrets**:
 
 - `CLOUDFLARE_API_TOKEN` — Cloudflare API token with **Workers Scripts: Edit** permission
 - `CLOUDFLARE_ACCOUNT_ID` — Target Cloudflare Account ID
 
-See [`docs/deployment.md`](docs/deployment.md) for full CI/CD, secrets setup, and local pre-commit guardrail instructions.
-
-### Manual Local Deployment
-
-```bash
-bun run build                              # 构建 → .output（nitro / Cloudflare Workers 预设）
-npx wrangler --cwd .output/server deploy   # 部署到 Cloudflare Workers
-```
+See [`docs/deployment.md`](docs/deployment.md) for full CI/CD, secrets setup, signed release verification, and local pre-commit guardrail instructions.
