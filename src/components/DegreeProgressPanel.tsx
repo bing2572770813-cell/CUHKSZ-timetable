@@ -2,6 +2,7 @@ import { ChevronDown, ChevronUp } from "lucide-react";
 import React, { useEffect, useMemo, useState } from "react";
 import {
   DEMO_PROGRESS_PRESET,
+  isCompletePlan,
   MAJOR_PLANS,
   MINOR_PLANS,
   type CourseRequirementItem,
@@ -38,16 +39,6 @@ const FALLBACK_MINOR: ProgramPlan = MINOR_PLANS[0] ?? {
   modules: [],
   courses: [],
 };
-
-/**
- * 骨架方案由 PDF 文件名生成，只有占位课程：显式标记为主，课程代码前缀兜底
- * （旧数据没有这个标记时，也不会把 TODO 方案放进选择器）。
- */
-function isCompletePlan(plan: ProgramPlan): boolean {
-  return (
-    plan.placeholder !== true && !plan.courses.some((course) => course.code.startsWith("TODO-"))
-  );
-}
 
 const LISTED_MAJORS = MAJOR_PLANS.filter(isCompletePlan);
 const LISTED_MINORS = MINOR_PLANS.filter(isCompletePlan);

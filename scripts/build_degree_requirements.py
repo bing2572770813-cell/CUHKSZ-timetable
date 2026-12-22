@@ -6,6 +6,14 @@ from pathlib import Path
 
 DOC_DIR = Path("docs")
 OUT_TS = Path("src/lib/degreeRequirements.generated.ts")
+OUT_PENDING_JSON = Path("scripts/degree_requirements_pending.json")
+
+
+def is_complete_plan(plan: dict) -> bool:
+  if plan.get("placeholder") is True:
+    return False
+  courses = plan.get("courses", [])
+  return not any(str(course.get("code", "")).startswith("TODO-") for course in courses)
 
 
 def classify_plan_type(filename: str) -> str:
@@ -61,9 +69,20 @@ def main() -> None:
   pdf_files = sorted(DOC_DIR.rglob("*.pdf"))
   majors = []
   minors = []
+  pending = []
 
   for idx, pdf_path in enumerate(pdf_files, start=1):
     item = build_skeleton(pdf_path, idx)
+    if not is_complete_plan(item):
+      pending.append(
+          {
+              "id": item["id"],
+              "name": item["name"],
+              "type": item["type"],
+              "source": pdf_path.as_posix(),
+          }
+      )
+      continue
     if item["type"] == "minor":
       minors.append(item)
     else:
@@ -77,7 +96,16 @@ def main() -> None:
   )
   # newline="\n"：Windows 上 write_text 默认会把 \n 翻成 \r\n，导致生成文件整份 diff。
   OUT_TS.write_text(content, encoding="utf-8", newline="\n")
-  print(f"完成：共 {len(pdf_files)} 個 PDF -> 主修 {len(majors)} 個，副修 {len(minors)} 個")
+
+  OUT_PENDING_JSON.parent.mkdir(parents=True, exist_ok=True)
+  pending_content = json.dumps(pending, ensure_ascii=False, indent=2) + "\n"
+  OUT_PENDING_JSON.write_text(pending_content, encoding="utf-8", newline="\n")
+
+  print(
+      f"完成：共 {len(pdf_files)} 個 PDF -> "
+      f"運行時主修 {len(majors)} 個，副修 {len(minors)} 個；"
+      f"待解析清單 {len(pending)} 個（已寫入 {OUT_PENDING_JSON.as_posix()}）"
+  )
 
 
 if __name__ == "__main__":

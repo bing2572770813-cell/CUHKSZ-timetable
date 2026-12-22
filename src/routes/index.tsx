@@ -1,9 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { CalendarDays, Columns2, GraduationCap, ListChecks } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
-import { DegreeProgressPanel } from "@/components/DegreeProgressPanel";
 import { ConflictBanner } from "@/components/schedule/ConflictBanner";
 import { ControlPanel } from "@/components/schedule/ControlPanel";
 import { ShareButton } from "@/components/schedule/ShareButton";
@@ -33,6 +32,36 @@ const DESCRIPTION =
   "基于真实课程数据试排课表、检测冲突、用链接分享，实际开课与时间请以教务系统为准。";
 
 type MainView = "schedule" | "progress" | "split";
+
+const DegreeProgressPanel = lazy(() =>
+  import("@/components/DegreeProgressPanel").then((module) => ({
+    default: module.DegreeProgressPanel,
+  })),
+);
+
+function DegreeProgressFallback() {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      aria-busy="true"
+      className="space-y-5 rounded-xl border border-border bg-card p-4 shadow-sm sm:p-6"
+    >
+      <div className="flex flex-col gap-3 border-b border-border/60 pb-4 lg:flex-row lg:items-end lg:justify-between">
+        <div className="grid flex-1 grid-cols-1 gap-3 md:grid-cols-2">
+          <div className="h-14 animate-pulse rounded-lg bg-muted" />
+          <div className="h-14 animate-pulse rounded-lg bg-muted" />
+        </div>
+        <div className="flex gap-2">
+          <div className="h-9 w-28 animate-pulse rounded-lg bg-muted" />
+          <div className="h-9 w-24 animate-pulse rounded-lg bg-muted" />
+        </div>
+      </div>
+      <div className="h-24 animate-pulse rounded-lg bg-muted/70" />
+      <p className="text-center text-sm text-muted-foreground">正在加载专业修读进度…</p>
+    </div>
+  );
+}
 
 export const Route = createFileRoute("/")({
   validateSearch: (search: Record<string, unknown>): PlanSearch => {
@@ -352,7 +381,11 @@ function Index() {
           </div>
         )}
 
-        {mainView === "progress" && <DegreeProgressPanel plannedCourseCodes={plannedCourseCodes} />}
+        {mainView === "progress" && (
+          <Suspense fallback={<DegreeProgressFallback />}>
+            <DegreeProgressPanel plannedCourseCodes={plannedCourseCodes} />
+          </Suspense>
+        )}
 
         {mainView === "split" && (
           <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
@@ -363,7 +396,9 @@ function Index() {
               termLabel={termLabel}
               hasSelections={state.selections.length > 0}
             />
-            <DegreeProgressPanel plannedCourseCodes={plannedCourseCodes} />
+            <Suspense fallback={<DegreeProgressFallback />}>
+              <DegreeProgressPanel plannedCourseCodes={plannedCourseCodes} />
+            </Suspense>
           </div>
         )}
       </main>

@@ -32,6 +32,16 @@ export interface ProgramPlan {
   courses: CourseRequirementItem[];
 }
 
+/**
+ * 骨架方案由 PDF 文件名生成，只有占位课程：显式标记为主，课程代码前缀兜底
+ * （旧数据没有这个标记时，也不会把 TODO 方案放进选择器或运行时清单）。
+ */
+export function isCompletePlan(plan: ProgramPlan): boolean {
+  return (
+    plan.placeholder !== true && !plan.courses.some((course) => course.code.startsWith("TODO-"))
+  );
+}
+
 const MANUAL_MAJOR_PLANS: ProgramPlan[] = [
   {
     id: "cse-2026",
@@ -957,6 +967,7 @@ const MANUAL_MAJOR_IDS = new Set(MANUAL_MAJOR_PLANS.map((p) => p.id));
 const MANUAL_MINOR_IDS = new Set(MANUAL_MINOR_PLANS.map((p) => p.id));
 
 const EXTRA_MAJOR_PLANS: ProgramPlan[] = GENERATED_MAJOR_PLANS.filter((plan) => {
+  if (!isCompletePlan(plan)) return false;
   if (MANUAL_MAJOR_IDS.has(plan.id)) return false;
   const key = plan.name.toLowerCase();
   if (key.includes("study scheme - cse ") || key.includes("study scheme - econ ")) {
@@ -966,7 +977,7 @@ const EXTRA_MAJOR_PLANS: ProgramPlan[] = GENERATED_MAJOR_PLANS.filter((plan) => 
 });
 
 const EXTRA_MINOR_PLANS: ProgramPlan[] = GENERATED_MINOR_PLANS.filter(
-  (plan) => !MANUAL_MINOR_IDS.has(plan.id),
+  (plan) => isCompletePlan(plan) && !MANUAL_MINOR_IDS.has(plan.id),
 );
 
 export const MAJOR_PLANS: ProgramPlan[] = [...MANUAL_MAJOR_PLANS, ...EXTRA_MAJOR_PLANS];
