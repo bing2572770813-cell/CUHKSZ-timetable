@@ -430,19 +430,19 @@ bun run dev
 
 ## 10. Deployment
 
-### Automated Deployment & Signed Releases (GitHub Actions → Cloudflare Workers)
+### Automated CI/CD & Signed Releases (GitHub Actions → Cloudflare Workers)
 
-Production releases and deployments are automated by `.github/workflows/deploy.yml` on pushes to `main`, version tags matching `v*`, and manual `workflow_dispatch` triggers.
+- **CI (`.github/workflows/ci.yml`)**: Runs formatting (`prettier`), linting (`eslint --max-warnings=0`), typechecking (`tsc --noEmit`), tests (`vitest`), and the production Vite/Nitro build in parallel on every PR and push to `main`.
+- **Deploy & Release (`.github/workflows/deploy.yml`)**: Triggered on pushes to `main`, version tags matching `v*`, and manual `workflow_dispatch` runs (supporting both **preview** and **production** targets). Enforces least-privilege permissions (`contents: read` at the top level) across isolated jobs:
 
-The workflow enforces least-privilege permissions (`contents: read` at the top level) across three isolated jobs:
-
-1. **`build-and-package`** — Installs locked dependencies with `bun install --frozen-lockfile`, runs `bun run build` (generating `.output/server/wrangler.json` via Nitro), packages `.output` into a versioned `.tar.gz` archive with `SHA256SUMS.txt`, and uploads it under a commit-scoped artifact name (`cuhksz-timetable-worker-<sha>`).
+1. **`build-and-package`** — Installs locked dependencies with `bun install --frozen-lockfile`, runs quality/test gates and `bun run build` (generating `.output/server/wrangler.json` via Nitro), packages `.output` into a versioned `.tar.gz` archive with `SHA256SUMS.txt`, and uploads it under a commit-scoped artifact name (`cuhksz-timetable-worker-<sha>`).
 2. **`attest-and-release`** (`v*` tags only) — Verifies `SHA256SUMS.txt`, generates a GitHub build provenance attestation via `actions/attest-build-provenance`, and publishes a GitHub Release containing the archive and `SHA256SUMS.txt`.
-3. **`deploy-cloudflare`** (`production` environment) — Downloads and verifies the commit-scoped artifact, extracts `.output/server`, and deploys it to Cloudflare Workers while recording a GitHub Deployment.
+3. **`deploy-preview`** (`preview` environment, manual `workflow_dispatch`) — Downloads and verifies the commit-scoped artifact, extracts `.output/server`, and uploads an isolated Cloudflare Workers preview version (`wrangler versions upload`).
+4. **`deploy-cloudflare`** (`production` environment) — Downloads and verifies the commit-scoped artifact, extracts `.output/server`, and deploys it to Cloudflare Workers while recording a GitHub Deployment.
 
-Configure these secrets in **Settings → Environments → `production` → Environment secrets**:
+Configure these secrets in **Settings → Environments → `production` (and `preview`) → Environment secrets**:
 
 - `CLOUDFLARE_API_TOKEN` — Cloudflare API token with **Workers Scripts: Edit** permission
 - `CLOUDFLARE_ACCOUNT_ID` — Target Cloudflare Account ID
 
-See [`docs/deployment.md`](docs/deployment.md) for full CI/CD, secrets setup, signed release verification, and local pre-commit guardrail instructions.
+See [`docs/deployment.md`](docs/deployment.md) for full CI/CD, secrets/environments, signed release verification, preview & production deployment, rollback, and local pre-commit guardrail instructions.
