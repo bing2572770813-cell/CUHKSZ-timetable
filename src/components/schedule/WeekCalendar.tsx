@@ -2,6 +2,7 @@ import { ChevronDown, ChevronUp } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import type { Slot } from "@/lib/schedule/conflicts";
+import { formatTerm } from "@/lib/schedule/filters";
 import { DAYS, DAY_END, DAY_START, dayLabel, formatRange, formatTime } from "@/lib/schedule/time";
 import type { Block } from "@/lib/schedule/types";
 import { cn } from "@/lib/utils";
@@ -152,7 +153,7 @@ export function WeekCalendar({
                     const conflict = conflictKeys.has(b.key);
                     const minutes = end - start;
                     const range = formatRange(b.start, b.end);
-                    const termText = b.term === "FALL" ? "秋季" : b.term === "SPRING" ? "春季" : "";
+                    const termText = b.term ? formatTerm(b.term) : "";
                     const details = [
                       `${b.code} ${b.label}`,
                       `${dayLabel(b.day)} ${range}`,

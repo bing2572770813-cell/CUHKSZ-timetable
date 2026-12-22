@@ -1,5 +1,6 @@
 import { ChevronDown, ChevronUp } from "lucide-react";
 import React, { useEffect, useMemo, useState } from "react";
+import { calculateCreditProgress } from "../lib/degreeProgress";
 import {
   DEMO_PROGRESS_PRESET,
   MAJOR_PLANS,
@@ -117,34 +118,21 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
   );
 
   const summary = useMemo(() => {
-    const completedCredits = activeCourses
-      .filter((c) => completedSet.has(c.code.toUpperCase()))
-      .reduce((sum, c) => sum + c.credits, 0);
-
-    const plannedCredits = activeCourses
-      .filter((c) => plannedSet.has(c.code.toUpperCase()))
-      .reduce((sum, c) => sum + c.credits, 0);
-
     const totalTarget = Math.max(
       1,
       majorPlan.schemeCreditsRequired + minorPlan.schemeCreditsRequired,
     );
-    const remainingCredits = Math.max(0, totalTarget - completedCredits);
-    const remainingAfterPlanned = Math.max(0, totalTarget - completedCredits - plannedCredits);
-    const estimatedRemainingCourses = Math.ceil(remainingCredits / 3);
-
-    const completedPct = Math.min(100, (completedCredits / totalTarget) * 100);
-    const plannedPct = Math.min(100 - completedPct, (plannedCredits / totalTarget) * 100);
+    const progress = calculateCreditProgress(activeCourses, completedSet, plannedSet, totalTarget);
 
     return {
-      completedCredits,
-      plannedCredits,
-      totalTarget,
-      remainingCredits,
-      remainingAfterPlanned,
-      estimatedRemainingCourses,
-      completedPct,
-      plannedPct,
+      completedCredits: progress.completedCredits,
+      plannedCredits: progress.plannedCredits,
+      totalTarget: progress.targetCredits,
+      remainingCredits: progress.remainingCredits,
+      remainingAfterPlanned: progress.remainingAfterPlanned,
+      estimatedRemainingCourses: progress.estimatedRemainingCourses,
+      completedPct: progress.completedPct,
+      plannedPct: progress.plannedPct,
     };
   }, [activeCourses, completedSet, plannedSet, majorPlan, minorPlan]);
 
@@ -152,29 +140,22 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
     const modules = [...majorPlan.modules, ...minorPlan.modules];
     return modules.map((mod) => {
       const modCourses = activeCourses.filter((c) => c.category === mod.id);
-      const doneCredits = modCourses
-        .filter((c) => completedSet.has(c.code.toUpperCase()))
-        .reduce((sum, c) => sum + c.credits, 0);
-      const planCredits = modCourses
-        .filter((c) => plannedSet.has(c.code.toUpperCase()))
-        .reduce((sum, c) => sum + c.credits, 0);
-
-      const req = Math.max(1, mod.requiredCredits);
-      const donePct = Math.min(100, (doneCredits / req) * 100);
-      const planPct = Math.min(100 - donePct, (planCredits / req) * 100);
-
-      const needCredits = Math.max(0, mod.requiredCredits - doneCredits);
-      const perCourse = mod.estimatedCourseCredits || 3;
-      const needCourses = Math.ceil(needCredits / perCourse);
+      const progress = calculateCreditProgress(
+        modCourses,
+        completedSet,
+        plannedSet,
+        mod.requiredCredits,
+        mod.estimatedCourseCredits || 3,
+      );
 
       return {
         ...mod,
-        doneCredits,
-        planCredits,
-        donePct,
-        planPct,
-        needCredits,
-        needCourses,
+        doneCredits: progress.completedCredits,
+        planCredits: progress.plannedCredits,
+        donePct: progress.completedPct,
+        planPct: progress.plannedPct,
+        needCredits: progress.remainingCredits,
+        needCourses: progress.estimatedRemainingCourses,
         courses: modCourses,
       };
     });

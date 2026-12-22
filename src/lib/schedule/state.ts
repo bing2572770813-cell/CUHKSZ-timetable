@@ -1,5 +1,6 @@
 import { overlaps } from "./conflicts";
 import { PRESETS, presetAt } from "./palette";
+import { isUsableMeeting } from "./time";
 import {
   CUSTOM_SECTION_ID,
   SECTION_TYPES,
@@ -59,9 +60,7 @@ export function fittingPicks(
   const search = (index: number): boolean => {
     if (index === groups.length) return true;
     for (const section of groups[index] ?? []) {
-      const meetings = getMeetings(state, course, section.id).filter(
-        (meeting) => meeting.start < meeting.end,
-      );
+      const meetings = getMeetings(state, course, section.id).filter(isUsableMeeting);
       if (meetings.length === 0 || !fits(meetings)) continue;
       chosen.push(section);
       chosenMeetings = [...chosenMeetings, ...meetings];
