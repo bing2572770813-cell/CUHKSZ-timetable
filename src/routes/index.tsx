@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { CalendarDays, Columns2, GraduationCap, ListChecks } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { DegreeProgressPanel } from "@/components/DegreeProgressPanel";
@@ -11,6 +11,16 @@ import { WeekCalendar } from "@/components/schedule/WeekCalendar";
 import { Button } from "@/components/ui/button";
 import { findConflicts, findExclusions, layoutBlocks } from "@/lib/schedule/conflicts";
 import { COURSES, EXAMPLE_CODES } from "@/lib/schedule/courses";
+import {
+  DEFAULT_VIEW_PREFERENCES,
+  hasUrlPlanSearch,
+  loadStoredPlan,
+  saveStoredPlan,
+  storedPlanToSearch,
+  type MainView,
+  type SelectedLevel,
+  type SelectedTerm,
+} from "@/lib/schedule/local-storage";
 import {
   addCourse,
   blocksForTerm,
@@ -31,8 +41,6 @@ const CREDIT = "2026 AI Vibe Coding 大赛";
 const TITLE = "选课试排器｜课表试排与冲突检测";
 const DESCRIPTION =
   "基于真实课程数据试排课表、检测冲突、用链接分享，实际开课与时间请以教务系统为准。";
-
-type MainView = "schedule" | "progress" | "split";
 
 export const Route = createFileRoute("/")({
   validateSearch: (search: Record<string, unknown>): PlanSearch => {
@@ -59,15 +67,32 @@ export const Route = createFileRoute("/")({
 function Index() {
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
+  const initialSearchRef = useRef(search);
   // The link is read once on load; afterwards this state is the working copy and the
-  // effect below mirrors it back into the address bar.
+  // effect below mirrors it back into the address bar and localStorage.
   const [state, setState] = useState<PlanState>(() => decodeState(search, COURSES));
   const [ready, setReady] = useState(false);
-  const [selectedTerm, setSelectedTerm] = useState<"ALL" | "FALL" | "SPRING">("ALL");
-  const [selectedLevel, setSelectedLevel] = useState<"ALL" | "UG" | "PG">("ALL");
+  const [selectedTerm, setSelectedTerm] = useState<SelectedTerm>(
+    DEFAULT_VIEW_PREFERENCES.selectedTerm,
+  );
+  const [selectedLevel, setSelectedLevel] = useState<SelectedLevel>(
+    DEFAULT_VIEW_PREFERENCES.selectedLevel,
+  );
   const [mobileTab, setMobileTab] = useState<"panel" | "calendar">("panel");
-  const [mainView, setMainView] = useState<MainView>("schedule");
-  useEffect(() => setReady(true), []);
+  const [mainView, setMainView] = useState<MainView>(DEFAULT_VIEW_PREFERENCES.mainView);
+
+  useEffect(() => {
+    if (!hasUrlPlanSearch(initialSearchRef.current)) {
+      const stored = loadStoredPlan();
+      if (stored) {
+        setState(decodeState(storedPlanToSearch(stored), COURSES));
+        setSelectedTerm(stored.selectedTerm);
+        setSelectedLevel(stored.selectedLevel);
+        setMainView(stored.mainView);
+      }
+    }
+    setReady(true);
+  }, []);
 
   // 【2 的位置】从 state.selections 提取当前已选课程代码，传给修读进度组件做“本学期拟选”双色预览
   const plannedCourseCodes = useMemo(() => state.selections.map((s) => s.code), [state.selections]);
@@ -87,12 +112,18 @@ function Index() {
 
   const encoded = useMemo(() => encodeState(state), [state]);
   useEffect(() => {
+    if (!ready) return;
+    saveStoredPlan(encoded, { selectedTerm, selectedLevel, mainView });
+  }, [ready, encoded, selectedTerm, selectedLevel, mainView]);
+
+  useEffect(() => {
+    if (!ready) return;
     // Short delay: dragging a color picker would otherwise hit the browser's history rate limit.
     const timer = window.setTimeout(() => {
       void navigate({ to: ".", search: encoded, replace: true, resetScroll: false });
     }, 150);
     return () => window.clearTimeout(timer);
-  }, [encoded, navigate]);
+  }, [ready, encoded, navigate]);
 
   // 学期筛选现在也作用于周历：选「秋季」时只画秋季班别，冲突也只在这批块之间计算。
   const allBlocks = useMemo(() => resolveBlocks(state, COURSES), [state]);
@@ -162,6 +193,7 @@ function Index() {
     const previous = state;
     if (previous.selections.length === 0) return;
     setState(EMPTY_STATE);
+    saveStoredPlan({ s: "", o: "" }, { selectedTerm, selectedLevel, mainView });
     toast(`已清空 ${previous.selections.length} 门课程`, {
       description: "整张课表已移除",
       action: { label: "撤销", onClick: () => setState(previous) },
