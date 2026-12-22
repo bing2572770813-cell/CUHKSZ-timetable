@@ -78,3 +78,30 @@ describe("conflict-aware availability", () => {
     expect(screen.getAllByTestId(/^available-/).length).toBeLessThan(before);
   });
 });
+
+describe("advanced filter drawer layout", () => {
+  it("keeps a single-column drawer and nests the term helper inside the term row", () => {
+    renderPanel();
+
+    const toggleButton = screen.getByRole("button", { name: /筛选/ });
+    expect(toggleButton).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(toggleButton);
+    expect(toggleButton).toHaveAttribute("aria-expanded", "true");
+
+    const termHelper = screen.getByText(/周历只画该学期的班别/);
+    expect(termHelper).toHaveClass("col-start-2");
+
+    const termRow = termHelper.parentElement;
+    expect(termRow).not.toBeNull();
+    expect(termRow).toHaveClass("grid-cols-[2.75rem_minmax(0,1fr)]", "items-start");
+
+    const termLabel = screen.getByText("学期");
+    expect(termLabel.parentElement).toBe(termRow);
+    expect(termLabel).toHaveClass("pt-1");
+
+    const drawer = termRow?.parentElement;
+    expect(drawer).not.toBeNull();
+    expect(drawer).toHaveClass("grid", "grid-cols-1");
+    expect(termHelper.parentElement).not.toBe(drawer);
+  });
+});

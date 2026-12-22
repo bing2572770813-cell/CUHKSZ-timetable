@@ -417,7 +417,7 @@ export function ControlPanel({
 
         {/* 第二层：渐进式展开的精细筛选抽屉 */}
         {showAdvancedFilters && (
-          <div className="grid gap-3 border-t border-border/70 pt-2.5">
+          <div className="grid grid-cols-1 gap-3 border-t border-border/70 pt-2.5">
             {/* 周几筛选（支持多选） */}
             <div className="grid grid-cols-[2.75rem_minmax(0,1fr)] items-start gap-2">
               <span className="pt-1 text-xs text-muted-foreground">周几</span>
@@ -495,8 +495,8 @@ export function ControlPanel({
 
             <Chips label="学院" options={schools} value={school} onChange={setSchool} />
 
-            <div className="grid grid-cols-[2.75rem_minmax(0,1fr)] items-center gap-2">
-              <span className="text-xs text-muted-foreground">学期</span>
+            <div className="grid grid-cols-[2.75rem_minmax(0,1fr)] items-start gap-2">
+              <span className="pt-1 text-xs text-muted-foreground">学期</span>
               <div className="flex flex-wrap items-center gap-1.5">
                 {(
                   [
@@ -522,11 +522,10 @@ export function ControlPanel({
                   );
                 })}
               </div>
+              <p className="col-start-2 text-[11px] text-muted-foreground">
+                周历只画该学期的班别；课程列表也按开课学期过滤，加入时会优先选该学期的班别。
+              </p>
             </div>
-
-            <p className="col-start-2 text-[11px] text-muted-foreground">
-              周历只画该学期的班别；课程列表也按开课学期过滤，加入时会优先选该学期的班别。
-            </p>
 
             <div className="grid grid-cols-[2.75rem_minmax(0,1fr)] items-center gap-2">
               <span className="text-xs text-muted-foreground">层次</span>
