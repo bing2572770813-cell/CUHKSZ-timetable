@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { findConflicts, findExclusions, layoutBlocks, overlaps } from "@/lib/schedule/conflicts";
-import { COURSES } from "@/lib/schedule/courses";
+import { COURSES, EXAMPLE_CODES, parseCatalogMeeting } from "@/lib/schedule/courses";
 import { PRESETS } from "@/lib/schedule/palette";
 import {
   addCourse,
@@ -12,6 +12,7 @@ import {
   setMeetings,
   setPick,
 } from "@/lib/schedule/state";
+import { fromInputTime, summarizeMeetings } from "@/lib/schedule/time";
 import {
   CUSTOM_SECTION_ID,
   type Block,
@@ -272,5 +273,107 @@ describe("resolved blocks", () => {
     expect(blocksForTerm(blocks, "FALL").map((block) => block.key)).toEqual(["fall", "custom"]);
     expect(blocksForTerm(blocks, "SPRING").map((block) => block.key)).toEqual(["spring", "custom"]);
     expect(blocksForTerm(blocks, "ALL")).toHaveLength(3);
+  });
+});
+
+describe("catalog meeting parsing and summarizeMeetings", () => {
+  it("recovers leading valid HH:MM times and matching location from semicolon strings", () => {
+    expect(
+      parseCatalogMeeting(2, "8:30;19", "9:50;19", "Teaching Complex B206;Teaching D Bldg 108"),
+    ).toEqual({
+      day: 2,
+      start: 8 * 60 + 30,
+      end: 9 * 60 + 50,
+      location: "Teaching Complex B206",
+    });
+
+    const act2111 = course("ACT2111").sections.find((s) => s.id === "FALL_L08");
+    expect(act2111?.meetings).toEqual([
+      {
+        day: 2,
+        start: 8 * 60 + 30,
+        end: 9 * 60 + 50,
+        location: "Teaching Complex B206",
+      },
+    ]);
+
+    const sta2001 = course("STA2001").sections.find((s) => s.id === "SPRING_L03");
+    expect(sta2001?.meetings).toEqual([
+      {
+        day: 1,
+        start: 15 * 60 + 30,
+        end: 16 * 60 + 50,
+        location: "Teaching Complex C301",
+      },
+    ]);
+  });
+
+  it("drops invalid catalog meetings instead of defaulting to 0:00–0:00", () => {
+    expect(parseCatalogMeeting(7, "18:00", "18:50", "Room A")).toBeNull();
+    expect(parseCatalogMeeting(0, "10:30", "11:50", "Room A")).toBeNull();
+    expect(parseCatalogMeeting(1, "19", "20", "Room A")).toBeNull();
+    expect(parseCatalogMeeting(1, "10:30", "10:30", "Room A")).toBeNull();
+    expect(parseCatalogMeeting(1, "11:50", "10:30", "Room A")).toBeNull();
+    // Interactive time input parser remains strict
+    expect(fromInputTime("8:30;19")).toBeNull();
+
+    for (const c of COURSES) {
+      for (const s of c.sections) {
+        for (const meeting of s.meetings) {
+          expect(meeting.day).toBeGreaterThanOrEqual(1);
+          expect(meeting.day).toBeLessThanOrEqual(6);
+          expect(meeting.end).toBeGreaterThan(meeting.start);
+        }
+        expect(summarizeMeetings(s.meetings)).not.toContain("0:00–0:00");
+      }
+    }
+  });
+
+  it("filters out invalid ranges in summarizeMeetings and returns 未设置时间 when none remain", () => {
+    expect(
+      summarizeMeetings([
+        { day: 1, start: 0, end: 0, location: "" },
+        { day: 2, start: 600, end: 540, location: "" },
+        { day: 7, start: 540, end: 620, location: "" },
+        { day: 0, start: 540, end: 620, location: "" },
+      ]),
+    ).toBe("未设置时间");
+
+    expect(
+      summarizeMeetings([
+        { day: 1, start: 0, end: 0, location: "" },
+        { day: 2, start: 510, end: 590, location: "Room A" },
+        { day: 7, start: 600, end: 680, location: "Room B" },
+      ]),
+    ).toBe("周二 8:30–9:50");
+  });
+});
+
+describe("example timetable courses", () => {
+  it("loads valid courses with at least three blocks, one conflict, and one exclusion", () => {
+    expect(EXAMPLE_CODES.length).toBeGreaterThanOrEqual(3);
+
+    let state = EMPTY_STATE;
+    for (const code of EXAMPLE_CODES) {
+      const found = COURSES.find((c) => c.code === code);
+      expect(found, `EXAMPLE_CODES entry ${code} must exist in COURSES`).toBeDefined();
+      const singleBlocks = resolveBlocks(addCourse(EMPTY_STATE, found!), COURSES);
+      expect(
+        singleBlocks.length,
+        `EXAMPLE_CODES entry ${code} must have valid default-section meetings`,
+      ).toBeGreaterThan(0);
+      state = addCourse(state, found!);
+    }
+
+    const blocks = resolveBlocks(state, COURSES);
+    const conflicts = findConflicts(blocks);
+    const exclusions = findExclusions(
+      state.selections.map((s) => s.code),
+      COURSES,
+    );
+
+    expect(blocks.length).toBeGreaterThanOrEqual(3);
+    expect(conflicts.length).toBeGreaterThanOrEqual(1);
+    expect(exclusions.length).toBeGreaterThanOrEqual(1);
   });
 });

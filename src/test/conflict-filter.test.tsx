@@ -51,8 +51,8 @@ describe("course list disclosure", () => {
 describe("conflict-aware availability", () => {
   it("labels a course that cannot be placed at all as 时间冲突", () => {
     renderPanel();
-    search("CSC4120");
-    expect(screen.getByTestId("available-CSC4120").textContent).toContain("时间冲突");
+    search("CSC4107");
+    expect(screen.getByTestId("available-CSC4107").textContent).toContain("时间冲突");
   });
 
   it("labels a course without any timetable slot as 时间待定", () => {
@@ -74,7 +74,7 @@ describe("conflict-aware availability", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /仅看无冲突可选课/ }));
 
-    expect(screen.queryByTestId("available-CSC4120")).toBeNull();
+    expect(screen.queryByTestId("available-CSC4107")).toBeNull();
     expect(screen.getAllByTestId(/^available-/).length).toBeLessThan(before);
   });
 });

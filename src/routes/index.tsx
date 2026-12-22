@@ -335,7 +335,15 @@ function Index() {
                 onResetMeetings={(code, sectionId) =>
                   setState((prev) => resetMeetings(prev, code, sectionId))
                 }
-                onLoadExample={() => setState(EXAMPLE_CODES.reduce(addByCode, EMPTY_STATE))}
+                onLoadExample={() => {
+                  setSelectedTerm("ALL");
+                  setState(
+                    EXAMPLE_CODES.reduce((prev, code) => {
+                      const course = COURSES.find((c) => c.code === code);
+                      return course ? addCourse(prev, course) : prev;
+                    }, EMPTY_STATE),
+                  );
+                }}
                 onOpenMobileCalendar={() => setMobileTab("calendar")}
               />
             </div>

@@ -37,9 +37,12 @@ export function formatRange(start: number, end: number): string {
 }
 
 export function summarizeMeetings(meetings: Meeting[]): string {
-  if (meetings.length === 0) return "未设置时间";
+  const valid = meetings.filter(
+    (m) => Number.isInteger(m.day) && m.day >= 1 && m.day <= 6 && m.start >= 0 && m.end > m.start,
+  );
+  if (valid.length === 0) return "未设置时间";
   const groups = new Map<string, number[]>();
-  for (const m of meetings) {
+  for (const m of valid) {
     const key = formatRange(m.start, m.end);
     const days = groups.get(key) ?? [];
     days.push(m.day);

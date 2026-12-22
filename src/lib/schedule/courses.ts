@@ -1,9 +1,31 @@
 import { applyCuratedRelations } from "./relations";
 import { fromInputTime } from "./time";
-import type { Course, Meeting } from "./types";
+import type { Course, Meeting, Section } from "./types";
 
-function m(day: number, start: string, end: string, location: string): Meeting {
-  return { day, start: fromInputTime(start) ?? 0, end: fromInputTime(end) ?? 0, location };
+type RawSection = Omit<Section, "meetings"> & { meetings: (Meeting | null)[] };
+type RawCourse = Omit<Course, "sections"> & { sections: RawSection[] };
+
+export function parseCatalogMeeting(
+  day: number,
+  start: string,
+  end: string,
+  location: string,
+): Meeting | null {
+  if (!Number.isInteger(day) || day < 1 || day > 6) return null;
+  const leadingStart = start.split(";")[0]?.trim() ?? "";
+  const leadingEnd = end.split(";")[0]?.trim() ?? "";
+  const parsedStart = fromInputTime(leadingStart);
+  const parsedEnd = fromInputTime(leadingEnd);
+  if (parsedStart === null || parsedEnd === null || parsedEnd <= parsedStart) return null;
+  const leadingLocation =
+    start.includes(";") || end.includes(";")
+      ? (location.split(";")[0]?.trim() ?? "")
+      : location.trim();
+  return { day, start: parsedStart, end: parsedEnd, location: leadingLocation };
+}
+
+function m(day: number, start: string, end: string, location: string): Meeting | null {
+  return parseCatalogMeeting(day, start, end, location);
 }
 
 /**
@@ -12,7 +34,7 @@ function m(day: number, start: string, end: string, location: string): Meeting {
  */
 // 自動生成的真實課程數據
 // 自動生成的真實課程數據
-export const COURSES: readonly Course[] = [
+const RAW_COURSES: readonly RawCourse[] = [
   {
     code: "ACT2111",
     name: "财务会计导论",
@@ -32244,8 +32266,16 @@ export const COURSES: readonly Course[] = [
   },
 ];
 
+export const COURSES: readonly Course[] = RAW_COURSES.map((course) => ({
+  ...course,
+  sections: course.sections.map((section) => ({
+    ...section,
+    meetings: section.meetings.filter((meeting): meeting is Meeting => meeting !== null),
+  })),
+}));
+
 /** Courses loaded by the "example timetable" button: one time clash and one exclusion pair. */
-export const EXAMPLE_CODES: readonly string[] = ["STA2001", "CSS3310", "ECO2121"];
+export const EXAMPLE_CODES: readonly string[] = ["STA2001", "DDA3020", "DDA3020H"];
 
 // The catalogue dump carries no exclusion columns; merge the hand-curated pairs on load.
 applyCuratedRelations(COURSES);
