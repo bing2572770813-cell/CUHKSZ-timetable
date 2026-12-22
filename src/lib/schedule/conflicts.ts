@@ -1,4 +1,4 @@
-import type { Block, Course } from "./types";
+import { isCourseMap, type Block, type Course, type CourseLookup } from "./types";
 
 interface TimeSpan {
   day: number;
@@ -19,20 +19,33 @@ export interface Conflict {
   end: number;
 }
 
-export function findConflicts(blocks: Block[]): Conflict[] {
-  const conflicts: Conflict[] = [];
-  blocks.forEach((a, i) => {
-    for (const b of blocks.slice(i + 1)) {
-      if (!overlaps(a, b)) continue;
-      conflicts.push({
-        a,
-        b,
-        day: a.day,
-        start: Math.max(a.start, b.start),
-        end: Math.min(a.end, b.end),
-      });
+export function findConflicts(blocks: readonly Block[]): Conflict[] {
+  const byDay: Block[][] = [[], [], [], [], [], [], []];
+  for (const block of blocks) {
+    if (block.day >= 1 && block.day <= 6) {
+      byDay[block.day]!.push(block);
     }
-  });
+  }
+  const conflicts: Conflict[] = [];
+  for (let day = 1; day <= 6; day += 1) {
+    const dayBlocks = byDay[day]!;
+    if (dayBlocks.length < 2) continue;
+    dayBlocks.sort((a, b) => a.start - b.start || a.end - b.end);
+    for (let i = 0; i < dayBlocks.length; i += 1) {
+      const a = dayBlocks[i]!;
+      for (let j = i + 1; j < dayBlocks.length; j += 1) {
+        const b = dayBlocks[j]!;
+        if (b.start >= a.end) break;
+        conflicts.push({
+          a,
+          b,
+          day,
+          start: b.start,
+          end: Math.min(a.end, b.end),
+        });
+      }
+    }
+  }
   return conflicts.sort((x, y) => x.day - y.day || x.start - y.start);
 }
 
@@ -42,15 +55,23 @@ export interface ExclusionPair {
 }
 
 /** Pairs of selected courses where either one lists the other as an exclusion. */
-export function findExclusions(codes: string[], courses: readonly Course[]): ExclusionPair[] {
-  const excludes = (from: string, to: string) =>
-    courses.find((c) => c.code === from)?.exclusions.includes(to) ?? false;
+export function findExclusions(codes: string[], courses: CourseLookup): ExclusionPair[] {
+  const byCode: ReadonlyMap<string, Course> = isCourseMap(courses)
+    ? courses
+    : new Map(courses.map((course) => [course.code, course]));
+  const selected = codes.map((code) => byCode.get(code));
   const pairs: ExclusionPair[] = [];
-  codes.forEach((a, i) => {
-    for (const b of codes.slice(i + 1)) {
-      if (excludes(a, b) || excludes(b, a)) pairs.push({ a, b });
+  for (let i = 0; i < codes.length; i += 1) {
+    const a = codes[i]!;
+    const courseA = selected[i];
+    for (let j = i + 1; j < codes.length; j += 1) {
+      const b = codes[j]!;
+      const courseB = selected[j];
+      if (courseA?.exclusions.includes(b) || courseB?.exclusions.includes(a)) {
+        pairs.push({ a, b });
+      }
     }
-  });
+  }
   return pairs;
 }
 

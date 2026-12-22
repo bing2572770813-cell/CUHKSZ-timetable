@@ -3,41 +3,49 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Loader2,
   Plus,
   RotateCcw,
   Search,
   SlidersHorizontal,
   Sparkles,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { findExcludedCodes } from "@/lib/schedule/conflicts";
+import { buildCourseIndex, buildCourseSearchIndex } from "@/lib/schedule/catalog";
+import { ALL_FILTER, formatTerm, isUsableMeeting, type LevelFilter } from "@/lib/schedule/filters";
 import {
+  buildExclusionIndex,
   evaluateCourseFit,
-  getMeetings,
-  occupiedMeetingsForTerm,
-  type CourseFit,
+  getExcludedCodes,
+  resolveOccupiedByDayFromSignature,
+  scheduleSignature,
+  type CourseFitResult,
+  type OccupiedByDay,
 } from "@/lib/schedule/state";
-import { summarizeMeetings } from "@/lib/schedule/time";
-import type { Course, Meeting, PlanState, SectionType, Selection } from "@/lib/schedule/types";
+import { DAYS, dayLabel, summarizeMeetings } from "@/lib/schedule/time";
+import {
+  TIME_SLOT_BIT,
+  type Course,
+  type CourseIndexEntry,
+  type Meeting,
+  type Overrides,
+  type PlanState,
+  type Section,
+  type SectionType,
+  type Selection,
+  type TermFilter,
+} from "@/lib/schedule/types";
 import { cn } from "@/lib/utils";
 
 import { SelectedCourseCard } from "./SelectedCourseCard";
 
-const ALL = "全部";
 /** 首屏不渲染全部课程：每次「显示更多」追加这么多行。 */
 const LIST_STEP = 60;
-
-const DAY_OPTIONS = [
-  { value: 1, label: "周一" },
-  { value: 2, label: "周二" },
-  { value: 3, label: "周三" },
-  { value: 4, label: "周四" },
-  { value: 5, label: "周五" },
-  { value: 6, label: "周六" },
-] as const;
+const EMPTY_COURSES: readonly Course[] = [];
+const EMPTY_FIT_MAP: ReadonlyMap<string, CourseFitResult> = new Map();
 
 type TimeSlotId = "ALL" | "MORNING" | "AFTERNOON" | "EVENING";
 
@@ -47,62 +55,123 @@ const TIME_SLOT_OPTIONS: readonly {
   hint: string;
   startMin: number;
   endMin: number;
+  bit: number;
 }[] = [
-  { id: "ALL", label: "不限时段", hint: "", startMin: 0, endMin: 24 * 60 },
-  { id: "MORNING", label: "上午", hint: "08:00-12:30", startMin: 8 * 60, endMin: 12 * 60 + 30 },
-  { id: "AFTERNOON", label: "下午", hint: "12:30-18:00", startMin: 12 * 60 + 30, endMin: 18 * 60 },
-  { id: "EVENING", label: "晚间", hint: "18:00后", startMin: 18 * 60, endMin: 24 * 60 },
+  { id: "ALL", label: "不限时段", hint: "", startMin: 0, endMin: 24 * 60, bit: 0 },
+  {
+    id: "MORNING",
+    label: "上午",
+    hint: "08:00-12:30",
+    startMin: 8 * 60,
+    endMin: 12 * 60 + 30,
+    bit: TIME_SLOT_BIT.MORNING,
+  },
+  {
+    id: "AFTERNOON",
+    label: "下午",
+    hint: "12:30-18:00",
+    startMin: 12 * 60 + 30,
+    endMin: 18 * 60,
+    bit: TIME_SLOT_BIT.AFTERNOON,
+  },
+  {
+    id: "EVENING",
+    label: "晚间",
+    hint: "18:00后",
+    startMin: 18 * 60,
+    endMin: 24 * 60,
+    bit: TIME_SLOT_BIT.EVENING,
+  },
 ];
-
-const TERM_OPTIONS = [
-  { value: "ALL", label: "全部" },
-  { value: "FALL", label: "秋季" },
-  { value: "SPRING", label: "春季" },
-] as const;
-
-const LEVEL_OPTIONS = [
-  { value: "ALL", label: "全部" },
-  { value: "UG", label: "本科 (UG)" },
-  { value: "PG", label: "研究生 (PG)" },
-] as const;
 
 interface ChipOption<T extends string> {
   value: T;
-  label: string;
+  label: ReactNode;
 }
+
+const TERM_OPTIONS: readonly ChipOption<TermFilter>[] = [
+  { value: "ALL", label: ALL_FILTER },
+  { value: "FALL", label: formatTerm("FALL") },
+  { value: "SPRING", label: formatTerm("SPRING") },
+];
+
+const LEVEL_OPTIONS: readonly ChipOption<LevelFilter>[] = [
+  { value: "ALL", label: ALL_FILTER },
+  {
+    value: "UG",
+    label: (
+      <>
+        本科 (<span lang="en">UG</span>)
+      </>
+    ),
+  },
+  {
+    value: "PG",
+    label: (
+      <>
+        研究生 (<span lang="en">PG</span>)
+      </>
+    ),
+  },
+];
+
+function getEffectiveMeetings(
+  courseCode: string,
+  section: Section,
+  overrides: Overrides,
+): Meeting[] {
+  return overrides[courseCode]?.[section.id] ?? section.meetings;
+}
+function sectionsForTerm(course: Course, selectedTerm: TermFilter): Section[] {
+  if (selectedTerm === "ALL") return course.sections;
+  return course.sections.filter((section) => section.term === selectedTerm);
+}
+const FOCUS_RING =
+  "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background";
 
 function Chips<T extends string>({
   label,
   options,
   value,
   onChange,
+  description,
 }: {
   label: string;
   options: readonly ChipOption<T>[];
   value: T;
   onChange: (value: T) => void;
+  description?: string;
 }) {
   return (
-    <div className="grid grid-cols-[2.75rem_minmax(0,1fr)] items-start gap-2">
-      <span className="pt-1 text-xs text-muted-foreground">{label}</span>
-      <div className="flex flex-wrap gap-1.5" role="group" aria-label={`${label}筛选`}>
-        {options.map((option) => (
-          <button
-            key={option.value}
-            type="button"
-            aria-pressed={value === option.value}
-            onClick={() => onChange(option.value)}
-            className={cn(
-              "cursor-pointer rounded-full border px-2.5 py-1 text-xs transition-colors",
-              value === option.value
-                ? "border-primary bg-primary text-primary-foreground"
-                : "border-border bg-background hover:bg-accent",
-            )}
-          >
-            {option.label}
-          </button>
-        ))}
+    <div className="grid grid-cols-[2.75rem_minmax(0,1fr)] items-start gap-x-2 gap-y-1.5">
+      <span className="pt-1 text-xs font-medium text-muted-foreground">{label}</span>
+      <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={`${label}筛选`}>
+        {options.map((option) => {
+          const active = value === option.value;
+          return (
+            <button
+              key={option.value}
+              type="button"
+              aria-pressed={active}
+              onClick={() => onChange(option.value)}
+              className={cn(
+                "min-h-7 cursor-pointer rounded-full border px-2.5 py-1 text-xs transition-colors",
+                FOCUS_RING,
+                active
+                  ? "border-primary bg-primary font-medium text-primary-foreground shadow-2xs"
+                  : "border-input bg-background text-foreground hover:bg-accent",
+              )}
+            >
+              {option.label}
+            </button>
+          );
+        })}
       </div>
+      {description ? (
+        <p className="col-start-2 text-[11px] leading-relaxed text-muted-foreground">
+          {description}
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -112,10 +181,26 @@ export interface ControlPanelProps {
   courses: readonly Course[];
   /** Every course in the catalogue; lookups, occupancy and exclusions must not use the filtered list. */
   allCourses: readonly Course[];
-  selectedTerm: "ALL" | "FALL" | "SPRING";
-  onSelectTerm: (term: "ALL" | "FALL" | "SPRING") => void;
-  selectedLevel: "ALL" | "UG" | "PG";
-  onSelectLevel: (level: "ALL" | "UG" | "PG") => void;
+  /** Optional pre-indexed map of allCourses by code; built lazily if omitted. */
+  courseByCode?: ReadonlyMap<string, Course>;
+  /** Optional precomputed search/section/bitmask index keyed by code; built lazily if omitted. */
+  courseIndexByCode?: ReadonlyMap<string, CourseIndexEntry>;
+  /** Optional precomputed symmetric exclusion index; built lazily if omitted. */
+  exclusionIndex?: ReadonlyMap<string, ReadonlySet<string>>;
+  /** Optional pre-computed occupied meetings grouped by day for the active term. */
+  occupiedByDay?: OccupiedByDay;
+  /** Whether the async course catalog chunk is currently loading. */
+  catalogLoading?: boolean;
+  /** Error message if loading the async course catalog chunk failed. */
+  catalogError?: string | null;
+  /** Retry handler when loading the async course catalog failed. */
+  onRetryCatalog?: () => void;
+  /** Whether the URL has a shared schedule waiting for the catalog to finish loading. */
+  hasPendingSharedLink?: boolean;
+  selectedTerm: TermFilter;
+  onSelectTerm: (term: TermFilter) => void;
+  selectedLevel: LevelFilter;
+  onSelectLevel: (level: LevelFilter) => void;
   state: PlanState;
   conflictCodes: Set<string>;
   exclusionCodes: Set<string>;
@@ -132,6 +217,14 @@ export interface ControlPanelProps {
 export function ControlPanel({
   courses,
   allCourses,
+  courseByCode,
+  courseIndexByCode,
+  exclusionIndex: providedExclusionIndex,
+  occupiedByDay,
+  catalogLoading = false,
+  catalogError = null,
+  onRetryCatalog,
+  hasPendingSharedLink = false,
   selectedTerm,
   onSelectTerm,
   selectedLevel,
@@ -149,7 +242,7 @@ export function ControlPanel({
   onOpenMobileCalendar,
 }: ControlPanelProps) {
   const [query, setQuery] = useState("");
-  const [school, setSchool] = useState(ALL);
+  const [school, setSchool] = useState(ALL_FILTER);
 
   // 渐进式披露：第一层高频开关 + 第二层折叠高级筛选
   const [onlyAvailableNoConflict, setOnlyAvailableNoConflict] = useState(false);
@@ -157,9 +250,22 @@ export function ControlPanel({
   const [selectedDays, setSelectedDays] = useState<number[]>([]);
   const [selectedTimeSlot, setSelectedTimeSlot] = useState<TimeSlotId>("ALL");
 
+  const courseIndex = useMemo(
+    () => courseByCode ?? buildCourseIndex(allCourses),
+    [courseByCode, allCourses],
+  );
+  const searchIndex = useMemo(
+    () => courseIndexByCode ?? buildCourseSearchIndex(allCourses),
+    [courseIndexByCode, allCourses],
+  );
+  const exclusionIndex = useMemo(
+    () => providedExclusionIndex ?? buildExclusionIndex(allCourses),
+    [providedExclusionIndex, allCourses],
+  );
+
   const schools = useMemo(() => Array.from(new Set(courses.map((c) => c.school))), [courses]);
   const schoolOptions = useMemo(
-    () => [ALL, ...schools].map((name) => ({ value: name, label: name })),
+    () => [ALL_FILTER, ...schools].map((name) => ({ value: name, label: name })),
     [schools],
   );
   // 首屏的「从学院开始」快捷入口，按课程数取前四个。
@@ -168,42 +274,32 @@ export function ControlPanel({
     for (const course of courses) counts.set(course.school, (counts.get(course.school) ?? 0) + 1);
     return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4);
   }, [courses]);
-  const selectedCodeList = useMemo(() => state.selections.map((s) => s.code), [state.selections]);
+  // 仅由已选课号和选定班别派生签名，修改颜色不会触发互斥/占用时间/冲突重算。
+  const selectedCodesKey = state.selections.map((s) => s.code).join("\0");
+  const selectedCodeList = useMemo(
+    () => (selectedCodesKey ? selectedCodesKey.split("\0") : []),
+    [selectedCodesKey],
+  );
   const selectedCodes = useMemo(() => new Set(selectedCodeList), [selectedCodeList]);
 
-  // 已选课表占用的时间块。只算当前学期视图里的块：切到秋季后，春季班别不该挡住新增课程。
-  const occupiedMeetings = useMemo(
-    () => occupiedMeetingsForTerm(state, allCourses, selectedTerm),
-    [state, allCourses, selectedTerm],
+  const scheduleKey = scheduleSignature(state.selections);
+  const effectiveOccupiedByDay = useMemo<OccupiedByDay>(
+    () =>
+      occupiedByDay ??
+      resolveOccupiedByDayFromSignature(scheduleKey, state.overrides, courseIndex, selectedTerm),
+    [occupiedByDay, scheduleKey, state.overrides, courseIndex, selectedTerm],
   );
 
-  // 与已选课程互为互斥的课程代码（任一方列出即算）。
+  // 与已选课程互为互斥的课程代码（O(已选数)，基于预建对称互斥索引）。
   const excludedBySelection = useMemo(
-    () => findExcludedCodes(selectedCodeList, allCourses),
-    [allCourses, selectedCodeList],
+    () => getExcludedCodes(selectedCodeList, exclusionIndex),
+    [selectedCodeList, exclusionIndex],
   );
-
-  // 每门课的加入判定：既有真实的“能否排出无冲突班别组合”，也对时间未知的课诚实。
-  // picks 就是点「加入」时真正会用的班别，列表摘要因此可以显示真实时间而不是默认班别。
-  const fitMap = useMemo(() => {
-    const map = new Map<string, CourseFit>();
-    for (const course of courses) {
-      map.set(
-        course.code,
-        evaluateCourseFit(state, course, occupiedMeetings, {
-          selectedCodes,
-          excludedCodes: excludedBySelection,
-          preferredTerm: selectedTerm,
-        }),
-      );
-    }
-    return map;
-  }, [courses, selectedCodes, excludedBySelection, state, occupiedMeetings, selectedTerm]);
 
   // 统计高级筛选抽屉里当前激活的条件数量（用于在折叠态展示角标）
   const activeAdvancedCount = useMemo(() => {
     let count = 0;
-    if (school !== ALL) count += 1;
+    if (school !== ALL_FILTER) count += 1;
     if (selectedTerm !== "ALL") count += 1;
     if (selectedLevel !== "ALL") count += 1;
     if (selectedDays.length > 0) count += 1;
@@ -219,7 +315,7 @@ export function ControlPanel({
 
   const resetAllFilters = () => {
     setQuery("");
-    setSchool(ALL);
+    setSchool(ALL_FILTER);
     onSelectTerm("ALL");
     onSelectLevel("ALL");
     setSelectedDays([]);
@@ -231,56 +327,37 @@ export function ControlPanel({
   const activeSlotConfig =
     TIME_SLOT_OPTIONS.find((t) => t.id === selectedTimeSlot) ?? TIME_SLOT_OPTIONS[0];
 
-  const filtered = useMemo(() => {
-    return courses.filter((c) => {
-      // 1. 关键词与学院
-      if (school !== ALL && c.school !== school) return false;
-      if (
-        keyword !== "" &&
-        !c.code.toLowerCase().includes(keyword) &&
-        !c.name.toLowerCase().includes(keyword)
-      ) {
-        return false;
-      }
-
-      // 2. 仅看能真正无冲突加入的课程（时间未知的课也会被过滤掉）
-      if (onlyAvailableNoConflict && fitMap.get(c.code)?.status !== "fit") {
-        return false;
-      }
-
-      // 3. 周几与上课时段精细筛选（只要该课存在任意班别在所选周几/时段上课即命中）
-      if (selectedDays.length > 0 || selectedTimeSlot !== "ALL") {
-        const hasMatchingSection = c.sections.some((sec) => {
-          const meetings = getMeetings(state, c, sec.id);
-          return meetings.some((m) => {
-            const matchDay = selectedDays.length === 0 || selectedDays.includes(m.day);
-            const matchSlot =
-              !activeSlotConfig ||
-              activeSlotConfig.id === "ALL" ||
-              (m.start < activeSlotConfig.endMin && m.end > activeSlotConfig.startMin);
-            return matchDay && matchSlot;
-          });
-        });
-        if (!hasMatchingSection) return false;
-      }
-
-      return true;
-    });
-  }, [
-    courses,
-    school,
-    keyword,
-    onlyAvailableNoConflict,
-    fitMap,
-    selectedDays,
-    selectedTimeSlot,
-    activeSlotConfig,
-    state,
-  ]);
-
   const hasAnyFilterActive = keyword !== "" || onlyAvailableNoConflict || activeAdvancedCount > 0;
-  // 没有任何检索条件时只展示引导，不渲染上千行课程。
+  // 没有任何检索条件时只展示引导，不渲染上千行课程，也不提前扫描全量课程冲突。
   const hasCriteria = hasAnyFilterActive;
+
+  const removeBtnRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const emptySelectedRef = useRef<HTMLDivElement>(null);
+  const pendingFocusCodeRef = useRef<string | "EMPTY" | null>(null);
+
+  useEffect(() => {
+    const target = pendingFocusCodeRef.current;
+    if (target === null) return;
+    pendingFocusCodeRef.current = null;
+    if (target === "EMPTY") {
+      emptySelectedRef.current?.focus();
+    } else {
+      removeBtnRefs.current.get(target)?.focus();
+    }
+  }, [state.selections]);
+
+  const handleRemoveCourse = (code: string) => {
+    const index = state.selections.findIndex((s) => s.code === code);
+    if (index !== -1) {
+      if (state.selections.length > 1) {
+        const nextIndex = index < state.selections.length - 1 ? index + 1 : index - 1;
+        pendingFocusCodeRef.current = state.selections[nextIndex]!.code;
+      } else {
+        pendingFocusCodeRef.current = "EMPTY";
+      }
+    }
+    onRemove(code);
+  };
 
   const [visibleLimit, setVisibleLimit] = useState(LIST_STEP);
   useEffect(() => {
@@ -295,6 +372,141 @@ export function ControlPanel({
     onlyAvailableNoConflict,
   ]);
 
+  // 先执行低开销的学院/关键词/星期/时段过滤，未输入任何条件时直接跳过。
+  // 利用预建的 searchIndex（预小写课号/课名 + 星期/时段位掩码）避免逐键字符串分配与冗余遍历。
+  const selectedDayMask = useMemo(() => {
+    let mask = 0;
+    for (const day of selectedDays) {
+      if (day >= 1 && day <= 6) mask |= 1 << day;
+    }
+    return mask;
+  }, [selectedDays]);
+
+  const preFiltered = useMemo(() => {
+    if (!hasCriteria) return EMPTY_COURSES;
+    const hasDayFilter = selectedDayMask !== 0;
+    const slotBit = activeSlotConfig?.bit ?? 0;
+    const hasSlotFilter = slotBit !== 0;
+    return courses.filter((c) => {
+      if (school !== ALL_FILTER && c.school !== school) return false;
+      const entry = searchIndex.get(c.code);
+      if (keyword !== "") {
+        const codeMatch = entry
+          ? entry.codeLower.includes(keyword)
+          : c.code.toLowerCase().includes(keyword);
+        if (!codeMatch) {
+          const nameMatch = entry
+            ? entry.nameLower.includes(keyword)
+            : c.name.toLowerCase().includes(keyword);
+          if (!nameMatch) return false;
+        }
+      }
+
+      if (hasDayFilter || hasSlotFilter) {
+        const hasOverrides = state.overrides[c.code] !== undefined;
+        if (entry && !hasOverrides && selectedTerm === "ALL") {
+          if (hasDayFilter && (entry.dayMask & selectedDayMask) === 0) return false;
+          if (hasSlotFilter && (entry.slotMask & slotBit) === 0) return false;
+          // 仅按星期或仅按时段筛选时，位掩码即为精确结果（O(1)）；同时启用两者时再校验同一时间段同时命中。
+          if (!hasDayFilter || !hasSlotFilter) return true;
+        }
+
+        const hasMatchingSection = sectionsForTerm(c, selectedTerm).some((sec) => {
+          const meetings = getEffectiveMeetings(c.code, sec, state.overrides).filter(
+            isUsableMeeting,
+          );
+          return meetings.some((m) => {
+            const matchDay =
+              !hasDayFilter || (m.day >= 1 && m.day <= 6 && (selectedDayMask & (1 << m.day)) !== 0);
+            const matchSlot =
+              !hasSlotFilter ||
+              !activeSlotConfig ||
+              (m.start < activeSlotConfig.endMin && m.end > activeSlotConfig.startMin);
+            return matchDay && matchSlot;
+          });
+        });
+        if (!hasMatchingSection) return false;
+      }
+
+      return true;
+    });
+  }, [
+    hasCriteria,
+    courses,
+    school,
+    keyword,
+    selectedDayMask,
+    activeSlotConfig,
+    selectedTerm,
+    searchIndex,
+    state.overrides,
+  ]);
+
+  const preferredTerm = selectedTerm === "ALL" ? undefined : selectedTerm;
+  const strictTerm = selectedTerm !== "ALL";
+
+  // 按需计算冲突状态：
+  // - 无筛选条件时 0 次计算；
+  // - 未开「仅看无冲突」时只算当前可见的最多 visibleLimit 行；
+  // - 开启「仅看无冲突」时只对通过前置筛选的候选课计算。
+  const { filtered, fitMap } = useMemo(() => {
+    if (!hasCriteria) {
+      return { filtered: EMPTY_COURSES, fitMap: EMPTY_FIT_MAP };
+    }
+    const map = new Map<string, CourseFitResult>();
+    if (onlyAvailableNoConflict) {
+      const fitting: Course[] = [];
+      for (const course of preFiltered) {
+        const result = evaluateCourseFit(
+          course,
+          state.overrides,
+          selectedCodes,
+          excludedBySelection,
+          effectiveOccupiedByDay,
+          preferredTerm,
+          searchIndex.get(course.code),
+          strictTerm,
+        );
+        if (result.status === "fit") {
+          map.set(course.code, result);
+          fitting.push(course);
+        }
+      }
+      return { filtered: fitting, fitMap: map };
+    }
+
+    const limit = Math.min(visibleLimit, preFiltered.length);
+    for (let i = 0; i < limit; i += 1) {
+      const course = preFiltered[i]!;
+      map.set(
+        course.code,
+        evaluateCourseFit(
+          course,
+          state.overrides,
+          selectedCodes,
+          excludedBySelection,
+          effectiveOccupiedByDay,
+          preferredTerm,
+          searchIndex.get(course.code),
+          strictTerm,
+        ),
+      );
+    }
+    return { filtered: preFiltered, fitMap: map };
+  }, [
+    hasCriteria,
+    onlyAvailableNoConflict,
+    preFiltered,
+    visibleLimit,
+    state.overrides,
+    selectedCodes,
+    excludedBySelection,
+    effectiveOccupiedByDay,
+    preferredTerm,
+    strictTerm,
+    searchIndex,
+  ]);
+
   return (
     <aside
       aria-label="选课控制面板"
@@ -303,7 +515,10 @@ export function ControlPanel({
       <section className="grid gap-2.5 rounded-xl border border-border bg-card p-3 shadow-sm">
         {/* 第一层：搜索框 */}
         <div className="relative">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Search
+            className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+            aria-hidden="true"
+          />
           <Input
             type="search"
             aria-label="搜索课程"
@@ -321,13 +536,14 @@ export function ControlPanel({
             aria-pressed={onlyAvailableNoConflict}
             onClick={() => setOnlyAvailableNoConflict((prev) => !prev)}
             className={cn(
-              "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
+              "inline-flex min-h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
+              FOCUS_RING,
               onlyAvailableNoConflict
-                ? "border-emerald-600 bg-emerald-600 text-white"
-                : "border-border bg-background text-foreground hover:bg-accent",
+                ? "border-primary bg-primary text-primary-foreground shadow-2xs"
+                : "border-input bg-background text-foreground hover:bg-accent",
             )}
           >
-            <CheckCircle2 className="size-3.5" />
+            <CheckCircle2 className="size-3.5" aria-hidden="true" />
             仅看无冲突可选课
           </button>
 
@@ -337,9 +553,12 @@ export function ControlPanel({
                 type="button"
                 onClick={resetAllFilters}
                 title="清空全部筛选"
-                className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+                className={cn(
+                  "inline-flex min-h-7 cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground",
+                  FOCUS_RING,
+                )}
               >
-                <RotateCcw className="size-3" />
+                <RotateCcw className="size-3" aria-hidden="true" />
                 重置
               </button>
             )}
@@ -348,13 +567,14 @@ export function ControlPanel({
               aria-expanded={showAdvancedFilters}
               onClick={() => setShowAdvancedFilters((prev) => !prev)}
               className={cn(
-                "inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors",
+                "inline-flex min-h-7 cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors",
+                FOCUS_RING,
                 showAdvancedFilters || activeAdvancedCount > 0
-                  ? "border-primary/40 bg-primary/10 text-primary"
-                  : "border-border bg-background text-muted-foreground hover:text-foreground",
+                  ? "border-primary bg-primary/10 text-primary"
+                  : "border-input bg-background text-muted-foreground hover:text-foreground",
               )}
             >
-              <SlidersHorizontal className="size-3.5" />
+              <SlidersHorizontal className="size-3.5" aria-hidden="true" />
               筛选
               {activeAdvancedCount > 0 && (
                 <span className="ml-0.5 rounded-full bg-primary px-1.5 py-0.2 text-[10px] font-semibold text-primary-foreground">
@@ -362,9 +582,9 @@ export function ControlPanel({
                 </span>
               )}
               {showAdvancedFilters ? (
-                <ChevronUp className="size-3.5" />
+                <ChevronUp className="size-3.5" aria-hidden="true" />
               ) : (
-                <ChevronDown className="size-3.5" />
+                <ChevronDown className="size-3.5" aria-hidden="true" />
               )}
             </button>
           </div>
@@ -374,14 +594,14 @@ export function ControlPanel({
         {!showAdvancedFilters && activeAdvancedCount > 0 && (
           <div className="flex flex-wrap items-center gap-1.5 rounded-lg bg-muted/50 px-2.5 py-1.5 text-[11px] text-muted-foreground">
             <span>已启用：</span>
-            {school !== ALL && (
+            {school !== ALL_FILTER && (
               <span className="rounded bg-background px-1.5 py-0.5 text-foreground shadow-2xs">
                 {school}
               </span>
             )}
             {selectedTerm !== "ALL" && (
               <span className="rounded bg-background px-1.5 py-0.5 text-foreground shadow-2xs">
-                {selectedTerm === "FALL" ? "秋季" : "春季"}
+                {formatTerm(selectedTerm)}
               </span>
             )}
             {selectedLevel !== "ALL" && (
@@ -391,9 +611,7 @@ export function ControlPanel({
             )}
             {selectedDays.length > 0 && (
               <span className="rounded bg-background px-1.5 py-0.5 text-foreground shadow-2xs">
-                {selectedDays
-                  .map((d) => DAY_OPTIONS.find((item) => item.value === d)?.label)
-                  .join("/")}
+                {selectedDays.map(dayLabel).join("/")}
               </span>
             )}
             {selectedTimeSlot !== "ALL" && activeSlotConfig && (
@@ -406,40 +624,45 @@ export function ControlPanel({
 
         {/* 第二层：渐进式展开的精细筛选抽屉 */}
         {showAdvancedFilters && (
-          <div className="grid gap-3 border-t border-border/70 pt-2.5">
+          <div
+            data-testid="advanced-filters"
+            className="grid gap-3 rounded-lg border border-border/70 bg-muted/30 p-2.5"
+          >
             {/* 周几筛选（支持多选） */}
             <div className="grid grid-cols-[2.75rem_minmax(0,1fr)] items-start gap-2">
-              <span className="pt-1 text-xs text-muted-foreground">周几</span>
+              <span className="pt-1 text-xs font-medium text-muted-foreground">周几</span>
               <div className="flex flex-wrap gap-1.5" role="group" aria-label="上课星期筛选">
                 <button
                   type="button"
                   aria-pressed={selectedDays.length === 0}
                   onClick={() => setSelectedDays([])}
                   className={cn(
-                    "cursor-pointer rounded-full border px-2.5 py-1 text-xs transition-colors",
+                    "min-h-7 cursor-pointer rounded-full border px-2.5 py-1 text-xs transition-colors",
+                    FOCUS_RING,
                     selectedDays.length === 0
-                      ? "border-primary bg-primary text-primary-foreground"
-                      : "border-border bg-background hover:bg-accent",
+                      ? "border-primary bg-primary font-medium text-primary-foreground shadow-2xs"
+                      : "border-input bg-background text-foreground hover:bg-accent",
                   )}
                 >
                   不限
                 </button>
-                {DAY_OPTIONS.map((day) => {
-                  const active = selectedDays.includes(day.value);
+                {DAYS.map((day) => {
+                  const active = selectedDays.includes(day);
                   return (
                     <button
-                      key={day.value}
+                      key={day}
                       type="button"
                       aria-pressed={active}
-                      onClick={() => toggleDay(day.value)}
+                      onClick={() => toggleDay(day)}
                       className={cn(
-                        "cursor-pointer rounded-full border px-2.5 py-1 text-xs transition-colors",
+                        "min-h-7 cursor-pointer rounded-full border px-2.5 py-1 text-xs transition-colors",
+                        FOCUS_RING,
                         active
-                          ? "border-primary bg-primary text-primary-foreground"
-                          : "border-border bg-background hover:bg-accent",
+                          ? "border-primary bg-primary font-medium text-primary-foreground shadow-2xs"
+                          : "border-input bg-background text-foreground hover:bg-accent",
                       )}
                     >
-                      {day.label}
+                      {dayLabel(day)}
                     </button>
                   );
                 })}
@@ -448,7 +671,7 @@ export function ControlPanel({
 
             {/* 上课时段筛选 */}
             <div className="grid grid-cols-[2.75rem_minmax(0,1fr)] items-start gap-2">
-              <span className="pt-1 text-xs text-muted-foreground">时段</span>
+              <span className="pt-1 text-xs font-medium text-muted-foreground">时段</span>
               <div className="flex flex-wrap gap-1.5" role="group" aria-label="上课时段筛选">
                 {TIME_SLOT_OPTIONS.map((slot) => {
                   const active = selectedTimeSlot === slot.id;
@@ -459,18 +682,19 @@ export function ControlPanel({
                       aria-pressed={active}
                       onClick={() => setSelectedTimeSlot(slot.id)}
                       className={cn(
-                        "cursor-pointer rounded-full border px-2.5 py-1 text-xs transition-colors",
+                        "min-h-7 cursor-pointer rounded-full border px-2.5 py-1 text-xs transition-colors",
+                        FOCUS_RING,
                         active
-                          ? "border-primary bg-primary text-primary-foreground"
-                          : "border-border bg-background hover:bg-accent",
+                          ? "border-primary bg-primary font-medium text-primary-foreground shadow-2xs"
+                          : "border-input bg-background text-foreground hover:bg-accent",
                       )}
                     >
                       {slot.label}
                       {slot.hint ? (
                         <span
                           className={cn(
-                            "ml-1 text-[10px]",
-                            active ? "text-primary-foreground/85" : "text-muted-foreground",
+                            "ml-1 text-[10px] tabular-nums",
+                            active ? "text-primary-foreground" : "text-muted-foreground",
                           )}
                         >
                           {slot.hint}
@@ -489,11 +713,8 @@ export function ControlPanel({
               options={TERM_OPTIONS}
               value={selectedTerm}
               onChange={onSelectTerm}
+              description="周历只画该学期的班别；课程列表也按开课学期过滤，加入时会优先选该学期的班别。"
             />
-
-            <p className="col-start-2 text-[11px] text-muted-foreground">
-              周历只画该学期的班别；课程列表也按开课学期过滤，加入时会优先选该学期的班别。
-            </p>
 
             <Chips
               label="层次"
@@ -501,6 +722,24 @@ export function ControlPanel({
               value={selectedLevel}
               onChange={onSelectLevel}
             />
+
+            <div className="flex items-center justify-between gap-2 border-t border-border/60 pt-2 text-[11px] text-muted-foreground">
+              <span className="tabular-nums">
+                当前匹配{" "}
+                <strong className="font-semibold text-foreground">{filtered.length}</strong> /{" "}
+                {courses.length} 门课程
+              </span>
+              {hasAnyFilterActive && (
+                <button
+                  type="button"
+                  onClick={resetAllFilters}
+                  className="inline-flex cursor-pointer items-center gap-1 font-medium text-primary hover:underline"
+                >
+                  <RotateCcw className="size-3" />
+                  清空筛选
+                </button>
+              )}
+            </div>
           </div>
         )}
       </section>
@@ -517,25 +756,48 @@ export function ControlPanel({
             <button
               type="button"
               onClick={onOpenMobileCalendar}
-              className="inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-primary hover:underline lg:hidden"
+              className={cn(
+                "inline-flex min-h-7 cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-primary hover:bg-accent/60 hover:underline lg:hidden",
+                FOCUS_RING,
+              )}
             >
-              <CalendarDays className="size-3.5" />
+              <CalendarDays className="size-3.5" aria-hidden="true" />
               查看课表
             </button>
           )}
         </div>
         {state.selections.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-border bg-card/60 p-4 text-sm text-muted-foreground">
-            <p>还没有选课。从下方列表加入课程，或先看一份示例。</p>
-            <Button variant="outline" size="sm" className="mt-3" onClick={onLoadExample}>
-              <Sparkles />
-              载入示例课表
-            </Button>
+          <div
+            ref={emptySelectedRef}
+            tabIndex={-1}
+            data-testid="empty-selected-courses"
+            className="rounded-lg border border-dashed border-border bg-card/60 p-4 text-sm text-muted-foreground focus:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {catalogLoading && hasPendingSharedLink ? (
+              <p className="flex items-center gap-2">
+                <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                正在加载分享的课表…
+              </p>
+            ) : (
+              <>
+                <p>还没有选课。从下方列表加入课程，或先看一份示例。</p>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="mt-3"
+                  disabled={catalogLoading || Boolean(catalogError)}
+                  onClick={onLoadExample}
+                >
+                  <Sparkles aria-hidden="true" />
+                  {catalogLoading ? "正在加载课程目录…" : "载入示例课表"}
+                </Button>
+              </>
+            )}
           </div>
         ) : (
           <ul className="grid gap-2">
             {state.selections.map((selection) => {
-              const course = allCourses.find((c) => c.code === selection.code);
+              const course = courseIndex.get(selection.code);
               if (!course) return null;
               return (
                 <SelectedCourseCard
@@ -543,13 +805,21 @@ export function ControlPanel({
                   course={course}
                   selection={selection}
                   state={state}
+                  selectedTerm={selectedTerm}
                   hasConflict={conflictCodes.has(course.code)}
                   hasExclusion={exclusionCodes.has(course.code)}
                   onPick={(type, sectionId) => onPick(course.code, type, sectionId)}
                   onColors={(colors) => onColors(course.code, colors)}
                   onMeetings={(sectionId, meetings) => onMeetings(course.code, sectionId, meetings)}
                   onResetMeetings={(sectionId) => onResetMeetings(course.code, sectionId)}
-                  onRemove={() => onRemove(course.code)}
+                  onRemove={() => handleRemoveCourse(course.code)}
+                  removeButtonRef={(node) => {
+                    if (node) {
+                      removeBtnRefs.current.set(course.code, node);
+                    } else {
+                      removeBtnRefs.current.delete(course.code);
+                    }
+                  }}
                 />
               );
             })}
@@ -558,15 +828,56 @@ export function ControlPanel({
       </section>
 
       <section aria-labelledby="available-heading" className="grid gap-2">
+        <p
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+          data-testid="filter-live-region"
+          className="sr-only"
+        >
+          {hasCriteria
+            ? filtered.length === 0
+              ? "没有符合当前筛选条件的课程"
+              : `已筛选出 ${filtered.length} 门课程，共 ${courses.length} 门`
+            : ""}
+        </p>
         <h2 id="available-heading" className="font-display text-base font-semibold">
           可选课程
-          {hasCriteria && (
+          {!catalogLoading && !catalogError && hasCriteria && (
             <span className="ml-2 text-sm font-normal text-muted-foreground">
               {filtered.length} / {courses.length} 门
             </span>
           )}
         </h2>
-        {!hasCriteria ? (
+        {catalogLoading ? (
+          <div
+            role="status"
+            aria-busy="true"
+            aria-label="正在加载课程目录"
+            className="grid gap-3 rounded-lg border border-dashed border-border bg-card/60 p-4 text-sm text-muted-foreground"
+          >
+            <div className="flex items-center gap-2">
+              <Loader2 className="size-4 animate-spin" />
+              <span>正在加载课程目录…</span>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <span className="h-6 w-16 animate-pulse rounded-full bg-muted" />
+              <span className="h-6 w-14 animate-pulse rounded-full bg-muted" />
+              <span className="h-6 w-18 animate-pulse rounded-full bg-muted" />
+              <span className="h-6 w-15 animate-pulse rounded-full bg-muted" />
+            </div>
+            <div className="h-3 w-24 animate-pulse rounded bg-muted/70" />
+          </div>
+        ) : catalogError ? (
+          <div className="rounded-lg border border-dashed border-destructive/40 bg-card/60 p-4 text-sm text-muted-foreground">
+            <p>课程目录加载失败：{catalogError}</p>
+            {onRetryCatalog && (
+              <Button variant="outline" size="sm" className="mt-2.5" onClick={onRetryCatalog}>
+                重试加载
+              </Button>
+            )}
+          </div>
+        ) : !hasCriteria ? (
           <div className="rounded-lg border border-dashed border-border bg-card/60 p-4 text-sm text-muted-foreground">
             <p>输入课号或课名开始，也可以先挑一个学院。</p>
             <div className="mt-3 flex flex-wrap gap-2">
@@ -575,7 +886,10 @@ export function ControlPanel({
                   key={name}
                   type="button"
                   onClick={() => setSchool(name)}
-                  className="cursor-pointer rounded-full border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+                  className={cn(
+                    "min-h-7 cursor-pointer rounded-full border border-input bg-background px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-accent",
+                    FOCUS_RING,
+                  )}
                 >
                   {name}
                   <span className="ml-1 text-muted-foreground">{count}</span>
@@ -600,16 +914,27 @@ export function ControlPanel({
                 const selected = selectedCodes.has(course.code);
                 const fit = fitMap.get(course.code);
                 const fitStatus = fit?.status ?? "fit";
-                // 摘要显示点「加入」后真正会用的班别；没有可用班别时退回到第一个有时间段的班别。
+                const entry = searchIndex.get(course.code);
+                // 摘要显示点「加入」后真正会用的班别；没有可用班别时仅在当前学期班别内退回，绝不混入另一学期时间。
+                const termSections = sectionsForTerm(course, selectedTerm);
                 const lecture =
-                  course.sections.find((s) => s.id === fit?.picks?.LEC) ??
-                  course.sections.find(
-                    (s) => s.type === "LEC" && s.meetings.some((m) => m.start < m.end),
+                  (fit?.picks?.LEC
+                    ? termSections.find((s) => s.id === fit.picks?.LEC)
+                    : undefined) ??
+                  (selectedTerm === "ALL" ? entry?.defaultLecture : undefined) ??
+                  termSections.find(
+                    (s) =>
+                      s.type === "LEC" &&
+                      getEffectiveMeetings(course.code, s, state.overrides).some(isUsableMeeting),
                   ) ??
-                  course.sections.find((s) => s.type === "LEC");
+                  termSections.find((s) =>
+                    getEffectiveMeetings(course.code, s, state.overrides).some(isUsableMeeting),
+                  ) ??
+                  termSections.find((s) => s.type === "LEC") ??
+                  termSections[0];
                 const lectureMeetings = lecture
-                  ? getMeetings(state, course, lecture.id).filter(
-                      (meeting) => meeting.start < meeting.end,
+                  ? getEffectiveMeetings(course.code, lecture, state.overrides).filter(
+                      isUsableMeeting,
                     )
                   : [];
                 return (
@@ -629,10 +954,10 @@ export function ControlPanel({
                             className={cn(
                               "rounded px-1.5 py-0.5 text-[10px] font-medium",
                               fitStatus === "fit"
-                                ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                                ? "bg-primary/10 text-primary"
                                 : fitStatus === "no-time"
                                   ? "bg-muted text-muted-foreground"
-                                  : "bg-amber-500/10 text-amber-700 dark:text-amber-400",
+                                  : "bg-caution-soft text-caution-foreground",
                             )}
                           >
                             {fitStatus === "fit"
@@ -665,7 +990,7 @@ export function ControlPanel({
                         "已选"
                       ) : (
                         <>
-                          <Plus />
+                          <Plus aria-hidden="true" />
                           加入
                         </>
                       )}
