@@ -109,12 +109,10 @@ describe("study scheme picker", () => {
   it("only offers plans that carry real course data", () => {
     render(<DegreeProgressPanel plannedCourseCodes={[]} />);
     const [major, minor] = screen.getAllByRole("combobox") as HTMLSelectElement[];
-    expect(major!.options.length).toBe(
-      MAJOR_PLANS.filter((plan) => plan.placeholder !== true).length,
-    );
-    expect(minor!.options.length).toBe(
-      MINOR_PLANS.filter((plan) => plan.placeholder !== true).length,
-    );
-    expect(major!.options.length).toBeLessThan(MAJOR_PLANS.length);
+    expect(MAJOR_PLANS.every((plan) => plan.placeholder !== true)).toBe(true);
+    expect(MINOR_PLANS.every((plan) => plan.placeholder !== true)).toBe(true);
+    expect(major!.options.length).toBe(MAJOR_PLANS.length);
+    expect(minor!.options.length).toBe(MINOR_PLANS.length);
+    expect(major!.options.length).toBeGreaterThan(0);
   });
 });

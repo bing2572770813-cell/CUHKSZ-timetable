@@ -2,8 +2,10 @@ import { safeJsonParse, sanitizePlainText } from "../security";
 import { isHexColor, presetAt } from "./palette";
 import {
   CUSTOM_SECTION_ID,
+  isCourseMap,
   SECTION_TYPES,
   type Course,
+  type CourseLookup,
   type Meeting,
   type Overrides,
   type PlanState,
@@ -40,14 +42,12 @@ const LEGACY_SELECTION_SEPARATOR = "_";
  * starts with a known course code, which legacy (synthetic "L1"/"T2" ids) always does and a
  * modern single-course chunk never does.
  */
-function splitSelections(raw: string, courses: readonly Course[]): string[] {
+function splitSelections(raw: string, byCode: ReadonlyMap<string, Course>): string[] {
   if (raw === "") return [];
   if (raw.includes(SELECTION_SEPARATOR)) return raw.split(SELECTION_SEPARATOR);
   if (!raw.includes(LEGACY_SELECTION_SEPARATOR)) return [raw];
   const legacy = raw.split(LEGACY_SELECTION_SEPARATOR);
-  const looksLegacy = legacy.every((chunk) =>
-    courses.some((course) => course.code === chunk.split("-")[0]),
-  );
+  const looksLegacy = legacy.every((chunk) => byCode.has(chunk.split("-")[0] ?? ""));
   return looksLegacy ? legacy : [raw];
 }
 
@@ -149,15 +149,20 @@ function parseOverrides(value: string | undefined, selected: Course[]): Override
 }
 
 /** Rebuilds the timetable from a link; unknown courses, sections and broken values are dropped. */
-export function decodeState(search: PlanSearch, courses: readonly Course[]): PlanState {
+export function decodeState(search: PlanSearch, courses: CourseLookup): PlanState {
   const state: PlanState = { selections: [], overrides: {} };
   const selected: Course[] = [];
+  const selectedSet = new Set<string>();
   const raw = typeof search.s === "string" ? search.s.slice(0, MAX_S_PARAM_LENGTH) : "";
-  const chunks = splitSelections(raw, courses).slice(0, MAX_SELECTIONS);
+  if (raw === "") return state;
+  const byCode: ReadonlyMap<string, Course> = isCourseMap(courses)
+    ? courses
+    : new Map(courses.map((course) => [course.code, course]));
+  const chunks = splitSelections(raw, byCode).slice(0, MAX_SELECTIONS);
   for (const chunk of chunks) {
     const [code, sectionPart, bgPart, fgPart] = chunk.split("-");
-    const course = courses.find((c) => c.code === code);
-    if (!course || selected.includes(course)) continue;
+    const course = code ? byCode.get(code) : undefined;
+    if (!course || selectedSet.has(course.code)) continue;
     const ids = (sectionPart ?? "").split(".");
     const picks: Partial<Record<SectionType, string>> = {};
     for (const type of SECTION_TYPES) {
@@ -169,6 +174,7 @@ export function decodeState(search: PlanSearch, courses: readonly Course[]): Pla
     const bg = `#${bgPart ?? ""}`.toLowerCase();
     const fg = `#${fgPart ?? ""}`.toLowerCase();
     selected.push(course);
+    selectedSet.add(course.code);
     state.selections.push({
       code: course.code,
       picks,
