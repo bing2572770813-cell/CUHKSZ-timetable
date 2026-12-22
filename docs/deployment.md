@@ -41,10 +41,10 @@ You can also use `bun install && bun run build` followed by `npx wrangler --cwd 
 
 ## Local Pre-Commit Guardrails
 
-The repository includes a lightweight Git pre-commit hook at `.githooks/pre-commit` that checks staged files with Prettier and ESLint (`--max-warnings=0`) before each commit.
+The repository uses Husky (`.husky/pre-commit`) and `lint-staged` to check staged files with Prettier (`prettier --check --ignore-unknown`) and ESLint (`eslint --max-warnings=0 --no-warn-ignored`) before each commit.
 
-- Running `npm install` automatically configures `core.hooksPath` via the `prepare` script.
-- To enable it manually at any time:
+- Running `npm install` automatically installs the Husky Git hooks via the `prepare` script.
+- To install or re-enable the hooks manually at any time:
 
 ```bash
 npm run prepare
