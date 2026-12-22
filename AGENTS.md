@@ -37,3 +37,19 @@ use the editor.
 - The timetable is read from the URL query once on load, kept in React state in `src/routes/index.tsx`, and mirrored back to the URL with a debounced `replace` navigation. Why: inputs stay responsive and history is not flooded.
 - Anything that must survive a shared link goes through `encodeState`/`decodeState` in `src/lib/schedule/url-state.ts`; decoding drops unknown or invalid values instead of throwing. Why: old or hand-edited links must still open.
 - Course block colors are user data (hex, applied with inline styles); every other color uses the tokens in `src/styles.css`. Why: users pick block colors freely.
+
+## Local verification
+
+Before pushing or opening a pull request, run the exact verification commands that `.github/workflows/ci.yml` executes in CI:
+
+```bash
+npm run lint
+npm run typecheck
+npm run format:check
+npm test
+npm run build
+```
+
+## Branch protection
+
+In **GitHub Repository Settings → Branches** (or **Rules → Rulesets**), protect `main` by requiring pull requests and requiring the `ci-status` status check to pass before merging. The `ci-status` job aggregates `lint`, `typecheck`, `format`, `test`, and `build` into a single stable required check.

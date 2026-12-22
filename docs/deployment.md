@@ -6,10 +6,19 @@ This project uses **TanStack Start** with **Nitro** (`cloudflare-module` preset)
 
 | Workflow   | File                           | Triggers                                     | What it runs                                                                                                  |
 | ---------- | ------------------------------ | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| **CI**     | `.github/workflows/ci.yml`     | `push` to `main`, `pull_request`             | `format:check`, `lint`, `typecheck`, `test`, `build`                                                          |
+| **CI**     | `.github/workflows/ci.yml`     | `pull_request` to `main`, `push` to `main`   | Parallel jobs (`lint`, `typecheck`, `format`, `test`, `build`) plus `ci-status` aggregator check              |
 | **Deploy** | `.github/workflows/deploy.yml` | `push` to `main`, manual `workflow_dispatch` | Runs all CI checks + build (`verify` job), then deploys `.output/server` to Cloudflare Workers (`deploy` job) |
 
 The `deploy` job depends on `verify`, so deployments are always gated on formatting, linting, typechecking, unit/component tests, and a clean production build.
+
+### Recommended Branch Protection (`main`)
+
+In **GitHub Repository Settings → Branches** (or **Rules → Rulesets**), enable branch protection for `main` with:
+
+- **Require a pull request before merging**
+- **Require status checks to pass before merging** → add **`ci-status`**
+
+Because `ci-status` aggregates all five parallel CI jobs (`lint`, `typecheck`, `format`, `test`, `build`) with `if: always()`, branch protection only needs to track one stable required check while pull requests still surface individual job failures immediately.
 
 ## Required GitHub Repository Secrets
 
