@@ -1,3 +1,4 @@
+import { safeJsonParse, sanitizePlainText } from "../security";
 import { isHexColor, presetAt } from "./palette";
 import {
   CUSTOM_SECTION_ID,
@@ -23,6 +24,10 @@ export interface PlanSearch {
 
 const MAX_MEETINGS = 12;
 const MAX_LOCATION = 40;
+const MAX_SELECTIONS = 60;
+const MAX_S_PARAM_LENGTH = 4096;
+const MAX_O_PARAM_LENGTH = 16384;
+const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
 
 /** Separates selections in `s`; "~" survives URLs untouched and occurs in no code or section id. */
 const SELECTION_SEPARATOR = "~";
@@ -54,10 +59,17 @@ function toBase64Url(text: string): string {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-function fromBase64Url(value: string): string {
-  const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
-  const binary = atob(base64 + "=".repeat((4 - (base64.length % 4)) % 4));
-  return new TextDecoder().decode(Uint8Array.from(binary, (char) => char.charCodeAt(0)));
+function fromBase64Url(value: string): string | null {
+  if (value.length === 0 || value.length > MAX_O_PARAM_LENGTH || !BASE64URL_RE.test(value)) {
+    return null;
+  }
+  try {
+    const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
+    const binary = atob(base64 + "=".repeat((4 - (base64.length % 4)) % 4));
+    return new TextDecoder().decode(Uint8Array.from(binary, (char) => char.charCodeAt(0)));
+  } catch {
+    return null;
+  }
 }
 
 export function encodeState(state: PlanState): PlanSearch {
@@ -106,7 +118,7 @@ function parseMeetings(raw: unknown): Meeting[] | null {
       day,
       start,
       end,
-      location: typeof location === "string" ? location.slice(0, MAX_LOCATION) : "",
+      location: typeof location === "string" ? sanitizePlainText(location, MAX_LOCATION) : "",
     });
   }
   return meetings;
@@ -114,18 +126,16 @@ function parseMeetings(raw: unknown): Meeting[] | null {
 
 function parseOverrides(value: string | undefined, selected: Course[]): Overrides {
   if (!value) return {};
-  let raw: unknown;
-  try {
-    raw = JSON.parse(fromBase64Url(value));
-  } catch {
-    return {};
-  }
-  if (typeof raw !== "object" || raw === null) return {};
+  const decoded = fromBase64Url(value);
+  if (!decoded) return {};
+  const raw = safeJsonParse<unknown>(decoded, { maxBytes: MAX_O_PARAM_LENGTH });
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return {};
   const data = raw as Record<string, unknown>;
   const overrides: Overrides = {};
   for (const course of selected) {
+    if (!Object.prototype.hasOwnProperty.call(data, course.code)) continue;
     const perCourse = data[course.code];
-    if (typeof perCourse !== "object" || perCourse === null) continue;
+    if (typeof perCourse !== "object" || perCourse === null || Array.isArray(perCourse)) continue;
     const result: Record<string, Meeting[]> = {};
     for (const [sectionId, rawMeetings] of Object.entries(perCourse as Record<string, unknown>)) {
       const known =
@@ -142,8 +152,8 @@ function parseOverrides(value: string | undefined, selected: Course[]): Override
 export function decodeState(search: PlanSearch, courses: readonly Course[]): PlanState {
   const state: PlanState = { selections: [], overrides: {} };
   const selected: Course[] = [];
-  const raw = search.s ?? "";
-  const chunks = splitSelections(raw, courses);
+  const raw = typeof search.s === "string" ? search.s.slice(0, MAX_S_PARAM_LENGTH) : "";
+  const chunks = splitSelections(raw, courses).slice(0, MAX_SELECTIONS);
   for (const chunk of chunks) {
     const [code, sectionPart, bgPart, fgPart] = chunk.split("-");
     const course = courses.find((c) => c.code === code);

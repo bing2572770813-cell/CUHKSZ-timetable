@@ -4,6 +4,7 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { PanelLeft } from "lucide-react";
 
 import { useIsMobile } from "@/hooks/use-mobile";
+import { buildSafeCookieHeader } from "@/lib/security";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -83,7 +84,12 @@ const SidebarProvider = React.forwardRef<
         }
 
         // This sets the cookie to keep the sidebar state.
-        document.cookie = `${SIDEBAR_COOKIE_NAME}=${openState}; path=/; max-age=${SIDEBAR_COOKIE_MAX_AGE}`;
+        document.cookie = buildSafeCookieHeader(SIDEBAR_COOKIE_NAME, String(openState), {
+          path: "/",
+          maxAge: SIDEBAR_COOKIE_MAX_AGE,
+          sameSite: "Lax",
+          secure: typeof window !== "undefined" && window.location.protocol === "https:",
+        });
       },
       [setOpenProp, open],
     );

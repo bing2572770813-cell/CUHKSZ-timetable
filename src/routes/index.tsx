@@ -25,6 +25,7 @@ import {
 } from "@/lib/schedule/state";
 import type { PlanState } from "@/lib/schedule/types";
 import { decodeState, encodeState, type PlanSearch } from "@/lib/schedule/url-state";
+import { sanitizeSearchParam } from "@/lib/security";
 import { cn } from "@/lib/utils";
 
 const CREDIT = "2026 AI Vibe Coding 大赛";
@@ -37,10 +38,10 @@ type MainView = "schedule" | "progress" | "split";
 export const Route = createFileRoute("/")({
   validateSearch: (search: Record<string, unknown>): PlanSearch => {
     const result: PlanSearch = {};
-    const s = search["s"];
-    const o = search["o"];
-    if (typeof s === "string" && s !== "") result.s = s;
-    if (typeof o === "string" && o !== "") result.o = o;
+    const s = sanitizeSearchParam(search["s"], { maxLength: 4096 });
+    const o = sanitizeSearchParam(search["o"], { maxLength: 16384, pattern: /^[A-Za-z0-9_-]+$/ });
+    if (s !== undefined) result.s = s;
+    if (o !== undefined) result.o = o;
     return result;
   },
   head: () => ({
