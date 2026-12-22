@@ -1,4 +1,4 @@
-import type { Block, Course } from "./types";
+import { isCourseMap, type Block, type Course, type CourseLookup } from "./types";
 
 interface TimeSpan {
   day: number;
@@ -42,9 +42,11 @@ export interface ExclusionPair {
 }
 
 /** Pairs of selected courses where either one lists the other as an exclusion. */
-export function findExclusions(codes: string[], courses: readonly Course[]): ExclusionPair[] {
-  const excludes = (from: string, to: string) =>
-    courses.find((c) => c.code === from)?.exclusions.includes(to) ?? false;
+export function findExclusions(codes: string[], courses: CourseLookup): ExclusionPair[] {
+  const byCode: ReadonlyMap<string, Course> = isCourseMap(courses)
+    ? courses
+    : new Map(courses.map((course) => [course.code, course]));
+  const excludes = (from: string, to: string) => byCode.get(from)?.exclusions.includes(to) ?? false;
   const pairs: ExclusionPair[] = [];
   codes.forEach((a, i) => {
     for (const b of codes.slice(i + 1)) {

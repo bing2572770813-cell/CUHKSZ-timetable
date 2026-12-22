@@ -1,13 +1,27 @@
 import { describe, expect, it } from "vitest";
 
+import {
+  buildCourseIndex,
+  getLoadedCourseCatalog,
+  loadCourseCatalog,
+  resetCourseCatalogCache,
+} from "@/lib/schedule/catalog";
 import { findConflicts, findExclusions, layoutBlocks, overlaps } from "@/lib/schedule/conflicts";
 import { COURSES } from "@/lib/schedule/courses";
 import { PRESETS } from "@/lib/schedule/palette";
 import {
   addCourse,
   blocksForTerm,
+  buildExclusionIndex,
+  courseHasBlocks,
   EMPTY_STATE,
+  evaluateCourseFit,
+  fittingPicks,
+  getExcludedCodes,
+  groupMeetingsByDay,
   resolveBlocks,
+  resolveOccupiedByDayFromSignature,
+  scheduleSignature,
   setColors,
   setMeetings,
   setPick,
@@ -272,5 +286,130 @@ describe("resolved blocks", () => {
     expect(blocksForTerm(blocks, "FALL").map((block) => block.key)).toEqual(["fall", "custom"]);
     expect(blocksForTerm(blocks, "SPRING").map((block) => block.key)).toEqual(["spring", "custom"]);
     expect(blocksForTerm(blocks, "ALL")).toHaveLength(3);
+  });
+});
+
+describe("lazy catalog loader & indexed lookups", () => {
+  it("loads and caches the course catalog with an O(1) byCode index", async () => {
+    resetCourseCatalogCache();
+    expect(getLoadedCourseCatalog()).toBeNull();
+
+    const first = await loadCourseCatalog();
+    const second = await loadCourseCatalog();
+
+    expect(first).toBe(second);
+    expect(getLoadedCourseCatalog()).toBe(first);
+    expect(first.courses.length).toBe(COURSES.length);
+    expect(first.byCode.get("STA2001")?.code).toBe("STA2001");
+  });
+
+  it("supports Map lookups in resolveBlocks, findExclusions, and decodeState", () => {
+    const byCode = buildCourseIndex(FIXTURES);
+    const state = addCourse(addCourse(EMPTY_STATE, ALPHA), BETA);
+
+    expect(resolveBlocks(state, byCode)).toEqual(resolveBlocks(state, FIXTURES));
+    expect(decodeState(encodeState(state), byCode)).toEqual(state);
+
+    const oneWay = buildCourseIndex([
+      { ...ALPHA, exclusions: [] },
+      { ...BETA, exclusions: ["ALPHA1000"] },
+    ]);
+    expect(findExclusions(["ALPHA1000", "BETA2000"], oneWay)).toEqual([
+      { a: "ALPHA1000", b: "BETA2000" },
+    ]);
+  });
+
+  it("stores precomputed finite numeric times on every catalog meeting", () => {
+    for (const c of COURSES) {
+      for (const sec of c.sections) {
+        for (const meeting of sec.meetings) {
+          expect(Number.isFinite(meeting.start)).toBe(true);
+          expect(Number.isFinite(meeting.end)).toBe(true);
+        }
+      }
+    }
+  });
+});
+
+describe("optimized fit checking & color-change invariance", () => {
+  it("builds a symmetric exclusion index for O(selected) lookups", () => {
+    const index = buildExclusionIndex([
+      { ...ALPHA, exclusions: ["BETA2000"] },
+      { ...BETA, exclusions: [] },
+    ]);
+    expect(getExcludedCodes(["ALPHA1000"], index)).toEqual(new Set(["BETA2000"]));
+    expect(getExcludedCodes(["BETA2000"], index)).toEqual(new Set(["ALPHA1000"]));
+    expect(getExcludedCodes([], index).size).toBe(0);
+  });
+
+  it("evaluates selected, excluded, no-time, clash, and fit statuses accurately", () => {
+    const occupied = groupMeetingsByDay([{ day: 1, start: 540, end: 620, location: "LT-1" }]);
+    const noTimeCourse: Course = {
+      ...BETA,
+      code: "NOTIME1000",
+      sections: [{ ...section("FALL_L01", "LEC", 1), meetings: [] }],
+    };
+    const clashCourse: Course = {
+      ...BETA,
+      code: "CLASH1000",
+      sections: [section("FALL_L01", "LEC", 1, 560)],
+    };
+
+    expect(evaluateCourseFit(ALPHA, {}, new Set(["ALPHA1000"]), new Set(), occupied)).toEqual({
+      status: "selected",
+      picks: null,
+    });
+
+    expect(evaluateCourseFit(ALPHA, {}, new Set(), new Set(["ALPHA1000"]), occupied)).toEqual({
+      status: "excluded",
+      picks: null,
+    });
+
+    expect(evaluateCourseFit(noTimeCourse, {}, new Set(), new Set(), occupied)).toEqual({
+      status: "no-time",
+      picks: null,
+    });
+
+    expect(evaluateCourseFit(clashCourse, {}, new Set(), new Set(), occupied)).toEqual({
+      status: "clash",
+      picks: null,
+    });
+
+    // ALPHA has FALL_L01 at day 1 540..620 (clashes) and FALL_L03 at day 1 700..780 (fits).
+    const fit = evaluateCourseFit(ALPHA, {}, new Set(), new Set(), occupied);
+    expect(fit).toEqual({ status: "fit", picks: { LEC: "FALL_L03", TUT: "FALL_T01" } });
+  });
+
+  it("keeps scheduleSignature and occupied intervals invariant across color changes", () => {
+    const base = addCourse(EMPTY_STATE, ALPHA);
+    const recolored = setColors(base, "ALPHA1000", { bg: "#123456", fg: "#ffffff" });
+
+    expect(scheduleSignature(recolored.selections)).toBe(scheduleSignature(base.selections));
+
+    const byCode = buildCourseIndex(FIXTURES);
+    const occA = resolveOccupiedByDayFromSignature(
+      scheduleSignature(base.selections),
+      base.overrides,
+      byCode,
+      "ALL",
+    );
+    const occB = resolveOccupiedByDayFromSignature(
+      scheduleSignature(recolored.selections),
+      recolored.overrides,
+      byCode,
+      "ALL",
+    );
+    expect(occB).toEqual(occA);
+    expect(fittingPicks(recolored.overrides, BETA, occB)).toEqual({ LEC: "FALL_L02" });
+  });
+
+  it("detects whether a single selected course has drawable blocks", () => {
+    const noTime: Course = {
+      ...BETA,
+      code: "EMPTY1000",
+      sections: [{ ...section("FALL_L01", "LEC", 1), meetings: [] }],
+    };
+    expect(courseHasBlocks(addCourse(EMPTY_STATE, ALPHA), ALPHA)).toBe(true);
+    expect(courseHasBlocks(addCourse(EMPTY_STATE, noTime), noTime)).toBe(false);
   });
 });

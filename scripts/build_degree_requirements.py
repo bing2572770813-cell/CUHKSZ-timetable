@@ -64,6 +64,9 @@ def main() -> None:
 
   for idx, pdf_path in enumerate(pdf_files, start=1):
     item = build_skeleton(pdf_path, idx)
+    # 跳过只有占位课程的骨架方案，避免把未录入课程的死数据打进前端包。
+    if item.get("placeholder"):
+      continue
     if item["type"] == "minor":
       minors.append(item)
     else:

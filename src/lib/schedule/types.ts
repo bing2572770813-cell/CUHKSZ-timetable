@@ -40,6 +40,12 @@ export interface Course {
   sections: Section[];
 }
 
+export type CourseLookup = readonly Course[] | ReadonlyMap<string, Course>;
+
+export function isCourseMap(courses: CourseLookup): courses is ReadonlyMap<string, Course> {
+  return courses instanceof Map;
+}
+
 export interface Selection {
   code: string;
   picks: Partial<Record<SectionType, string>>;

@@ -1,31 +1,56 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { CalendarDays, Columns2, GraduationCap, ListChecks } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { CalendarDays, Columns2, GraduationCap, ListChecks, Loader2 } from "lucide-react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
-import { DegreeProgressPanel } from "@/components/DegreeProgressPanel";
 import { ConflictBanner } from "@/components/schedule/ConflictBanner";
 import { ControlPanel } from "@/components/schedule/ControlPanel";
 import { ShareButton } from "@/components/schedule/ShareButton";
 import { WeekCalendar } from "@/components/schedule/WeekCalendar";
 import { Button } from "@/components/ui/button";
+import {
+  EXAMPLE_CODES,
+  getLoadedCourseCatalog,
+  loadCourseCatalog,
+  type CourseCatalog,
+} from "@/lib/schedule/catalog";
 import { findConflicts, findExclusions, layoutBlocks } from "@/lib/schedule/conflicts";
-import { COURSES, EXAMPLE_CODES } from "@/lib/schedule/courses";
 import {
   addCourse,
   blocksForTerm,
+  courseHasBlocks,
   EMPTY_STATE,
+  extractOccupiedMeetings,
   fittingPicks,
+  groupMeetingsByDay,
   removeCourse,
   resetMeetings,
   resolveBlocks,
+  resolveOccupiedByDayFromSignature,
+  scheduleSignature,
   setColors,
   setMeetings,
   setPick,
 } from "@/lib/schedule/state";
-import type { PlanState } from "@/lib/schedule/types";
+import type { Course, PlanState } from "@/lib/schedule/types";
 import { decodeState, encodeState, type PlanSearch } from "@/lib/schedule/url-state";
 import { cn } from "@/lib/utils";
+
+const DegreeProgressPanel = lazy(() =>
+  import("@/components/DegreeProgressPanel").then((m) => ({ default: m.DegreeProgressPanel })),
+);
+
+const EMPTY_COURSES: readonly Course[] = [];
+const EMPTY_COURSE_MAP: ReadonlyMap<string, Course> = new Map();
+
+function DegreeProgressFallback() {
+  return (
+    <div className="flex min-h-[240px] items-center justify-center rounded-xl border border-border bg-card p-6 text-sm text-muted-foreground">
+      <Loader2 className="mr-2 size-4 animate-spin" />
+      正在加载专业修读进度…
+    </div>
+  );
+}
 
 const CREDIT = "2026 AI Vibe Coding 大赛";
 const TITLE = "选课试排器｜课表试排与冲突检测";
@@ -59,9 +84,20 @@ export const Route = createFileRoute("/")({
 function Index() {
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
-  // The link is read once on load; afterwards this state is the working copy and the
-  // effect below mirrors it back into the address bar.
-  const [state, setState] = useState<PlanState>(() => decodeState(search, COURSES));
+  const initialSearchRef = useRef(search);
+
+  const [catalog, setCatalog] = useState<CourseCatalog | null>(() => getLoadedCourseCatalog());
+  const [catalogError, setCatalogError] = useState<string | null>(null);
+  const [catalogAttempt, setCatalogAttempt] = useState(0);
+  // The link is read once as soon as the catalog is available; afterwards this state is the
+  // working copy and the effect below mirrors it back into the address bar.
+  const [state, setState] = useState<PlanState>(() => {
+    const preloaded = getLoadedCourseCatalog();
+    return preloaded ? decodeState(search, preloaded.byCode) : EMPTY_STATE;
+  });
+  const [hydratedFromSearch, setHydratedFromSearch] = useState(
+    () => getLoadedCourseCatalog() !== null,
+  );
   const [ready, setReady] = useState(false);
   const [selectedTerm, setSelectedTerm] = useState<"ALL" | "FALL" | "SPRING">("ALL");
   const [selectedLevel, setSelectedLevel] = useState<"ALL" | "UG" | "PG">("ALL");
@@ -69,11 +105,46 @@ function Index() {
   const [mainView, setMainView] = useState<MainView>("schedule");
   useEffect(() => setReady(true), []);
 
+  useEffect(() => {
+    if (catalog) return;
+    let cancelled = false;
+    setCatalogError(null);
+    void loadCourseCatalog()
+      .then((loaded) => {
+        if (cancelled) return;
+        setCatalog(loaded);
+        setState((prev) =>
+          prev === EMPTY_STATE ? decodeState(initialSearchRef.current, loaded.byCode) : prev,
+        );
+        setHydratedFromSearch(true);
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        setCatalogError(error instanceof Error ? error.message : "请检查网络后重试");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [catalog, catalogAttempt]);
+
+  const retryCatalog = useCallback(() => {
+    setCatalogError(null);
+    setCatalogAttempt((attempt) => attempt + 1);
+  }, []);
+
+  const allCourses = catalog?.courses ?? EMPTY_COURSES;
+  const courseByCode = catalog?.byCode ?? EMPTY_COURSE_MAP;
+  const catalogLoading = catalog === null && catalogError === null;
+
   // 【2 的位置】从 state.selections 提取当前已选课程代码，传给修读进度组件做“本学期拟选”双色预览
-  const plannedCourseCodes = useMemo(() => state.selections.map((s) => s.code), [state.selections]);
+  const selectedCodesKey = state.selections.map((s) => s.code).join("\0");
+  const plannedCourseCodes = useMemo(
+    () => (selectedCodesKey ? selectedCodesKey.split("\0") : []),
+    [selectedCodesKey],
+  );
 
   const visibleCourses = useMemo(() => {
-    return COURSES.filter((course) => {
+    return allCourses.filter((course) => {
       const terms = (course as { terms?: string[] }).terms;
       const matchesTerm =
         selectedTerm === "ALL" || (Array.isArray(terms) ? terms.includes(selectedTerm) : true);
@@ -83,30 +154,29 @@ function Index() {
 
       return matchesTerm && matchesLevel;
     });
-  }, [selectedTerm, selectedLevel]);
+  }, [allCourses, selectedTerm, selectedLevel]);
 
   const encoded = useMemo(() => encodeState(state), [state]);
   useEffect(() => {
+    // Wait until the catalog has loaded and initial URL state has been hydrated so a shared
+    // link (?s=...) is never overwritten with an empty query during chunk loading.
+    if (!hydratedFromSearch) return;
     // Short delay: dragging a color picker would otherwise hit the browser's history rate limit.
     const timer = window.setTimeout(() => {
       void navigate({ to: ".", search: encoded, replace: true, resetScroll: false });
     }, 150);
     return () => window.clearTimeout(timer);
-  }, [encoded, navigate]);
+  }, [encoded, hydratedFromSearch, navigate]);
 
   // 学期筛选现在也作用于周历：选「秋季」时只画秋季班别，冲突也只在这批块之间计算。
-  const allBlocks = useMemo(() => resolveBlocks(state, COURSES), [state]);
+  const allBlocks = useMemo(() => resolveBlocks(state, courseByCode), [state, courseByCode]);
   const blocks = useMemo(() => blocksForTerm(allBlocks, selectedTerm), [allBlocks, selectedTerm]);
   const termLabel = selectedTerm === "ALL" ? undefined : selectedTerm === "FALL" ? "秋季" : "春季";
   const conflicts = useMemo(() => findConflicts(blocks), [blocks]);
   const slots = useMemo(() => layoutBlocks(blocks), [blocks]);
   const exclusions = useMemo(
-    () =>
-      findExclusions(
-        state.selections.map((s) => s.code),
-        COURSES,
-      ),
-    [state.selections],
+    () => findExclusions(plannedCourseCodes, courseByCode),
+    [plannedCourseCodes, courseByCode],
   );
   const conflictKeys = useMemo(
     () => new Set(conflicts.flatMap((c) => [c.a.key, c.b.key])),
@@ -121,36 +191,46 @@ function Index() {
     [exclusions],
   );
 
-  const credits = state.selections.reduce(
-    (sum, sel) => sum + (COURSES.find((c) => c.code === sel.code)?.credits ?? 0),
-    0,
+  // 仅依赖选课与班别签名及时间覆盖，修改颜色不会重建占用时间索引。
+  const scheduleKey = scheduleSignature(state.selections);
+  const occupiedByDay = useMemo(
+    () =>
+      resolveOccupiedByDayFromSignature(scheduleKey, state.overrides, courseByCode, selectedTerm),
+    [scheduleKey, state.overrides, courseByCode, selectedTerm],
+  );
+
+  const credits = useMemo(
+    () => plannedCourseCodes.reduce((sum, code) => sum + (courseByCode.get(code)?.credits ?? 0), 0),
+    [plannedCourseCodes, courseByCode],
   );
 
   const addByCode = (prev: PlanState, code: string) => {
-    const course = COURSES.find((c) => c.code === code);
+    const course = courseByCode.get(code);
     if (!course) return prev;
     // 优先挑一组不撞当前课表的班别；若正在按学期筛选，先试该学期的班别。
     // 只按当前学期视图里看得见的时间来避让，否则切到秋季视图后仍会被春季班别挡住。
-    const occupied = blocksForTerm(resolveBlocks(prev, COURSES), selectedTerm).map((block) => ({
-      day: block.day,
-      start: block.start,
-      end: block.end,
-      location: block.location,
-    }));
+    const occupied =
+      prev === state
+        ? occupiedByDay
+        : groupMeetingsByDay(
+            extractOccupiedMeetings(blocksForTerm(resolveBlocks(prev, courseByCode), selectedTerm)),
+          );
     const preferredTerm = selectedTerm === "ALL" ? undefined : selectedTerm;
-    const picks = fittingPicks(prev, course, occupied, preferredTerm);
+    const picks = fittingPicks(prev.overrides, course, occupied, preferredTerm);
     return picks ? addCourse(prev, course, picks) : addCourse(prev, course);
   };
 
   // 加入课程是用户操作，可能产生提示；保持 addByCode 纯函数给批量载入示例用。
   const handleAdd = (code: string) => {
-    // 状态更新仍走函数式，连续点击不会互相覆盖。
-    setState((prev) => addByCode(prev, code));
-    // 用当前状态预判结果：只是用来决定要不要提示，不参与写入。
+    const course = courseByCode.get(code);
+    if (!course) return;
+    // 用当前状态预判结果（复用已 memoized 的 occupiedByDay），避免重复 resolveBlocks。
     const preview = addByCode(state, code);
+    // 状态更新仍走函数式，连续点击不会互相覆盖。
+    setState((prev) => (prev === state ? preview : addByCode(prev, code)));
     if (preview === state) return;
     // 目录里有大量没有上课时间的班别：加进去课表是空的，必须当场说清楚。
-    if (!resolveBlocks(preview, COURSES).some((block) => block.code === code)) {
+    if (!courseHasBlocks(preview, course)) {
       toast(`${code} 没有可用的上课时间`, {
         description: "课表上不会显示它；可在卡片里的「编辑时间段」补上。",
       });
@@ -315,7 +395,13 @@ function Index() {
             <div className={cn(mobileTab !== "panel" && "hidden lg:block")}>
               <ControlPanel
                 courses={visibleCourses}
-                allCourses={COURSES}
+                allCourses={allCourses}
+                courseByCode={courseByCode}
+                occupiedByDay={occupiedByDay}
+                catalogLoading={catalogLoading}
+                catalogError={catalogError}
+                onRetryCatalog={retryCatalog}
+                hasPendingSharedLink={Boolean(initialSearchRef.current.s)}
                 selectedTerm={selectedTerm}
                 onSelectTerm={setSelectedTerm}
                 selectedLevel={selectedLevel}
@@ -352,7 +438,11 @@ function Index() {
           </div>
         )}
 
-        {mainView === "progress" && <DegreeProgressPanel plannedCourseCodes={plannedCourseCodes} />}
+        {mainView === "progress" && (
+          <Suspense fallback={<DegreeProgressFallback />}>
+            <DegreeProgressPanel plannedCourseCodes={plannedCourseCodes} />
+          </Suspense>
+        )}
 
         {mainView === "split" && (
           <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
@@ -363,7 +453,9 @@ function Index() {
               termLabel={termLabel}
               hasSelections={state.selections.length > 0}
             />
-            <DegreeProgressPanel plannedCourseCodes={plannedCourseCodes} />
+            <Suspense fallback={<DegreeProgressFallback />}>
+              <DegreeProgressPanel plannedCourseCodes={plannedCourseCodes} />
+            </Suspense>
           </div>
         )}
       </main>
