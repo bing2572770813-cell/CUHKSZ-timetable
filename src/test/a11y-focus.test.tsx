@@ -59,7 +59,7 @@ function StatefulSectionEditor({ initialMeetings }: { initialMeetings: Meeting[]
 }
 
 describe("course removal focus restoration", () => {
-  it("moves focus to the adjacent remove button and finally to the load-example button", () => {
+  it("moves focus to the adjacent remove button and finally to the empty-state container", () => {
     const [first, second, third] = SAMPLE_COURSES;
     render(<StatefulControlPanel initialState={makeInitialState()} />);
 
@@ -82,7 +82,7 @@ describe("course removal focus restoration", () => {
     const removeOnly = screen.getByRole("button", { name: `移除 ${first!.code}` });
     removeOnly.focus();
     fireEvent.click(removeOnly);
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: /载入示例课表/ }));
+    expect(document.activeElement).toBe(screen.getByTestId("empty-selected-courses"));
     expect(document.activeElement).not.toBe(document.body);
   });
 

@@ -62,7 +62,7 @@ export function SectionEditor({
             onClick={onReset}
             className="-mr-1.5 gap-1 text-muted-foreground hover:text-foreground [&_svg]:size-3"
           >
-            <RotateCcw />
+            <RotateCcw aria-hidden="true" />
             恢复默认
           </Button>
         )}
@@ -110,7 +110,7 @@ export function SectionEditor({
                 }}
                 className="size-8 p-0 text-muted-foreground hover:bg-accent hover:text-conflict"
               >
-                <Trash2 />
+                <Trash2 aria-hidden="true" />
               </Button>
             </div>
             <input
@@ -135,7 +135,7 @@ export function SectionEditor({
         disabled={meetings.length >= 12}
         className="mt-1.5 -ml-1.5 gap-1 [&_svg]:size-3"
       >
-        <Plus />
+        <Plus aria-hidden="true" />
         添加时间段
       </Button>
     </div>

@@ -30,7 +30,7 @@ export function ColorPicker({
               onClick={() => onChange({ bg: preset.bg, fg: preset.fg })}
               className={cn(
                 "relative grid size-7 cursor-pointer place-items-center rounded-md border text-[11px] font-semibold transition-transform hover:scale-110",
-                active ? "border-2 border-foreground" : "border-foreground/15",
+                active ? "border-2 border-foreground" : "border-input",
               )}
               style={{ backgroundColor: preset.bg, color: preset.fg }}
             >
@@ -57,7 +57,7 @@ export function ColorPicker({
             aria-label={`${code} 背景色`}
             value={bg}
             onChange={(e) => onChange({ bg: e.target.value })}
-            className="h-6 w-9 cursor-pointer rounded border border-input bg-background p-0.5"
+            className="h-7 w-10 cursor-pointer rounded border border-input bg-background p-0.5"
           />
         </label>
         <label className="flex items-center gap-1.5">
@@ -67,7 +67,7 @@ export function ColorPicker({
             aria-label={`${code} 文字色`}
             value={fg}
             onChange={(e) => onChange({ fg: e.target.value })}
-            className="h-6 w-9 cursor-pointer rounded border border-input bg-background p-0.5"
+            className="h-7 w-10 cursor-pointer rounded border border-input bg-background p-0.5"
           />
         </label>
       </div>
