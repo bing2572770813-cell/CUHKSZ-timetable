@@ -87,8 +87,8 @@ describe("conflict-aware availability", () => {
       COURSES.find((c) => c.code === "CSC3050")!,
     );
     const { rerender } = renderPanel(initial);
-    search("CSC4120");
-    expect(screen.getByTestId("available-CSC4120").textContent).toContain("时间冲突");
+    search("CSC4107");
+    expect(screen.getByTestId("available-CSC4107").textContent).toContain("时间冲突");
 
     const recolored = setColors(initial, "CSC3050", { bg: "#123456", fg: "#ffffff" });
     rerender(
@@ -111,7 +111,7 @@ describe("conflict-aware availability", () => {
         onLoadExample={handler}
       />,
     );
-    expect(screen.getByTestId("available-CSC4120").textContent).toContain("时间冲突");
+    expect(screen.getByTestId("available-CSC4107").textContent).toContain("时间冲突");
   });
 
   it("triggers 0 catalog fit scans on mount and 0 fit scans on color changes", () => {
@@ -183,7 +183,7 @@ describe("conflict-aware availability", () => {
 
       expect(fitSpy).toHaveBeenCalledTimes(0);
       expect(occSpy).toHaveBeenCalledTimes(0);
-      expect(screen.getByTestId("available-CSC4120").textContent).toContain("时间冲突");
+      expect(screen.getByTestId("available-CSC4107").textContent).toContain("时间冲突");
     } finally {
       fitSpy.mockRestore();
       occSpy.mockRestore();

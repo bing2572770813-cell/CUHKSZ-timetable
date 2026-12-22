@@ -56,13 +56,7 @@ import {
   updateActiveScheduleState,
   type ScheduleStore,
 } from "@/lib/schedule/storage";
-import type {
-  Block,
-  Course,
-  CourseIndexEntry,
-  PlanState,
-  TermFilter,
-} from "@/lib/schedule/types";
+import type { Block, Course, CourseIndexEntry, PlanState, TermFilter } from "@/lib/schedule/types";
 import { decodeState, encodeState, type PlanSearch } from "@/lib/schedule/url-state";
 import { sanitizeSearchParam } from "@/lib/security";
 import { cn } from "@/lib/utils";
@@ -382,7 +376,7 @@ function Index() {
     setState((prev) => (prev === state ? preview : addByCode(prev, code)));
     if (preview === state) return;
     const nextCredits = preview.selections.reduce(
-      (sum, sel) => sum + (COURSES.find((c) => c.code === sel.code)?.credits ?? 0),
+      (sum, sel) => sum + (courseByCode.get(sel.code)?.credits ?? 0),
       0,
     );
     setLiveAnnouncement(
@@ -427,7 +421,7 @@ function Index() {
     const removedOverrides = state.overrides[code];
     const nextState = removeCourse(state, code);
     const nextCredits = nextState.selections.reduce(
-      (sum, sel) => sum + (COURSES.find((c) => c.code === sel.code)?.credits ?? 0),
+      (sum, sel) => sum + (courseByCode.get(sel.code)?.credits ?? 0),
       0,
     );
     setState((prev) => removeCourse(prev, code));

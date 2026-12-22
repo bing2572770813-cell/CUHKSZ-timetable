@@ -3,12 +3,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import type { Slot } from "@/lib/schedule/conflicts";
 import { downloadIcs, downloadTimetablePng } from "@/lib/schedule/export";
 import type { Block, Course, TermFilter } from "@/lib/schedule/types";
@@ -34,6 +29,7 @@ export function ExportMenu({
   credits,
   courseCount,
 }: ExportMenuProps) {
+  const [open, setOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
   const disabled = blocks.length === 0 || exporting;
 
@@ -41,6 +37,7 @@ export function ExportMenu({
     selectedTerm === "FALL" ? " · 秋季" : selectedTerm === "SPRING" ? " · 春季" : "";
 
   const handleExportIcs = () => {
+    setOpen(false);
     downloadIcs(blocks, courses, {
       calendarName: `${scheduleName}${termSuffix}`,
       term: selectedTerm,
@@ -51,6 +48,7 @@ export function ExportMenu({
   };
 
   const handleExportPng = async () => {
+    setOpen(false);
     setExporting(true);
     try {
       const ok = await downloadTimetablePng(blocks, slots, conflictKeys, {
@@ -69,8 +67,8 @@ export function ExportMenu({
   };
 
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
         <Button
           type="button"
           variant="outline"
@@ -79,33 +77,40 @@ export function ExportMenu({
           data-testid="export-menu-trigger"
           className="gap-1.5"
         >
-          <Download className="size-3.5" />
+          <Download className="size-3.5" aria-hidden="true" />
           导出课表
         </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-60">
-        <DropdownMenuItem onSelect={handleExportIcs} className="cursor-pointer gap-2">
-          <CalendarArrowDown className="size-4 text-muted-foreground" />
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-60 p-1" role="menu" aria-label="导出课表选项">
+        <button
+          type="button"
+          role="menuitem"
+          onClick={handleExportIcs}
+          className="flex w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-left transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <CalendarArrowDown className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
           <div className="grid">
             <span className="text-xs font-medium">导出日历 (.ics)</span>
             <span className="text-[11px] text-muted-foreground">14 周重复日程 · Asia/Shanghai</span>
           </div>
-        </DropdownMenuItem>
-        <DropdownMenuItem
-          onSelect={() => {
+        </button>
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
             void handleExportPng();
           }}
-          className="cursor-pointer gap-2"
+          className="flex w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-left transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <ImageDown className="size-4 text-muted-foreground" />
+          <ImageDown className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
           <div className="grid">
             <span className="text-xs font-medium">导出图片 (.png)</span>
             <span className="text-[11px] text-muted-foreground">
               2x 高清周课表图片，含课名与教室
             </span>
           </div>
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+        </button>
+      </PopoverContent>
+    </Popover>
   );
 }

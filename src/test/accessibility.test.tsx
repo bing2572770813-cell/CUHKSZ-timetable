@@ -48,11 +48,10 @@ describe("Skip link, landmarks, lang tags, and error views", () => {
     expect(englishFooterNodes.some((el) => el.textContent === "AI Vibe Coding")).toBe(true);
   });
 
-  it("renders a <main> landmark with lang='en' in the 404 not-found view", async () => {
+  it("renders a <main> landmark in the 404 not-found view", async () => {
     await renderAppAt("/does-not-exist-route");
     const main = await screen.findByRole("main");
-    expect(main.getAttribute("lang")).toBe("en");
-    expect(main.textContent).toContain("Page not found");
+    expect(main.textContent).toContain("页面未找到");
   });
 
   it("includes a <main> landmark in the static fallback error page HTML", () => {
@@ -65,7 +64,7 @@ describe("Skip link, landmarks, lang tags, and error views", () => {
 describe("Heading hierarchy and lang attributes in DegreeProgressPanel", () => {
   it("renders an h2 summary heading before h3 module headings and tags English text with lang='en'", () => {
     const { container } = render(<DegreeProgressPanel plannedCourseCodes={[]} />);
-    const h2 = screen.getByRole("heading", { level: 2, name: /方案修讀進度/ });
+    const h2 = screen.getByRole("heading", { level: 2, name: /专业修读进度/ });
     const h3s = screen.getAllByRole("heading", { level: 3 });
     expect(h2).toBeTruthy();
     expect(h3s.length).toBeGreaterThan(0);
@@ -86,7 +85,7 @@ describe("Heading hierarchy and lang attributes in DegreeProgressPanel", () => {
     const initialText = liveRegion.textContent ?? "";
     expect(initialText).toContain("已修 0 /");
 
-    fireEvent.click(screen.getByRole("button", { name: "一鍵載入示例檔案" }));
+    fireEvent.click(screen.getByRole("button", { name: "一键载入示例档案" }));
     expect(liveRegion.textContent).not.toBe(initialText);
   });
 });
@@ -368,7 +367,7 @@ describe("Navigation landmarks, heading sequence, progressbars, and target/focus
     expect(toggleButtons.length).toBeGreaterThan(0);
     for (const btn of toggleButtons) {
       expect(btn.className).toContain("focus-visible:ring-2");
-      expect(btn.className).toMatch(/border-(slate-500|indigo-600|amber-700)/);
+      expect(btn.className).toMatch(/border-(input|primary|caution)/);
     }
   });
 

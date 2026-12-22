@@ -57,9 +57,9 @@ describe("Prototype pollution & JSON/storage deserialization defense", () => {
         if (
           typeof input === "object" &&
           input !== null &&
-          typeof (input as Record<string, unknown>).planId === "string" &&
-          Array.isArray((input as Record<string, unknown>).completed) &&
-          ((input as Record<string, unknown>).completed as unknown[]).every(
+          typeof (input as Record<string, unknown>)["planId"] === "string" &&
+          Array.isArray((input as Record<string, unknown>)["completed"]) &&
+          ((input as Record<string, unknown>)["completed"] as unknown[]).every(
             (item) => typeof item === "string",
           )
         ) {
@@ -88,9 +88,9 @@ describe("Prototype pollution & JSON/storage deserialization defense", () => {
         if (
           typeof input === "object" &&
           input !== null &&
-          typeof (input as Record<string, unknown>).count === "number" &&
-          Number.isInteger((input as Record<string, unknown>).count) &&
-          ((input as Record<string, unknown>).count as number) >= 0
+          typeof (input as Record<string, unknown>)["count"] === "number" &&
+          Number.isInteger((input as Record<string, unknown>)["count"]) &&
+          ((input as Record<string, unknown>)["count"] as number) >= 0
         ) {
           return { success: true, data: input as { count: number } };
         }
