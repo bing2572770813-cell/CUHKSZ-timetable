@@ -52,6 +52,99 @@ function isCompletePlan(plan: ProgramPlan): boolean {
 const LISTED_MAJORS = MAJOR_PLANS.filter(isCompletePlan);
 const LISTED_MINORS = MINOR_PLANS.filter(isCompletePlan);
 
+export interface CreditProgress {
+  completedCredits: number;
+  plannedCredits: number;
+  completedPct: number;
+  plannedPct: number;
+  remainingCredits: number;
+  remainingAfterPlanned: number;
+  estimatedRemainingCourses: number;
+}
+
+// eslint-disable-next-line react-refresh/only-export-components
+export function computeCreditProgress(
+  courses: Pick<CourseRequirementItem, "code" | "credits">[],
+  completedSet: ReadonlySet<string>,
+  plannedSet: ReadonlySet<string>,
+  requiredCredits: number,
+  creditsPerCourse?: number,
+): CreditProgress {
+  const completedCredits = courses
+    .filter((c) => completedSet.has(c.code.toUpperCase()))
+    .reduce((sum, c) => sum + c.credits, 0);
+
+  const plannedCredits = courses
+    .filter((c) => {
+      const upper = c.code.toUpperCase();
+      return !completedSet.has(upper) && plannedSet.has(upper);
+    })
+    .reduce((sum, c) => sum + c.credits, 0);
+
+  const divisor = Math.max(1, requiredCredits);
+  const completedPct = Math.min(100, (completedCredits / divisor) * 100);
+  const plannedPct = Math.min(100 - completedPct, (plannedCredits / divisor) * 100);
+
+  const remainingCredits = Math.max(0, requiredCredits - completedCredits);
+  const remainingAfterPlanned = Math.max(0, requiredCredits - completedCredits - plannedCredits);
+  const perCourse = creditsPerCourse && creditsPerCourse > 0 ? creditsPerCourse : 3;
+  const estimatedRemainingCourses = Math.ceil(remainingCredits / perCourse);
+
+  return {
+    completedCredits,
+    plannedCredits,
+    completedPct,
+    plannedPct,
+    remainingCredits,
+    remainingAfterPlanned,
+    estimatedRemainingCourses,
+  };
+}
+
+interface ProgramSelectProps {
+  label: string;
+  value: string;
+  options: ProgramPlan[];
+  onChange: (value: string) => void;
+}
+
+const ProgramSelect: React.FC<ProgramSelectProps> = ({ label, value, options, onChange }) => (
+  <label className="flex flex-col gap-1 text-sm">
+    <span className="font-medium text-slate-700">{label}</span>
+    <select
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800"
+    >
+      {options.map((plan) => (
+        <option key={plan.id} value={plan.id}>
+          {plan.name}
+        </option>
+      ))}
+    </select>
+  </label>
+);
+
+interface DualProgressBarProps {
+  completedPct: number;
+  plannedPct: number;
+  trackClassName: string;
+}
+
+const DualProgressBar: React.FC<DualProgressBarProps> = ({
+  completedPct,
+  plannedPct,
+  trackClassName,
+}) => (
+  <div className={`flex w-full overflow-hidden rounded-full ${trackClassName}`}>
+    <div
+      className="bg-indigo-600 transition-all duration-300"
+      style={{ width: `${completedPct}%` }}
+    />
+    <div className="bg-amber-400 transition-all duration-300" style={{ width: `${plannedPct}%` }} />
+  </div>
+);
+
 export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
   plannedCourseCodes = [],
 }) => {
@@ -117,34 +210,15 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
   );
 
   const summary = useMemo(() => {
-    const completedCredits = activeCourses
-      .filter((c) => completedSet.has(c.code.toUpperCase()))
-      .reduce((sum, c) => sum + c.credits, 0);
-
-    const plannedCredits = activeCourses
-      .filter((c) => plannedSet.has(c.code.toUpperCase()))
-      .reduce((sum, c) => sum + c.credits, 0);
-
     const totalTarget = Math.max(
       1,
       majorPlan.schemeCreditsRequired + minorPlan.schemeCreditsRequired,
     );
-    const remainingCredits = Math.max(0, totalTarget - completedCredits);
-    const remainingAfterPlanned = Math.max(0, totalTarget - completedCredits - plannedCredits);
-    const estimatedRemainingCourses = Math.ceil(remainingCredits / 3);
-
-    const completedPct = Math.min(100, (completedCredits / totalTarget) * 100);
-    const plannedPct = Math.min(100 - completedPct, (plannedCredits / totalTarget) * 100);
+    const progress = computeCreditProgress(activeCourses, completedSet, plannedSet, totalTarget);
 
     return {
-      completedCredits,
-      plannedCredits,
+      ...progress,
       totalTarget,
-      remainingCredits,
-      remainingAfterPlanned,
-      estimatedRemainingCourses,
-      completedPct,
-      plannedPct,
     };
   }, [activeCourses, completedSet, plannedSet, majorPlan, minorPlan]);
 
@@ -152,29 +226,22 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
     const modules = [...majorPlan.modules, ...minorPlan.modules];
     return modules.map((mod) => {
       const modCourses = activeCourses.filter((c) => c.category === mod.id);
-      const doneCredits = modCourses
-        .filter((c) => completedSet.has(c.code.toUpperCase()))
-        .reduce((sum, c) => sum + c.credits, 0);
-      const planCredits = modCourses
-        .filter((c) => plannedSet.has(c.code.toUpperCase()))
-        .reduce((sum, c) => sum + c.credits, 0);
-
-      const req = Math.max(1, mod.requiredCredits);
-      const donePct = Math.min(100, (doneCredits / req) * 100);
-      const planPct = Math.min(100 - donePct, (planCredits / req) * 100);
-
-      const needCredits = Math.max(0, mod.requiredCredits - doneCredits);
-      const perCourse = mod.estimatedCourseCredits || 3;
-      const needCourses = Math.ceil(needCredits / perCourse);
+      const progress = computeCreditProgress(
+        modCourses,
+        completedSet,
+        plannedSet,
+        mod.requiredCredits,
+        mod.estimatedCourseCredits,
+      );
 
       return {
         ...mod,
-        doneCredits,
-        planCredits,
-        donePct,
-        planPct,
-        needCredits,
-        needCourses,
+        doneCredits: progress.completedCredits,
+        planCredits: progress.plannedCredits,
+        donePct: progress.completedPct,
+        planPct: progress.plannedPct,
+        needCredits: progress.remainingCredits,
+        needCourses: progress.estimatedRemainingCourses,
         courses: modCourses,
       };
     });
@@ -198,35 +265,19 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
       {/* 专业与副修选择器 */}
       <div className="flex flex-col gap-3 border-b border-slate-100 pb-4 lg:flex-row lg:items-end lg:justify-between">
         <div className="grid flex-1 grid-cols-1 gap-3 md:grid-cols-2">
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="font-medium text-slate-700">主修方案 Major Programme</span>
-            <select
-              value={majorPlan.id}
-              onChange={(e) => setState((prev) => ({ ...prev, majorId: e.target.value }))}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800"
-            >
-              {LISTED_MAJORS.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name}
-                </option>
-              ))}
-            </select>
-          </label>
+          <ProgramSelect
+            label="主修方案 Major Programme"
+            value={majorPlan.id}
+            options={LISTED_MAJORS}
+            onChange={(majorId) => setState((prev) => ({ ...prev, majorId }))}
+          />
 
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="font-medium text-slate-700">副修方案 Minor Programme（可選）</span>
-            <select
-              value={minorPlan.id}
-              onChange={(e) => setState((prev) => ({ ...prev, minorId: e.target.value }))}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800"
-            >
-              {LISTED_MINORS.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name}
-                </option>
-              ))}
-            </select>
-          </label>
+          <ProgramSelect
+            label="副修方案 Minor Programme（可選）"
+            value={minorPlan.id}
+            options={LISTED_MINORS}
+            onChange={(minorId) => setState((prev) => ({ ...prev, minorId }))}
+          />
         </div>
 
         <div className="flex flex-wrap gap-2">
@@ -266,16 +317,11 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
           </span>
         </div>
 
-        <div className="flex h-3.5 w-full overflow-hidden rounded-full bg-slate-200">
-          <div
-            className="bg-indigo-600 transition-all duration-300"
-            style={{ width: `${summary.completedPct}%` }}
-          />
-          <div
-            className="bg-amber-400 transition-all duration-300"
-            style={{ width: `${summary.plannedPct}%` }}
-          />
-        </div>
+        <DualProgressBar
+          completedPct={summary.completedPct}
+          plannedPct={summary.plannedPct}
+          trackClassName="h-3.5 bg-slate-200"
+        />
 
         <div className="flex flex-wrap items-center gap-4 pt-1 text-xs text-slate-600">
           <span className="inline-flex items-center gap-1.5">
@@ -342,16 +388,11 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
                 </div>
               </div>
 
-              <div className="mb-3 flex h-2 w-full overflow-hidden rounded-full bg-slate-100">
-                <div
-                  className="bg-indigo-600 transition-all duration-300"
-                  style={{ width: `${mod.donePct}%` }}
-                />
-                <div
-                  className="bg-amber-400 transition-all duration-300"
-                  style={{ width: `${mod.planPct}%` }}
-                />
-              </div>
+              <DualProgressBar
+                completedPct={mod.donePct}
+                plannedPct={mod.planPct}
+                trackClassName="mb-3 h-2 bg-slate-100"
+              />
 
               {open && (
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
