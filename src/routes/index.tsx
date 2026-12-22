@@ -1,16 +1,31 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { CalendarDays, Columns2, GraduationCap, ListChecks } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { DegreeProgressPanel } from "@/components/DegreeProgressPanel";
 import { ConflictBanner } from "@/components/schedule/ConflictBanner";
 import { ControlPanel } from "@/components/schedule/ControlPanel";
+import { PlanSwitcher } from "@/components/schedule/PlanSwitcher";
 import { ShareButton } from "@/components/schedule/ShareButton";
 import { WeekCalendar } from "@/components/schedule/WeekCalendar";
 import { Button } from "@/components/ui/button";
 import { findConflicts, findExclusions, layoutBlocks } from "@/lib/schedule/conflicts";
 import { COURSES, EXAMPLE_CODES } from "@/lib/schedule/courses";
+import {
+  createInitialCollection,
+  createPlan,
+  deletePlan,
+  duplicatePlan,
+  getActivePlan,
+  loadStoredPlans,
+  reconcilePlansWithUrl,
+  renamePlan,
+  saveStoredPlans,
+  switchPlan,
+  updateActivePlanState,
+  updatePlanState,
+} from "@/lib/schedule/plans";
 import {
   addCourse,
   blocksForTerm,
@@ -23,7 +38,7 @@ import {
   setMeetings,
   setPick,
 } from "@/lib/schedule/state";
-import type { PlanState } from "@/lib/schedule/types";
+import type { PlansCollection, PlanState } from "@/lib/schedule/types";
 import { decodeState, encodeState, type PlanSearch } from "@/lib/schedule/url-state";
 import { cn } from "@/lib/utils";
 
@@ -59,15 +74,52 @@ export const Route = createFileRoute("/")({
 function Index() {
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
-  // The link is read once on load; afterwards this state is the working copy and the
-  // effect below mirrors it back into the address bar.
-  const [state, setState] = useState<PlanState>(() => decodeState(search, COURSES));
+  const initialSearchRef = useRef(search);
+  // SSR & initial render stay deterministic from URL search params; client mount hydrates
+  // saved local plans and reconciles any incoming shared link without overwriting local plans.
+  const [collection, setCollection] = useState<PlansCollection>(() =>
+    createInitialCollection(decodeState(search, COURSES)),
+  );
+  const [storageHydrated, setStorageHydrated] = useState(false);
   const [ready, setReady] = useState(false);
   const [selectedTerm, setSelectedTerm] = useState<"ALL" | "FALL" | "SPRING">("ALL");
   const [selectedLevel, setSelectedLevel] = useState<"ALL" | "UG" | "PG">("ALL");
   const [mobileTab, setMobileTab] = useState<"panel" | "calendar">("panel");
   const [mainView, setMainView] = useState<MainView>("schedule");
-  useEffect(() => setReady(true), []);
+
+  useEffect(() => {
+    const stored = loadStoredPlans(COURSES);
+    const { collection: next, importedFromUrl } = reconcilePlansWithUrl(
+      stored,
+      initialSearchRef.current,
+      COURSES,
+    );
+    setCollection(next);
+    setStorageHydrated(true);
+    setReady(true);
+    if (importedFromUrl) {
+      const imported = getActivePlan(next);
+      toast(`已导入分享链接到「${imported.name}」`, {
+        description: "已保留你原有的本地排课方案。",
+      });
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!storageHydrated) return;
+    saveStoredPlans(collection);
+  }, [collection, storageHydrated]);
+
+  const activePlan = useMemo(() => getActivePlan(collection), [collection]);
+  const state = activePlan.state;
+
+  const setState = (updater: PlanState | ((prev: PlanState) => PlanState)) => {
+    setCollection((prev) =>
+      updateActivePlanState(prev, (current) =>
+        typeof updater === "function" ? updater(current) : updater,
+      ),
+    );
+  };
 
   // 【2 的位置】从 state.selections 提取当前已选课程代码，传给修读进度组件做“本学期拟选”双色预览
   const plannedCourseCodes = useMemo(() => state.selections.map((s) => s.code), [state.selections]);
@@ -87,12 +139,13 @@ function Index() {
 
   const encoded = useMemo(() => encodeState(state), [state]);
   useEffect(() => {
+    if (!storageHydrated) return;
     // Short delay: dragging a color picker would otherwise hit the browser's history rate limit.
     const timer = window.setTimeout(() => {
       void navigate({ to: ".", search: encoded, replace: true, resetScroll: false });
     }, 150);
     return () => window.clearTimeout(timer);
-  }, [encoded, navigate]);
+  }, [encoded, navigate, storageHydrated]);
 
   // 学期筛选现在也作用于周历：选「秋季」时只画秋季班别，冲突也只在这批块之间计算。
   const allBlocks = useMemo(() => resolveBlocks(state, COURSES), [state]);
@@ -157,38 +210,47 @@ function Index() {
     }
   };
 
-  // 清空与移除都是破坏性操作：即时生效，但给 5 秒撤销窗口。
+  // 清空与移除都是破坏性操作：即时生效，但给 5 秒撤销窗口，且只作用于当前方案。
   const clearTimetable = () => {
+    const targetPlanId = activePlan.id;
     const previous = state;
     if (previous.selections.length === 0) return;
-    setState(EMPTY_STATE);
-    toast(`已清空 ${previous.selections.length} 门课程`, {
-      description: "整张课表已移除",
-      action: { label: "撤销", onClick: () => setState(previous) },
+    setCollection((prev) => updatePlanState(prev, targetPlanId, () => EMPTY_STATE));
+    toast(`已清空「${activePlan.name}」的 ${previous.selections.length} 门课程`, {
+      description: "当前方案课表已移除",
+      action: {
+        label: "撤销",
+        onClick: () => setCollection((prev) => updatePlanState(prev, targetPlanId, () => previous)),
+      },
     });
   };
 
   const removeByCode = (code: string) => {
+    const targetPlanId = activePlan.id;
     const index = state.selections.findIndex((selection) => selection.code === code);
     if (index === -1) return;
     const removed = state.selections[index]!;
     const removedOverrides = state.overrides[code];
-    setState((prev) => removeCourse(prev, code));
+    setCollection((prev) =>
+      updatePlanState(prev, targetPlanId, (current) => removeCourse(current, code)),
+    );
     toast(`已移除 ${code}`, {
       action: {
         label: "撤销",
         onClick: () =>
-          setState((prev) => {
-            if (prev.selections.some((selection) => selection.code === code)) return prev;
-            const selections = [...prev.selections];
-            selections.splice(Math.min(index, selections.length), 0, removed);
-            return {
-              selections,
-              overrides: removedOverrides
-                ? { ...prev.overrides, [code]: removedOverrides }
-                : prev.overrides,
-            };
-          }),
+          setCollection((prev) =>
+            updatePlanState(prev, targetPlanId, (current) => {
+              if (current.selections.some((selection) => selection.code === code)) return current;
+              const selections = [...current.selections];
+              selections.splice(Math.min(index, selections.length), 0, removed);
+              return {
+                selections,
+                overrides: removedOverrides
+                  ? { ...current.overrides, [code]: removedOverrides }
+                  : current.overrides,
+              };
+            }),
+          ),
       },
     });
   };
@@ -263,6 +325,17 @@ function Index() {
             </Button>
           </div>
         </div>
+
+        {/* 顶部方案切换栏（桌面端与移动端均在任意主视图下可见） */}
+        <PlanSwitcher
+          plans={collection.plans}
+          activePlanId={activePlan.id}
+          onSelect={(planId) => setCollection((prev) => switchPlan(prev, planId))}
+          onCreate={() => setCollection((prev) => createPlan(prev))}
+          onDuplicate={() => setCollection((prev) => duplicatePlan(prev))}
+          onRename={(planId, name) => setCollection((prev) => renamePlan(prev, planId, name))}
+          onDelete={(planId) => setCollection((prev) => deletePlan(prev, planId))}
+        />
 
         {/* 移动端视图切换栏（仅在“排课表”视图且 lg 以下显示） */}
         {mainView === "schedule" && (

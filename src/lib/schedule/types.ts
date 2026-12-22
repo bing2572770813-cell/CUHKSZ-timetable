@@ -55,6 +55,17 @@ export interface PlanState {
   overrides: Overrides;
 }
 
+export interface SavedPlan {
+  id: string;
+  name: string;
+  state: PlanState;
+}
+
+export interface PlansCollection {
+  plans: SavedPlan[];
+  activePlanId: string;
+}
+
 export interface Block {
   key: string;
   code: string;
