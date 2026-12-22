@@ -78,3 +78,135 @@ describe("conflict-aware availability", () => {
     expect(screen.getAllByTestId(/^available-/).length).toBeLessThan(before);
   });
 });
+
+describe("term-scoped availability, filters, and lecture previews", () => {
+  const occupiedCourse = {
+    code: "OCC1000",
+    name: "Occupied Course",
+    credits: 3,
+    language: "English",
+    quota: 30,
+    school: "SDS",
+    level: "UG" as const,
+    terms: ["FALL" as const],
+    prerequisites: [],
+    exclusions: [],
+    note: "",
+    sections: [
+      {
+        id: "FALL_L01",
+        term: "FALL" as const,
+        type: "LEC" as const,
+        label: "LEC 01",
+        instructor: "TBA",
+        meetings: [{ day: 1, start: 540, end: 620, location: "TB 101" }],
+      },
+    ],
+  };
+
+  const dualTermCourse = {
+    code: "DUAL2000",
+    name: "Dual Term Course",
+    credits: 3,
+    language: "English",
+    quota: 30,
+    school: "SDS",
+    level: "UG" as const,
+    terms: ["FALL" as const, "SPRING" as const],
+    prerequisites: [],
+    exclusions: [],
+    note: "",
+    sections: [
+      {
+        id: "SPRING_L01",
+        term: "SPRING" as const,
+        type: "LEC" as const,
+        label: "LEC 01",
+        instructor: "TBA",
+        // Free on Wednesday afternoon, so conflict-free in SPRING / ALL
+        meetings: [{ day: 3, start: 840, end: 920, location: "TC 201" }],
+      },
+      {
+        id: "FALL_L01",
+        term: "FALL" as const,
+        type: "LEC" as const,
+        label: "LEC 01",
+        instructor: "TBA",
+        // Clashes with OCC1000 on Monday morning
+        meetings: [{ day: 1, start: 540, end: 620, location: "TB 102" }],
+      },
+    ],
+  };
+
+  const fixtures = [occupiedCourse, dualTermCourse];
+
+  it("does not show conflict-free badge or pass no-conflict filter when only SPRING is conflict-free", () => {
+    const state = addCourse(EMPTY_STATE, occupiedCourse);
+    render(
+      <ControlPanel
+        courses={fixtures}
+        allCourses={fixtures}
+        selectedTerm="FALL"
+        onSelectTerm={handler}
+        selectedLevel="ALL"
+        onSelectLevel={handler}
+        state={state}
+        conflictCodes={new Set()}
+        exclusionCodes={new Set()}
+        onAdd={handler}
+        onRemove={handler}
+        onPick={handler}
+        onColors={handler}
+        onMeetings={handler}
+        onResetMeetings={handler}
+        onLoadExample={handler}
+      />,
+    );
+
+    const row = screen.getByTestId("available-DUAL2000");
+    expect(row.textContent).toContain("时间冲突");
+    expect(row.textContent).not.toContain("可无冲突加入");
+    // Lecture preview must show FALL Monday 9:00–10:20, not SPRING Wednesday 14:00–15:20
+    expect(row.textContent).toContain("周一 9:00–10:20");
+    expect(row.textContent).not.toContain("周三 14:00–15:20");
+
+    fireEvent.click(screen.getByRole("button", { name: /仅看无冲突可选课/ }));
+    expect(screen.queryByTestId("available-DUAL2000")).toBeNull();
+  });
+
+  it("inspects only active-term sections for day and time-slot filters", () => {
+    render(
+      <ControlPanel
+        courses={fixtures}
+        allCourses={fixtures}
+        selectedTerm="FALL"
+        onSelectTerm={handler}
+        selectedLevel="ALL"
+        onSelectLevel={handler}
+        state={EMPTY_STATE}
+        conflictCodes={new Set()}
+        exclusionCodes={new Set()}
+        onAdd={handler}
+        onRemove={handler}
+        onPick={handler}
+        onColors={handler}
+        onMeetings={handler}
+        onResetMeetings={handler}
+        onLoadExample={handler}
+      />,
+    );
+
+    // Expand advanced filters
+    fireEvent.click(screen.getByRole("button", { name: /筛选/ }));
+
+    // Wednesday afternoon matches DUAL2000's SPRING section only -> should NOT match in FALL
+    fireEvent.click(screen.getByRole("button", { name: "周三" }));
+    expect(screen.queryByTestId("available-DUAL2000")).toBeNull();
+
+    // Switch to Monday morning -> matches DUAL2000's FALL section
+    fireEvent.click(screen.getByRole("button", { name: "周三" }));
+    fireEvent.click(screen.getByRole("button", { name: "周一" }));
+    fireEvent.click(screen.getByRole("button", { name: /上午/ }));
+    expect(screen.getByTestId("available-DUAL2000")).toBeTruthy();
+  });
+});

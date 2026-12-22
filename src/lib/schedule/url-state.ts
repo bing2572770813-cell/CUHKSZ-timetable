@@ -21,6 +21,24 @@ export interface PlanSearch {
   o?: string;
 }
 
+export function normalizePlanSearch(search: PlanSearch): PlanSearch {
+  const result: PlanSearch = {};
+  if (typeof search.s === "string" && search.s !== "") result.s = search.s;
+  if (typeof search.o === "string" && search.o !== "") result.o = search.o;
+  return result;
+}
+
+export function hasPlanSearch(search: PlanSearch): boolean {
+  const normalized = normalizePlanSearch(search);
+  return normalized.s !== undefined || normalized.o !== undefined;
+}
+
+export function planSearchEquals(a: PlanSearch, b: PlanSearch): boolean {
+  const na = normalizePlanSearch(a);
+  const nb = normalizePlanSearch(b);
+  return na.s === nb.s && na.o === nb.o;
+}
+
 const MAX_MEETINGS = 12;
 const MAX_LOCATION = 40;
 

@@ -16,10 +16,27 @@ import {
 
 export const EMPTY_STATE: PlanState = { selections: [], overrides: {} };
 
-export function defaultPicks(course: Course): Partial<Record<SectionType, string>> {
+export function sectionsForTerm(sections: readonly Section[], term: TermFilter): Section[] {
+  if (term === "ALL") return [...sections];
+  return sections.filter((section) => section.term === term);
+}
+
+/** Without a single section in the active term that has real times there is nothing to check. */
+export function hasUsableTime(course: Course, term: TermFilter = "ALL"): boolean {
+  return sectionsForTerm(course.sections, term).some((section) =>
+    section.meetings.some((m) => m.start < m.end),
+  );
+}
+
+export function defaultPicks(
+  course: Course,
+  term: TermFilter = "ALL",
+): Partial<Record<SectionType, string>> {
+  const scoped = sectionsForTerm(course.sections, term);
+  const candidates = scoped.length > 0 ? scoped : course.sections;
   const picks: Partial<Record<SectionType, string>> = {};
   for (const type of SECTION_TYPES) {
-    const first = course.sections.find((s) => s.type === type);
+    const first = candidates.find((s) => s.type === type);
     if (first) picks[type] = first.id;
   }
   return picks;
@@ -27,23 +44,20 @@ export function defaultPicks(course: Course): Partial<Record<SectionType, string
 
 /**
  * Chooses one section per section type so the whole course lands without overlapping `occupied`,
- * or any of its own meetings. Sections of `preferredTerm` are tried first, so a timetable built
- * while the 秋季 filter is active does not silently pick a 春季 section. Returns null when no such
- * combination exists (or when a section type has no section with real times).
+ * or any of its own meetings. When `term` is FALL or SPRING, only sections from that term are
+ * considered. Returns null when no such combination exists (or when a section type has no section
+ * with real times).
  */
 export function fittingPicks(
   state: PlanState,
   course: Course,
   occupied: readonly Meeting[],
-  preferredTerm?: Term,
+  term: TermFilter = "ALL",
 ): Partial<Record<SectionType, string>> | null {
-  const groups = SECTION_TYPES.map((type) => {
-    const sections = course.sections.filter((section) => section.type === type);
-    if (!preferredTerm || sections.length < 2) return sections;
-    return [...sections].sort(
-      (a, b) => Number(b.term === preferredTerm) - Number(a.term === preferredTerm),
-    );
-  }).filter((sections) => sections.length > 0);
+  const candidates = sectionsForTerm(course.sections, term);
+  const groups = SECTION_TYPES.map((type) =>
+    candidates.filter((section) => section.type === type),
+  ).filter((sections) => sections.length > 0);
   if (groups.length === 0) return null;
 
   const chosen: Section[] = [];

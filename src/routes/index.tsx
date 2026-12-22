@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { CalendarDays, Columns2, GraduationCap, ListChecks } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { DegreeProgressPanel } from "@/components/DegreeProgressPanel";
@@ -11,9 +11,11 @@ import { WeekCalendar } from "@/components/schedule/WeekCalendar";
 import { Button } from "@/components/ui/button";
 import { findConflicts, findExclusions, layoutBlocks } from "@/lib/schedule/conflicts";
 import { COURSES, EXAMPLE_CODES } from "@/lib/schedule/courses";
+import { loadDraft, saveDraftSearch } from "@/lib/schedule/draft-storage";
 import {
   addCourse,
   blocksForTerm,
+  defaultPicks,
   EMPTY_STATE,
   fittingPicks,
   removeCourse,
@@ -24,7 +26,14 @@ import {
   setPick,
 } from "@/lib/schedule/state";
 import type { PlanState } from "@/lib/schedule/types";
-import { decodeState, encodeState, type PlanSearch } from "@/lib/schedule/url-state";
+import {
+  decodeState,
+  encodeState,
+  hasPlanSearch,
+  normalizePlanSearch,
+  planSearchEquals,
+  type PlanSearch,
+} from "@/lib/schedule/url-state";
 import { cn } from "@/lib/utils";
 
 const CREDIT = "2026 AI Vibe Coding 大赛";
@@ -58,16 +67,54 @@ export const Route = createFileRoute("/")({
 
 function Index() {
   const search = Route.useSearch();
+  const searchS = search.s;
+  const searchO = search.o;
   const navigate = Route.useNavigate();
-  // The link is read once on load; afterwards this state is the working copy and the
-  // effect below mirrors it back into the address bar.
-  const [state, setState] = useState<PlanState>(() => decodeState(search, COURSES));
+  const normalizedSearch = useMemo(
+    () =>
+      normalizePlanSearch({
+        ...(searchS !== undefined ? { s: searchS } : {}),
+        ...(searchO !== undefined ? { o: searchO } : {}),
+      }),
+    [searchS, searchO],
+  );
+  // Initialize from URL search on first render (matches SSR), then hydrate from localStorage on
+  // mount when the URL has no timetable parameters, and re-sync when browser history changes.
+  const [state, setState] = useState<PlanState>(() => decodeState(normalizedSearch, COURSES));
+  const persistNextRef = useRef(false);
+  const lastNavigatedSearchRef = useRef<PlanSearch | null>(null);
+  const prevSearchRef = useRef<PlanSearch>(normalizedSearch);
+  const updatePlan = useCallback((updater: PlanState | ((prev: PlanState) => PlanState)) => {
+    persistNextRef.current = true;
+    setState(updater);
+  }, []);
   const [ready, setReady] = useState(false);
   const [selectedTerm, setSelectedTerm] = useState<"ALL" | "FALL" | "SPRING">("ALL");
   const [selectedLevel, setSelectedLevel] = useState<"ALL" | "UG" | "PG">("ALL");
   const [mobileTab, setMobileTab] = useState<"panel" | "calendar">("panel");
   const [mainView, setMainView] = useState<MainView>("schedule");
   useEffect(() => setReady(true), []);
+
+  useEffect(() => {
+    if (hasPlanSearch(prevSearchRef.current)) return;
+    const saved = loadDraft(COURSES);
+    if (saved) setState(saved);
+  }, []);
+
+  useEffect(() => {
+    if (planSearchEquals(normalizedSearch, prevSearchRef.current)) return;
+    prevSearchRef.current = normalizedSearch;
+    if (
+      lastNavigatedSearchRef.current &&
+      planSearchEquals(normalizedSearch, lastNavigatedSearchRef.current)
+    ) {
+      lastNavigatedSearchRef.current = null;
+      return;
+    }
+    lastNavigatedSearchRef.current = null;
+    persistNextRef.current = false;
+    setState(decodeState(normalizedSearch, COURSES));
+  }, [normalizedSearch]);
 
   // 【2 的位置】从 state.selections 提取当前已选课程代码，传给修读进度组件做“本学期拟选”双色预览
   const plannedCourseCodes = useMemo(() => state.selections.map((s) => s.code), [state.selections]);
@@ -87,12 +134,19 @@ function Index() {
 
   const encoded = useMemo(() => encodeState(state), [state]);
   useEffect(() => {
+    if (!persistNextRef.current) return;
+    saveDraftSearch(encoded);
+  }, [encoded]);
+
+  useEffect(() => {
+    if (planSearchEquals(encoded, normalizedSearch)) return;
     // Short delay: dragging a color picker would otherwise hit the browser's history rate limit.
     const timer = window.setTimeout(() => {
+      lastNavigatedSearchRef.current = encoded;
       void navigate({ to: ".", search: encoded, replace: true, resetScroll: false });
     }, 150);
     return () => window.clearTimeout(timer);
-  }, [encoded, navigate]);
+  }, [encoded, normalizedSearch, navigate]);
 
   // 学期筛选现在也作用于周历：选「秋季」时只画秋季班别，冲突也只在这批块之间计算。
   const allBlocks = useMemo(() => resolveBlocks(state, COURSES), [state]);
@@ -137,15 +191,14 @@ function Index() {
       end: block.end,
       location: block.location,
     }));
-    const preferredTerm = selectedTerm === "ALL" ? undefined : selectedTerm;
-    const picks = fittingPicks(prev, course, occupied, preferredTerm);
-    return picks ? addCourse(prev, course, picks) : addCourse(prev, course);
+    const picks = fittingPicks(prev, course, occupied, selectedTerm);
+    return addCourse(prev, course, picks ?? defaultPicks(course, selectedTerm));
   };
 
   // 加入课程是用户操作，可能产生提示；保持 addByCode 纯函数给批量载入示例用。
   const handleAdd = (code: string) => {
     // 状态更新仍走函数式，连续点击不会互相覆盖。
-    setState((prev) => addByCode(prev, code));
+    updatePlan((prev) => addByCode(prev, code));
     // 用当前状态预判结果：只是用来决定要不要提示，不参与写入。
     const preview = addByCode(state, code);
     if (preview === state) return;
@@ -161,10 +214,10 @@ function Index() {
   const clearTimetable = () => {
     const previous = state;
     if (previous.selections.length === 0) return;
-    setState(EMPTY_STATE);
+    updatePlan(EMPTY_STATE);
     toast(`已清空 ${previous.selections.length} 门课程`, {
       description: "整张课表已移除",
-      action: { label: "撤销", onClick: () => setState(previous) },
+      action: { label: "撤销", onClick: () => updatePlan(previous) },
     });
   };
 
@@ -173,12 +226,12 @@ function Index() {
     if (index === -1) return;
     const removed = state.selections[index]!;
     const removedOverrides = state.overrides[code];
-    setState((prev) => removeCourse(prev, code));
+    updatePlan((prev) => removeCourse(prev, code));
     toast(`已移除 ${code}`, {
       action: {
         label: "撤销",
         onClick: () =>
-          setState((prev) => {
+          updatePlan((prev) => {
             if (prev.selections.some((selection) => selection.code === code)) return prev;
             const selections = [...prev.selections];
             selections.splice(Math.min(index, selections.length), 0, removed);
@@ -326,16 +379,16 @@ function Index() {
                 onAdd={handleAdd}
                 onRemove={removeByCode}
                 onPick={(code, type, sectionId) =>
-                  setState((prev) => setPick(prev, code, type, sectionId))
+                  updatePlan((prev) => setPick(prev, code, type, sectionId))
                 }
-                onColors={(code, colors) => setState((prev) => setColors(prev, code, colors))}
+                onColors={(code, colors) => updatePlan((prev) => setColors(prev, code, colors))}
                 onMeetings={(code, sectionId, meetings) =>
-                  setState((prev) => setMeetings(prev, code, sectionId, meetings))
+                  updatePlan((prev) => setMeetings(prev, code, sectionId, meetings))
                 }
                 onResetMeetings={(code, sectionId) =>
-                  setState((prev) => resetMeetings(prev, code, sectionId))
+                  updatePlan((prev) => resetMeetings(prev, code, sectionId))
                 }
-                onLoadExample={() => setState(EXAMPLE_CODES.reduce(addByCode, EMPTY_STATE))}
+                onLoadExample={() => updatePlan(EXAMPLE_CODES.reduce(addByCode, EMPTY_STATE))}
                 onOpenMobileCalendar={() => setMobileTab("calendar")}
               />
             </div>

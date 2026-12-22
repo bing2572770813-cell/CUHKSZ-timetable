@@ -13,7 +13,13 @@ import { useEffect, useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { blocksForTerm, fittingPicks, resolveBlocks } from "@/lib/schedule/state";
+import {
+  blocksForTerm,
+  fittingPicks,
+  hasUsableTime,
+  resolveBlocks,
+  sectionsForTerm,
+} from "@/lib/schedule/state";
 import { summarizeMeetings } from "@/lib/schedule/time";
 import type {
   Course,
@@ -57,11 +63,6 @@ const TIME_SLOT_OPTIONS: readonly {
 
 function getEffectiveMeetings(courseCode: string, section: Section, state: PlanState): Meeting[] {
   return state.overrides[courseCode]?.[section.id] ?? section.meetings;
-}
-
-/** Without a single section that has real times there is nothing to check against the timetable. */
-function hasUsableTime(course: Course): boolean {
-  return course.sections.some((section) => section.meetings.some((m) => m.start < m.end));
 }
 
 /** Why a course can or cannot join the current timetable; drives both the badge and the filter. */
@@ -201,15 +202,15 @@ export function ControlPanel({
         map.set(course.code, { status: "selected", picks: null });
       } else if (excludedBySelection.has(course.code)) {
         map.set(course.code, { status: "excluded", picks: null });
-      } else if (!hasUsableTime(course)) {
+      } else if (!hasUsableTime(course, selectedTerm)) {
         map.set(course.code, { status: "no-time", picks: null });
       } else {
-        const picks = fittingPicks(state, course, occupiedMeetings);
+        const picks = fittingPicks(state, course, occupiedMeetings, selectedTerm);
         map.set(course.code, { status: picks ? "fit" : "clash", picks });
       }
     }
     return map;
-  }, [courses, selectedCodes, excludedBySelection, state, occupiedMeetings]);
+  }, [courses, selectedCodes, excludedBySelection, state, occupiedMeetings, selectedTerm]);
 
   // 统计高级筛选抽屉里当前激活的条件数量（用于在折叠态展示角标）
   const activeAdvancedCount = useMemo(() => {
@@ -259,11 +260,12 @@ export function ControlPanel({
         return false;
       }
 
-      // 3. 周几与上课时段精细筛选（只要该课存在任意班别在所选周几/时段上课即命中）
+      // 3. 周几与上课时段精细筛选（只要该课在当前学期存在任意班别在所选周几/时段上课即命中）
       if (selectedDays.length > 0 || selectedTimeSlot !== "ALL") {
-        const hasMatchingSection = c.sections.some((sec) => {
+        const hasMatchingSection = sectionsForTerm(c.sections, selectedTerm).some((sec) => {
           const meetings = getEffectiveMeetings(c.code, sec, state);
           return meetings.some((m) => {
+            if (m.start >= m.end) return false;
             const matchDay = selectedDays.length === 0 || selectedDays.includes(m.day);
             const matchSlot =
               !activeSlotConfig ||
@@ -287,6 +289,7 @@ export function ControlPanel({
     selectedTimeSlot,
     activeSlotConfig,
     state,
+    selectedTerm,
   ]);
 
   const hasAnyFilterActive = keyword !== "" || onlyAvailableNoConflict || activeAdvancedCount > 0;
@@ -655,13 +658,14 @@ export function ControlPanel({
                 const selected = selectedCodes.has(course.code);
                 const fit = fitMap.get(course.code);
                 const fitStatus = fit?.status ?? "fit";
-                // 摘要显示点「加入」后真正会用的班别；没有可用班别时退回到第一个有时间段的班别。
+                // 摘要显示点「加入」后真正会用的班别；没有可用班别时退回到当前学期第一个有时间段的班别。
+                const termSections = sectionsForTerm(course.sections, selectedTerm);
                 const lecture =
-                  course.sections.find((s) => s.id === fit?.picks?.LEC) ??
-                  course.sections.find(
+                  termSections.find((s) => s.id === fit?.picks?.LEC) ??
+                  termSections.find(
                     (s) => s.type === "LEC" && s.meetings.some((m) => m.start < m.end),
                   ) ??
-                  course.sections.find((s) => s.type === "LEC");
+                  termSections.find((s) => s.type === "LEC");
                 const lectureMeetings = lecture
                   ? getEffectiveMeetings(course.code, lecture, state).filter(
                       (meeting) => meeting.start < meeting.end,

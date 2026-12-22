@@ -3,11 +3,16 @@ import { describe, expect, it } from "vitest";
 import { findConflicts, findExclusions, layoutBlocks, overlaps } from "@/lib/schedule/conflicts";
 import { COURSES } from "@/lib/schedule/courses";
 import { PRESETS } from "@/lib/schedule/palette";
+import { clearDraft, DRAFT_STORAGE_KEY, loadDraft, saveDraft } from "@/lib/schedule/draft-storage";
 import {
   addCourse,
   blocksForTerm,
+  defaultPicks,
   EMPTY_STATE,
+  fittingPicks,
+  hasUsableTime,
   resolveBlocks,
+  sectionsForTerm,
   setColors,
   setMeetings,
   setPick,
@@ -20,7 +25,13 @@ import {
   type Section,
   type SectionType,
 } from "@/lib/schedule/types";
-import { decodeState, encodeState } from "@/lib/schedule/url-state";
+import {
+  decodeState,
+  encodeState,
+  hasPlanSearch,
+  normalizePlanSearch,
+  planSearchEquals,
+} from "@/lib/schedule/url-state";
 
 function course(code: string): Course {
   const found = COURSES.find((c) => c.code === code);
@@ -272,5 +283,122 @@ describe("resolved blocks", () => {
     expect(blocksForTerm(blocks, "FALL").map((block) => block.key)).toEqual(["fall", "custom"]);
     expect(blocksForTerm(blocks, "SPRING").map((block) => block.key)).toEqual(["spring", "custom"]);
     expect(blocksForTerm(blocks, "ALL")).toHaveLength(3);
+  });
+});
+
+describe("URL search normalization and draft storage", () => {
+  it("normalizes and compares PlanSearch values", () => {
+    expect(normalizePlanSearch({ s: "", o: "" })).toEqual({});
+    expect(hasPlanSearch({})).toBe(false);
+    expect(hasPlanSearch({ s: "" })).toBe(false);
+    expect(hasPlanSearch({ s: "ALPHA1000-FALL_L01-000000-ffffff" })).toBe(true);
+    expect(planSearchEquals({ s: "A", o: "" }, { s: "A" })).toBe(true);
+    expect(planSearchEquals({ s: "A" }, { s: "B" })).toBe(false);
+  });
+
+  it("persists and restores a draft with picks, colors, and overrides", () => {
+    const store = new Map<string, string>();
+    const storage: Pick<Storage, "getItem" | "setItem" | "removeItem"> = {
+      getItem: (key) => store.get(key) ?? null,
+      setItem: (key, value) => void store.set(key, value),
+      removeItem: (key) => void store.delete(key),
+    };
+
+    let state: PlanState = addCourse(addCourse(EMPTY_STATE, ALPHA), BETA);
+    state = setPick(state, "ALPHA1000", "LEC", "FALL_L03");
+    state = setColors(state, "BETA2000", { bg: "#123abc", fg: "#fefefe" });
+    state = setMeetings(state, "ALPHA1000", "FALL_L01", [
+      { day: 5, start: 600, end: 680, location: "新教室 A" },
+    ]);
+
+    saveDraft(state, storage);
+    expect(store.has(DRAFT_STORAGE_KEY)).toBe(true);
+    expect(loadDraft(FIXTURES, storage)).toEqual(state);
+
+    saveDraft(EMPTY_STATE, storage);
+    expect(store.has(DRAFT_STORAGE_KEY)).toBe(false);
+    expect(loadDraft(FIXTURES, storage)).toBeNull();
+  });
+
+  it("validates restored drafts through decodeState and degrades safely on storage errors", () => {
+    const store = new Map<string, string>();
+    const storage: Pick<Storage, "getItem" | "setItem" | "removeItem"> = {
+      getItem: (key) => store.get(key) ?? null,
+      setItem: (key, value) => void store.set(key, value),
+      removeItem: (key) => void store.delete(key),
+    };
+
+    store.set(
+      DRAFT_STORAGE_KEY,
+      JSON.stringify({ s: "REMOVED9999-FALL_L01-000000-ffffff~ALPHA1000-NOPE-zzz-ffffff" }),
+    );
+    const restored = loadDraft(FIXTURES, storage);
+    expect(restored?.selections.map((s) => s.code)).toEqual(["ALPHA1000"]);
+    expect(restored?.selections[0]?.picks).toEqual({ LEC: "FALL_L01", TUT: "FALL_T01" });
+
+    store.set(DRAFT_STORAGE_KEY, "{not valid json");
+    expect(loadDraft(FIXTURES, storage)).toBeNull();
+
+    const throwingStorage: Pick<Storage, "getItem" | "setItem" | "removeItem"> = {
+      getItem: () => {
+        throw new Error("SecurityError");
+      },
+      setItem: () => {
+        throw new Error("QuotaExceededError");
+      },
+      removeItem: () => {
+        throw new Error("SecurityError");
+      },
+    };
+    expect(() => saveDraft(addCourse(EMPTY_STATE, ALPHA), throwingStorage)).not.toThrow();
+    expect(loadDraft(FIXTURES, throwingStorage)).toBeNull();
+    expect(() => clearDraft(throwingStorage)).not.toThrow();
+  });
+});
+
+describe("term-scoped section selection", () => {
+  const mixedCourse: Course = {
+    ...ALPHA,
+    code: "MIXED1000",
+    terms: ["FALL", "SPRING"],
+    sections: [
+      {
+        id: "FALL_L01",
+        term: "FALL",
+        type: "LEC",
+        label: "LEC 01",
+        instructor: "TBA",
+        meetings: [{ day: 1, start: 540, end: 620, location: "A" }],
+      },
+      {
+        id: "SPRING_L01",
+        term: "SPRING",
+        type: "LEC",
+        label: "LEC 01",
+        instructor: "TBA",
+        meetings: [{ day: 3, start: 630, end: 710, location: "B" }],
+      },
+    ],
+  };
+
+  it("restricts fittingPicks to the active term instead of falling back to another term", () => {
+    const occupied = [{ day: 1, start: 540, end: 620, location: "A" }];
+    expect(fittingPicks(EMPTY_STATE, mixedCourse, occupied, "ALL")).toEqual({ LEC: "SPRING_L01" });
+    expect(fittingPicks(EMPTY_STATE, mixedCourse, occupied, "FALL")).toBeNull();
+    expect(fittingPicks(EMPTY_STATE, mixedCourse, occupied, "SPRING")).toEqual({
+      LEC: "SPRING_L01",
+    });
+  });
+
+  it("scopes hasUsableTime, sectionsForTerm, and defaultPicks to the active term", () => {
+    const fallNoTime: Course = {
+      ...mixedCourse,
+      sections: [{ ...mixedCourse.sections[0]!, meetings: [] }, mixedCourse.sections[1]!],
+    };
+    expect(sectionsForTerm(mixedCourse.sections, "FALL").map((s) => s.id)).toEqual(["FALL_L01"]);
+    expect(hasUsableTime(fallNoTime, "ALL")).toBe(true);
+    expect(hasUsableTime(fallNoTime, "FALL")).toBe(false);
+    expect(hasUsableTime(fallNoTime, "SPRING")).toBe(true);
+    expect(defaultPicks(mixedCourse, "SPRING")).toEqual({ LEC: "SPRING_L01" });
   });
 });
