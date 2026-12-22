@@ -793,6 +793,7 @@ function Index() {
               courseByCode={courseByCode}
               credits={displayedCredits}
               conflictCount={conflicts.length}
+              scheduleId={activeSchedule.id}
               scheduleName={activeSchedule.name}
               selectedTerm={selectedTerm}
               termLabel={termLabel}

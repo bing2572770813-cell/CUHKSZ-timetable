@@ -1,11 +1,13 @@
 import { QueryClient } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CampusDaydreamPanel } from "@/components/schedule/CampusDaydreamPanel";
 import { buildCourseIndex } from "@/lib/schedule/catalog";
 import { COURSES } from "@/lib/schedule/courses";
+import { DAYDREAM_QUESTS_STORAGE_KEY } from "@/lib/schedule/daydream";
+import * as postcardModule from "@/lib/schedule/postcard";
 import type { Block } from "@/lib/schedule/types";
 import { routeTree } from "@/routeTree.gen";
 
@@ -43,13 +45,18 @@ const sampleBlocks: Block[] = [
 ];
 
 describe("CampusDaydreamPanel", () => {
-  it("renders RPG stamina progressbars and updates XP when completing a quest", () => {
-    render(
+  beforeEach(() => {
+    window.localStorage.removeItem(DAYDREAM_QUESTS_STORAGE_KEY);
+  });
+
+  it("renders RPG stamina progressbars, persists quest XP across remounts, and resets cleanly", () => {
+    const { unmount } = render(
       <CampusDaydreamPanel
         blocks={sampleBlocks}
         courseByCode={courseByCode}
         credits={6}
         conflictCount={0}
+        scheduleId="plan-persist-test"
         scheduleName="默认方案"
         selectedTerm="ALL"
         onLoadExample={vi.fn()}
@@ -61,12 +68,41 @@ describe("CampusDaydreamPanel", () => {
     const progressbars = screen.getAllByRole("progressbar");
     expect(progressbars.length).toBeGreaterThanOrEqual(7); // 6 days + 1 XP bar
 
+    const resetBtn = screen.getByRole("button", { name: "重置进度" }) as HTMLButtonElement;
+    expect(resetBtn.disabled).toBe(true);
+
     const completeButtons = screen.getAllByRole("button", { name: "完成打卡" });
     expect(completeButtons.length).toBe(2);
 
     fireEvent.click(completeButtons[0]!);
     expect(screen.getByRole("button", { name: "已打卡" })).toBeTruthy();
     expect(screen.getByTestId("daydream-live-region").textContent).toContain("已完成");
+    expect(resetBtn.disabled).toBe(false);
+
+    // Remount to simulate page reload and verify quest progress persisted
+    unmount();
+    render(
+      <CampusDaydreamPanel
+        blocks={sampleBlocks}
+        courseByCode={courseByCode}
+        credits={6}
+        conflictCount={0}
+        scheduleId="plan-persist-test"
+        scheduleName="默认方案"
+        selectedTerm="ALL"
+        onLoadExample={vi.fn()}
+        onReturnToSchedule={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "已打卡" })).toBeTruthy();
+    const resetAfterReload = screen.getByRole("button", { name: "重置进度" }) as HTMLButtonElement;
+    expect(resetAfterReload.disabled).toBe(false);
+
+    fireEvent.click(resetAfterReload);
+    expect(screen.queryByRole("button", { name: "已打卡" })).toBeNull();
+    expect(resetAfterReload.disabled).toBe(true);
+    expect(screen.getByTestId("daydream-live-region").textContent).toContain("已重置");
   });
 
   it("supports switching to serendipity tab and summoning a parallel-universe friend preset", () => {
@@ -90,12 +126,13 @@ describe("CampusDaydreamPanel", () => {
     expect(screen.getByText(/共同偶遇窗口/)).toBeTruthy();
   });
 
-  it("supports switching to soundscape & postcard tab and copying the postcard", async () => {
+  it("supports switching to soundscape & postcard tab, copying text, and saving PNG postcard", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", {
       value: { writeText },
       configurable: true,
     });
+    const downloadSpy = vi.spyOn(postcardModule, "downloadPostcardPng").mockResolvedValue(true);
 
     render(
       <CampusDaydreamPanel
@@ -122,6 +159,15 @@ describe("CampusDaydreamPanel", () => {
     await waitFor(() => {
       expect(writeText).toHaveBeenCalledTimes(1);
     });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "保存明信片图片 (PNG)" }));
+    });
+    await waitFor(() => {
+      expect(downloadSpy).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.getByTestId("daydream-live-region").textContent).toContain("明信片图片");
+    downloadSpy.mockRestore();
   });
 
   it("offers a one-click load example button when the schedule is empty", () => {

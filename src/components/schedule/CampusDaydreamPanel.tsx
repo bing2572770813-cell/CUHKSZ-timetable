@@ -3,9 +3,11 @@ import {
   Coffee,
   Compass,
   Copy,
+  Download,
   Headphones,
   MapPin,
   MoonStar,
+  RotateCcw,
   Shield,
   Sparkles,
   Swords,
@@ -21,12 +23,16 @@ import { Button } from "@/components/ui/button";
 import {
   analyzeSemesterPersona,
   buildRpgWeek,
+  clearCompletedQuestIds,
   findFriendSerendipity,
   findSerendipityWindows,
   FRIEND_PRESETS,
   generateTimeTravelPostcard,
+  loadCompletedQuestIds,
   parseFriendScheduleInput,
+  saveCompletedQuestIds,
 } from "@/lib/schedule/daydream";
+import { downloadPostcardPng } from "@/lib/schedule/postcard";
 import {
   SOUNDSCAPE_PRESETS,
   SoundscapeEngine,
@@ -44,6 +50,7 @@ export interface CampusDaydreamPanelProps {
   courseByCode: ReadonlyMap<string, Course>;
   credits: number;
   conflictCount: number;
+  scheduleId?: string;
   scheduleName: string;
   selectedTerm: TermFilter;
   termLabel?: string | undefined;
@@ -56,6 +63,7 @@ export function CampusDaydreamPanel({
   courseByCode,
   credits,
   conflictCount,
+  scheduleId = "default",
   scheduleName,
   selectedTerm,
   termLabel,
@@ -63,16 +71,24 @@ export function CampusDaydreamPanel({
   onReturnToSchedule,
 }: CampusDaydreamPanelProps) {
   const [lens, setLens] = useState<DaydreamLens>("rpg");
-  const [completedQuestIds, setCompletedQuestIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [completedQuestIds, setCompletedQuestIds] = useState<ReadonlySet<string>>(() =>
+    loadCompletedQuestIds(scheduleId, selectedTerm),
+  );
   const [friendInput, setFriendInput] = useState("");
   const [activeFriendPresetId, setActiveFriendPresetId] = useState<string | null>(null);
   const [friendError, setFriendError] = useState<string | null>(null);
   const [activeMood, setActiveMood] = useState<SoundscapeMood | null>(null);
   const [volume, setVolume] = useState(0.45);
   const [copiedPostcard, setCopiedPostcard] = useState(false);
+  const [downloadingPostcard, setDownloadingPostcard] = useState(false);
+  const [savedPostcardPng, setSavedPostcardPng] = useState(false);
   const [liveStatus, setLiveStatus] = useState("");
 
   const engineRef = useRef<SoundscapeEngine | null>(null);
+
+  useEffect(() => {
+    setCompletedQuestIds(loadCompletedQuestIds(scheduleId, selectedTerm));
+  }, [scheduleId, selectedTerm]);
 
   useEffect(() => {
     const engine = new SoundscapeEngine();
@@ -95,6 +111,10 @@ export function CampusDaydreamPanel({
 
   const serendipityWindows = useMemo(() => findSerendipityWindows(blocks), [blocks]);
 
+  const completedActiveCount = useMemo(
+    () => rpg.quests.filter((q) => completedQuestIds.has(q.id)).length,
+    [rpg.quests, completedQuestIds],
+  );
   const earnedXp = useMemo(
     () => rpg.quests.reduce((sum, q) => sum + (completedQuestIds.has(q.id) ? q.xp : 0), 0),
     [rpg.quests, completedQuestIds],
@@ -142,8 +162,17 @@ export function CampusDaydreamPanel({
         next.add(questId);
         setLiveStatus(`已完成 ${code} 任务，获得 ${xp} 经验值`);
       }
+      saveCompletedQuestIds(scheduleId, selectedTerm, next);
       return next;
     });
+  };
+
+  const handleResetQuests = () => {
+    const empty = new Set<string>();
+    setCompletedQuestIds(empty);
+    clearCompletedQuestIds(scheduleId, selectedTerm);
+    setLiveStatus("已重置本周冒险任务进度");
+    toast("已重置本周冒险任务进度", { description: "冒险者经验值已归零，可以开启新一轮打卡！" });
   };
 
   const handleApplyFriendLink = () => {
@@ -204,6 +233,34 @@ export function CampusDaydreamPanel({
     }
   };
 
+  const handleDownloadPostcardPng = async () => {
+    if (downloadingPostcard) return;
+    setDownloadingPostcard(true);
+    try {
+      const ok = await downloadPostcardPng({
+        persona,
+        rpg,
+        windows: serendipityWindows,
+        scheduleName,
+        termLabel,
+      });
+      if (!ok) {
+        toast("导出图片失败", { description: "当前浏览器环境不支持 Canvas 2D 导出。" });
+        return;
+      }
+      setSavedPostcardPng(true);
+      setLiveStatus("已保存神仙湖暮色明信片图片");
+      toast("已保存明信片图片 (PNG)", {
+        description: "高清暮色插画已下载，可以直接发朋友圈或微信好友！",
+      });
+      window.setTimeout(() => setSavedPostcardPng(false), 2200);
+    } catch {
+      toast("导出图片失败", { description: "生成明信片图片时遇到异常，请稍后重试。" });
+    } finally {
+      setDownloadingPostcard(false);
+    }
+  };
+
   return (
     <section
       aria-labelledby="daydream-heading"
@@ -221,7 +278,7 @@ export function CampusDaydreamPanel({
       </div>
 
       {/* Hero Parallel Universe Card */}
-      <div className="relative overflow-hidden rounded-2xl border border-daydream/30 bg-gradient-to-br from-daydream-soft via-card to-accent/40 p-5 shadow-sm sm:p-6">
+      <div className="relative overflow-hidden rounded-2xl border border-daydream/30 bg-gradient-to-br from-daydream-soft via-card to-accent/40 p-4 shadow-sm sm:p-6">
         <div
           aria-hidden="true"
           className="pointer-events-none absolute -right-12 -top-12 size-48 rounded-full bg-daydream-glow/20 blur-2xl"
@@ -453,20 +510,33 @@ export function CampusDaydreamPanel({
 
           {/* Interactive Quest Log */}
           <div className="rounded-xl border border-border bg-card p-4 shadow-sm sm:p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-start justify-between gap-2.5">
               <div>
                 <h3 className="font-display text-base font-semibold">本周冒险任务日志</h3>
                 <p className="mt-0.5 text-xs text-muted-foreground">
-                  勾选已征服的课程副本，实时累积本周冒险者经验值。
+                  勾选已征服的课程副本，实时累积本周冒险者经验值（自动本地保存）。
                 </p>
               </div>
-              <div className="text-right">
-                <p className="text-xs font-semibold text-daydream-foreground">
-                  Lv.{adventurerLevel} 龙大旅人
-                </p>
-                <p className="text-[11px] tabular-nums text-muted-foreground">
-                  {earnedXp} / {rpg.totalXp} XP
-                </p>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div className="text-right">
+                  <p className="text-xs font-semibold text-daydream-foreground">
+                    Lv.{adventurerLevel} 龙大旅人
+                  </p>
+                  <p className="text-[11px] tabular-nums text-muted-foreground">
+                    {earnedXp} / {rpg.totalXp} XP
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={completedActiveCount === 0}
+                  onClick={handleResetQuests}
+                  className="h-7 gap-1 px-2.5 text-xs"
+                >
+                  <RotateCcw className="size-3" aria-hidden="true" />
+                  重置进度
+                </Button>
               </div>
             </div>
 
@@ -770,31 +840,48 @@ export function CampusDaydreamPanel({
 
           {/* Time-Traveler's Postcard */}
           <div className="rounded-xl border border-daydream/30 bg-card p-4 shadow-sm sm:p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-start justify-between gap-2.5">
               <div>
                 <h3 className="font-display text-base font-semibold">时间旅行明信片</h3>
                 <p className="mt-0.5 text-xs text-muted-foreground">
-                  把此刻的平行学期封存成一封信，寄给 16 周后走出考场的自己。
+                  把此刻的平行学期封存成一封信，或保存为神仙湖暮色插画明信片分享给朋友。
                 </p>
               </div>
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => void handleCopyPostcard()}
-                className="gap-1.5 bg-daydream text-primary-foreground hover:bg-daydream/90"
-              >
-                {copiedPostcard ? (
-                  <Check className="size-3.5" aria-hidden="true" />
-                ) : (
-                  <Copy className="size-3.5" aria-hidden="true" />
-                )}
-                {copiedPostcard ? "已复制明信片" : "复制明信片"}
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={downloadingPostcard}
+                  onClick={() => void handleDownloadPostcardPng()}
+                  className="gap-1.5 bg-daydream text-primary-foreground hover:bg-daydream/90"
+                >
+                  {savedPostcardPng ? (
+                    <Check className="size-3.5" aria-hidden="true" />
+                  ) : (
+                    <Download className="size-3.5" aria-hidden="true" />
+                  )}
+                  {savedPostcardPng ? "已保存图片" : "保存明信片图片 (PNG)"}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void handleCopyPostcard()}
+                  className="gap-1.5"
+                >
+                  {copiedPostcard ? (
+                    <Check className="size-3.5" aria-hidden="true" />
+                  ) : (
+                    <Copy className="size-3.5" aria-hidden="true" />
+                  )}
+                  {copiedPostcard ? "已复制明信片" : "复制明信片"}
+                </Button>
+              </div>
             </div>
 
             <pre
               data-testid="daydream-postcard"
-              className="mt-4 whitespace-pre-wrap rounded-xl border border-daydream/20 bg-daydream-soft/45 p-4 font-sans text-xs leading-relaxed text-foreground sm:text-sm"
+              className="mt-4 whitespace-pre-wrap break-words rounded-xl border border-daydream/20 bg-daydream-soft/45 p-3.5 font-sans text-xs leading-relaxed text-foreground sm:p-4 sm:text-sm"
             >
               {postcardText}
             </pre>

@@ -5,14 +5,21 @@ import { COURSES } from "@/lib/schedule/courses";
 import {
   analyzeSemesterPersona,
   buildRpgWeek,
+  clearCompletedQuestIds,
   computeFreeIntervals,
+  DAYDREAM_QUESTS_STORAGE_KEY,
   findFriendSerendipity,
   findSerendipityWindows,
   generateTimeTravelPostcard,
   intersectIntervals,
+  loadCompletedQuestIds,
   mergeIntervals,
   parseFriendScheduleInput,
+  questProgressBucketKey,
+  saveCompletedQuestIds,
+  type QuestStorageLike,
 } from "@/lib/schedule/daydream";
+import { drawPostcardCanvas } from "@/lib/schedule/postcard";
 import { addCourse, EMPTY_STATE } from "@/lib/schedule/state";
 import type { Block, Course } from "@/lib/schedule/types";
 import { encodeState } from "@/lib/schedule/url-state";
@@ -197,5 +204,121 @@ describe("generateTimeTravelPostcard", () => {
     expect(postcard).toContain("秋季学期");
     expect(postcard).toContain(persona.title);
     expect(postcard).toContain("3 学分");
+  });
+});
+
+describe("RPG quest progress persistence", () => {
+  function makeMemoryStorage(): QuestStorageLike & { map: Map<string, string> } {
+    const map = new Map<string, string>();
+    return {
+      map,
+      getItem: (key) => map.get(key) ?? null,
+      setItem: (key, value) => {
+        map.set(key, value);
+      },
+    };
+  }
+
+  it("saves, loads, isolates per schedule/term bucket, and resets cleanly", () => {
+    const storage = makeMemoryStorage();
+    expect(questProgressBucketKey("plan-a", "FALL")).toBe("plan-a::FALL");
+
+    const savedA = saveCompletedQuestIds("plan-a", "FALL", new Set(["quest-STA2001"]), storage);
+    const savedB = saveCompletedQuestIds("plan-a", "SPRING", new Set(["quest-MAT2040"]), storage);
+    expect(savedA).toBe(true);
+    expect(savedB).toBe(true);
+
+    expect(Array.from(loadCompletedQuestIds("plan-a", "FALL", storage))).toEqual(["quest-STA2001"]);
+    expect(Array.from(loadCompletedQuestIds("plan-a", "SPRING", storage))).toEqual([
+      "quest-MAT2040",
+    ]);
+    expect(Array.from(loadCompletedQuestIds("plan-b", "FALL", storage))).toEqual([]);
+
+    expect(clearCompletedQuestIds("plan-a", "FALL", storage)).toBe(true);
+    expect(Array.from(loadCompletedQuestIds("plan-a", "FALL", storage))).toEqual([]);
+    expect(Array.from(loadCompletedQuestIds("plan-a", "SPRING", storage))).toEqual([
+      "quest-MAT2040",
+    ]);
+  });
+
+  it("falls back safely when storage is unavailable, throws, or contains corrupted JSON", () => {
+    expect(Array.from(loadCompletedQuestIds("plan-a", "ALL", null))).toEqual([]);
+    expect(saveCompletedQuestIds("plan-a", "ALL", new Set(["quest-1"]), null)).toBe(false);
+
+    const throwingStorage: QuestStorageLike = {
+      getItem: () => {
+        throw new Error("SecurityError");
+      },
+      setItem: () => {
+        throw new Error("QuotaExceededError");
+      },
+    };
+    expect(Array.from(loadCompletedQuestIds("plan-a", "ALL", throwingStorage))).toEqual([]);
+    expect(saveCompletedQuestIds("plan-a", "ALL", new Set(["quest-1"]), throwingStorage)).toBe(
+      false,
+    );
+
+    const corruptStorage = makeMemoryStorage();
+    corruptStorage.setItem(DAYDREAM_QUESTS_STORAGE_KEY, "{not valid json");
+    expect(Array.from(loadCompletedQuestIds("plan-a", "ALL", corruptStorage))).toEqual([]);
+  });
+});
+
+describe("drawPostcardCanvas", () => {
+  it("draws persona stamp, couplet, stamina curve, and best free window onto a 2D canvas", () => {
+    const drawnTexts: string[] = [];
+    const gradient = { addColorStop: () => undefined };
+    const mockCtx = {
+      fillStyle: "",
+      strokeStyle: "",
+      lineWidth: 1,
+      font: "",
+      textAlign: "left",
+      textBaseline: "top",
+      save: () => undefined,
+      restore: () => undefined,
+      beginPath: () => undefined,
+      closePath: () => undefined,
+      moveTo: () => undefined,
+      lineTo: () => undefined,
+      arc: () => undefined,
+      arcTo: () => undefined,
+      quadraticCurveTo: () => undefined,
+      bezierCurveTo: () => undefined,
+      fill: () => undefined,
+      stroke: () => undefined,
+      fillRect: () => undefined,
+      strokeRect: () => undefined,
+      setLineDash: () => undefined,
+      createLinearGradient: () => gradient,
+      createRadialGradient: () => gradient,
+      measureText: (text: string) => ({ width: text.length * 10 }),
+      fillText: (text: string) => {
+        drawnTexts.push(text);
+      },
+    } as unknown as CanvasRenderingContext2D;
+
+    const blocks = [
+      makeBlock({ code: "STA2001", day: 1, start: 510, end: 600 }),
+      makeBlock({ code: "MAT2040", day: 1, start: 720, end: 810 }),
+    ];
+    const persona = analyzeSemesterPersona(blocks, courseByCode, 6, 0);
+    const rpg = buildRpgWeek(blocks, courseByCode, 0);
+    const windows = findSerendipityWindows(blocks);
+
+    const dims = drawPostcardCanvas(mockCtx, {
+      persona,
+      rpg,
+      windows,
+      scheduleName: "秋季冲刺版",
+      termLabel: "秋季",
+    });
+
+    expect(dims).toEqual({ width: 1200, height: 780 });
+    expect(drawnTexts.some((t) => t.includes(persona.title))).toBe(true);
+    expect(drawnTexts.some((t) => t.includes(persona.badge))).toBe(true);
+    expect(drawnTexts.some((t) => t.includes(persona.poem[0]))).toBe(true);
+    expect(drawnTexts.some((t) => t.includes("每周精力曲线"))).toBe(true);
+    expect(drawnTexts.some((t) => t.includes("最珍贵的校园留白"))).toBe(true);
   });
 });
