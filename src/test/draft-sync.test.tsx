@@ -11,8 +11,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Toaster } from "@/components/ui/sonner";
 import { COURSES } from "@/lib/schedule/courses";
-import { clearDraft, DRAFT_STORAGE_KEY, saveDraft } from "@/lib/schedule/draft-storage";
 import { addCourse, EMPTY_STATE, setColors, setMeetings } from "@/lib/schedule/state";
+import {
+  createDefaultStore,
+  getActiveSchedule,
+  loadScheduleStore,
+  saveScheduleStore,
+  STORAGE_KEY,
+} from "@/lib/schedule/storage";
 import { encodeState } from "@/lib/schedule/url-state";
 import { Route as IndexRoute } from "@/routes/index";
 
@@ -43,12 +49,12 @@ function makeRouter(initialEntries: string[]) {
 
 describe("draft persistence and URL synchronization", () => {
   beforeEach(() => {
-    clearDraft();
+    window.localStorage.removeItem(STORAGE_KEY);
   });
 
   afterEach(() => {
     vi.useRealTimers();
-    clearDraft();
+    window.localStorage.removeItem(STORAGE_KEY);
   });
 
   it("restores saved draft from localStorage on root URL and mirrors it to the URL", async () => {
@@ -58,7 +64,7 @@ describe("draft persistence and URL synchronization", () => {
     saved = setMeetings(saved, course.code, course.sections[0]!.id, [
       { day: 2, start: 600, end: 680, location: "Lab 101" },
     ]);
-    saveDraft(saved);
+    saveScheduleStore(createDefaultStore(saved));
 
     const { router } = makeRouter(["/"]);
     render(<RouterProvider router={router} />);
@@ -79,7 +85,7 @@ describe("draft persistence and URL synchronization", () => {
   it("applies URL-first precedence over an older localStorage draft", async () => {
     const localCourse = COURSES.find((c) => c.code === "CSC3050")!;
     const sharedCourse = COURSES.find((c) => c.code === "STA2001")!;
-    saveDraft(addCourse(EMPTY_STATE, localCourse));
+    saveScheduleStore(createDefaultStore(addCourse(EMPTY_STATE, localCourse)));
 
     const sharedSearch = encodeState(addCourse(EMPTY_STATE, sharedCourse));
     const { router } = makeRouter([`/?s=${encodeURIComponent(sharedSearch.s!)}`]);
@@ -136,7 +142,7 @@ describe("draft persistence and URL synchronization", () => {
   it("clears localStorage when clearing the timetable and restores on undo", async () => {
     const course = COURSES.find((c) => c.code === "CSC3050")!;
     const saved = addCourse(EMPTY_STATE, course);
-    saveDraft(saved);
+    saveScheduleStore(createDefaultStore(saved));
 
     const { router } = makeRouter(["/"]);
     render(<RouterProvider router={router} />);
@@ -149,7 +155,8 @@ describe("draft persistence and URL synchronization", () => {
 
     await waitFor(() => {
       expect(screen.getByTestId("summary").textContent).toContain("已选 0 门");
-      expect(window.localStorage.getItem(DRAFT_STORAGE_KEY)).toBeNull();
+      const persisted = loadScheduleStore(COURSES);
+      expect(getActiveSchedule(persisted).state.selections).toHaveLength(0);
     });
 
     const undoButton = await screen.findByRole("button", { name: "撤销" });
@@ -157,7 +164,8 @@ describe("draft persistence and URL synchronization", () => {
 
     await waitFor(() => {
       expect(screen.getByTestId("summary").textContent).toContain("已选 1 门");
-      expect(window.localStorage.getItem(DRAFT_STORAGE_KEY)).not.toBeNull();
+      const persisted = loadScheduleStore(COURSES);
+      expect(getActiveSchedule(persisted).state.selections.map((s) => s.code)).toEqual(["CSC3050"]);
     });
   });
 });
