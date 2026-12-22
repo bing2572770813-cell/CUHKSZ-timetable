@@ -1,6 +1,7 @@
 import { CalendarClock, Palette, X } from "lucide-react";
 import { useState } from "react";
 
+import { formatTerm, isUsableMeeting } from "@/lib/schedule/filters";
 import { getMeetings, isOverridden } from "@/lib/schedule/state";
 import { summarizeMeetings } from "@/lib/schedule/time";
 import {
@@ -11,6 +12,7 @@ import {
   type PlanState,
   type SectionType,
   type Selection,
+  type TermFilter,
 } from "@/lib/schedule/types";
 import { cn } from "@/lib/utils";
 
@@ -21,6 +23,7 @@ export interface SelectedCourseCardProps {
   course: Course;
   selection: Selection;
   state: PlanState;
+  selectedTerm?: TermFilter;
   hasConflict: boolean;
   hasExclusion: boolean;
   onPick: (type: SectionType, sectionId: string) => void;
@@ -28,12 +31,14 @@ export interface SelectedCourseCardProps {
   onMeetings: (sectionId: string, meetings: Meeting[]) => void;
   onResetMeetings: (sectionId: string) => void;
   onRemove: () => void;
+  removeButtonRef?: (node: HTMLButtonElement | null) => void;
 }
 
 export function SelectedCourseCard({
   course,
   selection,
   state,
+  selectedTerm = "ALL",
   hasConflict,
   hasExclusion,
   onPick,
@@ -41,20 +46,46 @@ export function SelectedCourseCard({
   onMeetings,
   onResetMeetings,
   onRemove,
+  removeButtonRef,
 }: SelectedCourseCardProps) {
   const [editing, setEditing] = useState(false);
   const [showColors, setShowColors] = useState(false);
 
   const picked = SECTION_TYPES.flatMap((type) => {
-    const ofType = course.sections.filter((s) => s.type === type);
-    const current = ofType.find((s) => s.id === selection.picks[type]) ?? ofType[0];
+    const rawOfType = course.sections.filter((s) => s.type === type);
+    const ofType =
+      selectedTerm === "ALL"
+        ? rawOfType
+        : [...rawOfType].sort(
+            (a, b) => Number(b.term === selectedTerm) - Number(a.term === selectedTerm),
+          );
+    const current = rawOfType.find((s) => s.id === selection.picks[type]) ?? rawOfType[0];
     return current ? [{ type, ofType, current }] : [];
   });
+
+  const mismatchedTermPicks =
+    selectedTerm === "ALL" ? [] : picked.filter(({ current }) => current.term !== selectedTerm);
+
+  const termSwitchTargets =
+    selectedTerm === "ALL"
+      ? []
+      : mismatchedTermPicks
+          .map(({ type, ofType }) => {
+            const preferred =
+              ofType.find(
+                (s) =>
+                  s.term === selectedTerm &&
+                  getMeetings(state, course, s.id).some((m) => m.start < m.end),
+              ) ?? ofType.find((s) => s.term === selectedTerm);
+            return preferred ? { type, sectionId: preferred.id } : null;
+          })
+          .filter((item): item is { type: SectionType; sectionId: string } => item !== null);
 
   // 没有可用时间段时，这门课不会出现在周历上，也不参与冲突检测 —— 必须说清楚。
   const missingTimes = picked.some(
     ({ current }) =>
-      !getMeetings(state, course, current.id).some((meeting) => meeting.start < meeting.end),
+      (selectedTerm === "ALL" || current.term === selectedTerm) &&
+      !getMeetings(state, course, current.id).some(isUsableMeeting),
   );
 
   return (
@@ -85,7 +116,7 @@ export function SelectedCourseCard({
               </span>
             )}
             {hasExclusion && (
-              <span className="rounded bg-caution px-1.5 py-0.5 text-[10px] font-semibold text-caution-foreground">
+              <span className="rounded bg-caution px-1.5 py-0.5 text-[10px] font-semibold text-background">
                 互斥
               </span>
             )}
@@ -95,28 +126,31 @@ export function SelectedCourseCard({
           </p>
         </div>
         <button
+          ref={removeButtonRef}
           type="button"
           aria-label={`移除 ${course.code}`}
           onClick={onRemove}
-          className="grid size-7 cursor-pointer place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+          className="grid size-8 cursor-pointer place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
         >
-          <X className="size-4" />
+          <X className="size-4" aria-hidden="true" />
         </button>
       </div>
 
       <div className="mt-2.5 grid gap-1.5">
         {picked.map(({ type, ofType, current }) => (
           <label key={type} className="grid grid-cols-[2.25rem_minmax(0,1fr)] items-center gap-2">
-            <span className="text-xs font-semibold text-muted-foreground">{type}</span>
+            <span lang="en" className="text-xs font-semibold text-muted-foreground">
+              {type}
+            </span>
             <select
               aria-label={`${course.code} ${type} 班别`}
               value={current.id}
               onChange={(e) => onPick(type, e.target.value)}
-              className="h-8 w-full min-w-0 cursor-pointer rounded-md border border-input bg-background px-2 text-xs focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
+              className="h-8 w-full min-w-0 cursor-pointer rounded-md border border-input bg-background px-2 text-xs focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background"
             >
               {ofType.map((section) => (
                 <option key={section.id} value={section.id}>
-                  {section.term === "FALL" ? "秋季" : "春季"} · {section.label} ·{" "}
+                  {formatTerm(section.term)} · {section.label} ·{" "}
                   {summarizeMeetings(getMeetings(state, course, section.id))} · {section.instructor}
                 </option>
               ))}
@@ -150,24 +184,45 @@ export function SelectedCourseCard({
         )}
       </dl>
 
+      {mismatchedTermPicks.length > 0 && selectedTerm !== "ALL" && (
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-md bg-muted px-2 py-1.5 text-[11px] text-muted-foreground">
+          <span>
+            当前周历仅显示{selectedTerm === "FALL" ? "秋季" : "春季"}班别，所选班别未显示。
+          </span>
+          {termSwitchTargets.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                for (const target of termSwitchTargets) {
+                  onPick(target.type, target.sectionId);
+                }
+              }}
+              className="cursor-pointer font-medium text-primary hover:underline"
+            >
+              切到{selectedTerm === "FALL" ? "秋季" : "春季"}班别
+            </button>
+          )}
+        </div>
+      )}
+
       {missingTimes && (
         <p className="mt-2 rounded-md bg-caution-soft px-2 py-1.5 text-[11px] text-caution-foreground">
           所选班别没有可用上课时间，不会出现在周历上，也不参与冲突检测。可在「编辑时间段」里补上。
         </p>
       )}
 
-      <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border pt-2.5">
+      <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1.5 border-t border-border pt-2">
         <button
           type="button"
           aria-expanded={showColors}
           onClick={() => setShowColors((open) => !open)}
-          className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-primary hover:underline"
+          className="inline-flex min-h-7 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-primary hover:bg-accent/60 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
         >
-          <Palette className="size-3.5" />
+          <Palette className="size-3.5" aria-hidden="true" />
           {showColors ? "收起配色" : "配色"}
           <span
             aria-hidden
-            className="size-3 rounded-sm border border-foreground/20"
+            className="size-3 rounded-sm border border-foreground/25"
             style={{ backgroundColor: selection.bg }}
           />
         </button>
@@ -175,9 +230,9 @@ export function SelectedCourseCard({
           type="button"
           aria-expanded={editing}
           onClick={() => setEditing((open) => !open)}
-          className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-primary hover:underline"
+          className="inline-flex min-h-7 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-primary hover:bg-accent/60 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
         >
-          <CalendarClock className="size-3.5" />
+          <CalendarClock className="size-3.5" aria-hidden="true" />
           {editing ? "收起时间段编辑" : "编辑时间段"}
         </button>
       </div>
