@@ -2,6 +2,7 @@ import { EMPTY_STATE } from "./state";
 import type { Course, PlanState } from "./types";
 import { decodeState, encodeState } from "./url-state";
 
+export const STORAGE_VERSION = 1 as const;
 export const STORAGE_KEY = "cuhksz-timetable:schedules:v1";
 
 export interface SavedSchedule {
@@ -12,7 +13,7 @@ export interface SavedSchedule {
 }
 
 export interface ScheduleStore {
-  version: 1;
+  version: typeof STORAGE_VERSION;
   activeId: string;
   schedules: SavedSchedule[];
 }
@@ -121,31 +122,24 @@ export function createDefaultStore(
   };
 }
 
-export function loadScheduleStore(
+export function parseScheduleStore(
+  raw: string | null,
   courses: readonly Course[],
-  storage: StorageLike | null = getBrowserStorage(),
   now: number = Date.now(),
-): ScheduleStore {
-  if (!storage) return createDefaultStore(EMPTY_STATE, now);
-  let raw: string | null = null;
-  try {
-    raw = storage.getItem(STORAGE_KEY);
-  } catch {
-    return createDefaultStore(EMPTY_STATE, now);
-  }
-  if (!raw) return createDefaultStore(EMPTY_STATE, now);
+): ScheduleStore | null {
+  if (!raw) return null;
 
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
-    return createDefaultStore(EMPTY_STATE, now);
+    return null;
   }
 
-  if (!parsed || typeof parsed !== "object") return createDefaultStore(EMPTY_STATE, now);
+  if (!parsed || typeof parsed !== "object") return null;
   const record = parsed as Partial<ScheduleStore>;
   if (!Array.isArray(record.schedules) || record.schedules.length === 0) {
-    return createDefaultStore(EMPTY_STATE, now);
+    return null;
   }
 
   const seenIds = new Set<string>();
@@ -172,14 +166,29 @@ export function loadScheduleStore(
     });
   }
 
-  if (schedules.length === 0) return createDefaultStore(EMPTY_STATE, now);
+  if (schedules.length === 0) return null;
 
   const activeId =
     typeof record.activeId === "string" && schedules.some((s) => s.id === record.activeId)
       ? record.activeId
       : schedules[0]!.id;
 
-  return { version: 1, activeId, schedules };
+  return { version: STORAGE_VERSION, activeId, schedules };
+}
+
+export function loadScheduleStore(
+  courses: readonly Course[],
+  storage: StorageLike | null = getBrowserStorage(),
+  now: number = Date.now(),
+): ScheduleStore {
+  if (!storage) return createDefaultStore(EMPTY_STATE, now);
+  let raw: string | null = null;
+  try {
+    raw = storage.getItem(STORAGE_KEY);
+  } catch {
+    return createDefaultStore(EMPTY_STATE, now);
+  }
+  return parseScheduleStore(raw, courses, now) ?? createDefaultStore(EMPTY_STATE, now);
 }
 
 export function saveScheduleStore(
@@ -311,6 +320,50 @@ function sameEncoded(a: PlanState, b: PlanState): boolean {
   return (ea.s ?? "") === (eb.s ?? "") && (ea.o ?? "") === (eb.o ?? "");
 }
 
+export type SharedImportAction = "noop" | "switched" | "populated" | "created";
+
+export interface SharedImportResult {
+  store: ScheduleStore;
+  action: SharedImportAction;
+  schedule: SavedSchedule;
+}
+
+/**
+ * Integrates a timetable decoded from a shared URL into the local schedule store without
+ * overwriting existing user schedules, returning metadata so the UI can explain what happened.
+ */
+export function importSharedScheduleWithMeta(
+  store: ScheduleStore,
+  sharedState: PlanState,
+  now: number = Date.now(),
+): SharedImportResult {
+  if (sharedState.selections.length === 0) {
+    return { store, action: "noop", schedule: getActiveSchedule(store) };
+  }
+  const matching = store.schedules.find((schedule) => sameEncoded(schedule.state, sharedState));
+  if (matching) {
+    const next = switchSchedule(store, matching.id);
+    return {
+      store: next,
+      action: matching.id === store.activeId ? "noop" : "switched",
+      schedule: getActiveSchedule(next),
+    };
+  }
+  if (store.schedules.length === 1 && store.schedules[0]!.state.selections.length === 0) {
+    const next = updateActiveScheduleState(store, sharedState, now);
+    return { store: next, action: "populated", schedule: getActiveSchedule(next) };
+  }
+  const used = new Set(store.schedules.map((s) => s.name));
+  let name = "分享课表";
+  let index = 2;
+  while (used.has(name)) {
+    name = `分享课表 ${index}`;
+    index += 1;
+  }
+  const next = createSchedule(store, name, sharedState, now);
+  return { store: next, action: "created", schedule: getActiveSchedule(next) };
+}
+
 /**
  * Integrates a timetable decoded from a shared URL into the local schedule store without
  * overwriting existing user schedules.
@@ -320,18 +373,23 @@ export function importSharedSchedule(
   sharedState: PlanState,
   now: number = Date.now(),
 ): ScheduleStore {
-  if (sharedState.selections.length === 0) return store;
-  const matching = store.schedules.find((schedule) => sameEncoded(schedule.state, sharedState));
-  if (matching) return switchSchedule(store, matching.id);
-  if (store.schedules.length === 1 && store.schedules[0]!.state.selections.length === 0) {
-    return updateActiveScheduleState(store, sharedState, now);
+  return importSharedScheduleWithMeta(store, sharedState, now).store;
+}
+
+/**
+ * Reconciles an external browser Back/Forward URL change against saved schedules without
+ * clobbering existing saved plans.
+ */
+export function syncScheduleFromUrl(
+  store: ScheduleStore,
+  urlState: PlanState,
+  now: number = Date.now(),
+): ScheduleStore {
+  const current = getActiveSchedule(store);
+  if (sameEncoded(current.state, urlState)) return store;
+  if (urlState.selections.length === 0) {
+    const existingEmpty = store.schedules.find((s) => s.state.selections.length === 0);
+    return existingEmpty ? switchSchedule(store, existingEmpty.id) : store;
   }
-  const used = new Set(store.schedules.map((s) => s.name));
-  let name = "分享课表";
-  let index = 2;
-  while (used.has(name)) {
-    name = `分享课表 ${index}`;
-    index += 1;
-  }
-  return createSchedule(store, name, sharedState, now);
+  return importSharedScheduleWithMeta(store, urlState, now).store;
 }

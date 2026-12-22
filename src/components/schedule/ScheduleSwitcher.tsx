@@ -1,15 +1,17 @@
 import { Check, ChevronDown, Copy, FolderKanban, Pencil, Plus, Trash2, X } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import type { SavedSchedule } from "@/lib/schedule/storage";
+import type { Course } from "@/lib/schedule/types";
 import { cn } from "@/lib/utils";
 
 export interface ScheduleSwitcherProps {
   schedules: readonly SavedSchedule[];
   activeId: string;
+  courses?: readonly Course[];
   onSelect: (id: string) => void;
   onCreate: () => void;
   onRename: (id: string, name: string) => void;
@@ -20,6 +22,7 @@ export interface ScheduleSwitcherProps {
 export function ScheduleSwitcher({
   schedules,
   activeId,
+  courses,
   onSelect,
   onCreate,
   onRename,
@@ -29,6 +32,11 @@ export function ScheduleSwitcher({
   const [open, setOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftName, setDraftName] = useState("");
+
+  const creditsByCode = useMemo(
+    () => new Map((courses ?? []).map((course) => [course.code, course.credits])),
+    [courses],
+  );
 
   const active = schedules.find((s) => s.id === activeId) ?? schedules[0];
 
@@ -160,6 +168,12 @@ export function ScheduleSwitcher({
                       <span className="truncate font-medium text-foreground">{schedule.name}</span>
                       <span className="ml-auto shrink-0 tabular-nums text-[11px] text-muted-foreground">
                         {schedule.state.selections.length} 门
+                        {courses && schedule.state.selections.length > 0
+                          ? ` · ${schedule.state.selections.reduce(
+                              (sum, sel) => sum + (creditsByCode.get(sel.code) ?? 0),
+                              0,
+                            )} 学分`
+                          : ""}
                       </span>
                     </button>
                     <div className="flex shrink-0 items-center">

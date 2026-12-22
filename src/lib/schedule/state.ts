@@ -24,7 +24,12 @@ export function defaultPicks(
   for (const type of SECTION_TYPES) {
     const first =
       (preferredTerm
-        ? course.sections.find((s) => s.type === type && s.term === preferredTerm)
+        ? (course.sections.find(
+            (s) =>
+              s.type === type &&
+              s.term === preferredTerm &&
+              s.meetings.some((m) => m.start < m.end),
+          ) ?? course.sections.find((s) => s.type === type && s.term === preferredTerm))
         : undefined) ?? course.sections.find((s) => s.type === type);
     if (first) picks[type] = first.id;
   }

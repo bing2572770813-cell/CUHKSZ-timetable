@@ -2,11 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import { findConflicts, findExclusions, layoutBlocks, overlaps } from "@/lib/schedule/conflicts";
 import { COURSES, EXAMPLE_CODES } from "@/lib/schedule/courses";
-import { generateIcs } from "@/lib/schedule/export";
+import { drawTimetableCanvas, generateIcs } from "@/lib/schedule/export";
 import { PRESETS } from "@/lib/schedule/palette";
 import {
   addCourse,
   blocksForTerm,
+  defaultPicks,
   EMPTY_STATE,
   fittingPicks,
   resolveBlocks,
@@ -21,11 +22,15 @@ import {
   duplicateSchedule,
   getActiveSchedule,
   importSharedSchedule,
+  importSharedScheduleWithMeta,
   loadScheduleStore,
+  parseScheduleStore,
   renameSchedule,
   saveScheduleStore,
   STORAGE_KEY,
+  STORAGE_VERSION,
   switchSchedule,
+  syncScheduleFromUrl,
   updateActiveScheduleState,
   type StorageLike,
 } from "@/lib/schedule/storage";
@@ -351,6 +356,31 @@ describe("onboarding example courses", () => {
         `example course ${code} produced no drawable blocks`,
       ).toBe(true);
     }
+    expect(findConflicts(blocks)).toEqual([]);
+
+    // Also verify EXAMPLE_CODES works cleanly when filtered to FALL or SPRING
+    for (const term of ["FALL", "SPRING"] as const) {
+      let termState = EMPTY_STATE;
+      for (const code of EXAMPLE_CODES) {
+        const found = COURSES.find((c) => c.code === code)!;
+        const occupied = blocksForTerm(resolveBlocks(termState, COURSES), term).map((b) => ({
+          day: b.day,
+          start: b.start,
+          end: b.end,
+          location: b.location,
+        }));
+        const picks =
+          fittingPicks(termState, found, occupied, term, true) ?? defaultPicks(found, term);
+        termState = addCourse(termState, found, picks);
+      }
+      const termBlocks = blocksForTerm(resolveBlocks(termState, COURSES), term);
+      for (const code of EXAMPLE_CODES) {
+        expect(
+          termBlocks.some((b) => b.code === code),
+          `example course ${code} produced no drawable blocks in ${term}`,
+        ).toBe(true);
+      }
+    }
   });
 });
 
@@ -465,6 +495,46 @@ describe("localStorage persistence & multi-schedule CRUD", () => {
     expect(store.schedules).toHaveLength(1);
     expect(getActiveSchedule(store).state).toEqual(EMPTY_STATE);
   });
+
+  it("handles Back/Forward URL sync and shared-link metadata without clobbering saved plans", () => {
+    const stateA = addCourse(EMPTY_STATE, ALPHA);
+    const stateB = addCourse(EMPTY_STATE, BETA);
+    const stateAB = addCourse(stateA, BETA);
+
+    let store = createDefaultStore(stateA, 1000);
+    store = createSchedule(store, "方案 B", stateB, 1001);
+    expect(store.version).toBe(STORAGE_VERSION);
+
+    // Navigating Back to "/" (empty URL) must NOT overwrite active saved plan with EMPTY_STATE
+    const afterEmptyUrl = syncScheduleFromUrl(store, EMPTY_STATE, 1002);
+    expect(afterEmptyUrl.schedules).toHaveLength(2);
+    expect(getActiveSchedule(afterEmptyUrl).state).toEqual(stateB);
+
+    // Navigating Back to a URL matching Plan 1 switches to Plan 1 cleanly
+    const afterMatchUrl = syncScheduleFromUrl(store, stateA, 1003);
+    expect(afterMatchUrl.schedules).toHaveLength(2);
+    expect(getActiveSchedule(afterMatchUrl).state).toEqual(stateA);
+
+    // Importing a brand-new shared schedule returns action="created" and preserves existing plans
+    const imported = importSharedScheduleWithMeta(afterMatchUrl, stateAB, 1004);
+    expect(imported.action).toBe("created");
+    expect(imported.schedule.name).toBe("分享课表");
+    expect(imported.store.schedules).toHaveLength(3);
+
+    // Importing the same shared schedule again switches/noops without creating duplicates
+    const switchedBack = importSharedScheduleWithMeta(
+      switchSchedule(imported.store, imported.store.schedules[0]!.id),
+      stateAB,
+      1005,
+    );
+    expect(switchedBack.action).toBe("switched");
+    expect(switchedBack.store.schedules).toHaveLength(3);
+
+    // parseScheduleStore handles cross-tab payload serialization cleanly
+    const reparsed = parseScheduleStore(JSON.stringify(switchedBack.store), FIXTURES, 1006);
+    expect(reparsed?.schedules).toHaveLength(3);
+    expect(reparsed?.activeId).toBe(switchedBack.store.activeId);
+  });
 });
 
 describe("iCalendar (.ics) export", () => {
@@ -533,5 +603,113 @@ describe("iCalendar (.ics) export", () => {
     expect(ics).toContain("RRULE:FREQ=WEEKLY;BYDAY=WE;COUNT=14\r\n");
     expect(ics).toContain("LOCATION:Teaching A\\, Room 101\\; Bldg B\r\n");
     expect(ics).toContain("SUMMARY:ALPHA1000 Fixture Alpha (LEC 01)\r\n");
+  });
+
+  it("folds long UTF-8 CJK lines at 75 octets without splitting multi-byte characters", () => {
+    const longCourse: Course = {
+      ...ALPHA,
+      code: "LONG3001",
+      name: "人工智能与机器学习高级专题研讨课程及实践项目设计导论",
+    };
+    const blocks: Block[] = [
+      {
+        key: "LONG3001:FALL_L01:0",
+        code: "LONG3001",
+        sectionId: "FALL_L01",
+        term: "FALL",
+        label: "LEC 01",
+        day: 2,
+        start: 10 * 60 + 30,
+        end: 11 * 60 + 50,
+        location: "教学楼 A 座 101 室",
+        instructor: "张教授",
+        bg: "#2f6f5e",
+        fg: "#ffffff",
+      },
+    ];
+
+    const ics = generateIcs(blocks, [longCourse], {
+      calendarName: "我的 2026 秋季主力选课方案",
+      semesterStart: new Date(2026, 8, 1),
+      dtStamp: new Date(Date.UTC(2026, 8, 1, 0, 0, 0)),
+    });
+
+    const rawLines = ics.split("\r\n").filter((line) => line.length > 0);
+    const encoder = new TextEncoder();
+    for (const line of rawLines) {
+      expect(encoder.encode(line).length, `Line exceeds 75 octets: ${line}`).toBeLessThanOrEqual(
+        75,
+      );
+      expect(line).not.toContain("\uFFFD");
+    }
+    const unfolded = ics.replace(/\r\n /g, "");
+    expect(unfolded).toContain(
+      "SUMMARY:LONG3001 人工智能与机器学习高级专题研讨课程及实践项目设计导论 (LEC 01)",
+    );
+    expect(unfolded).toContain("学分：3 · 学院：SDS");
+  });
+});
+
+describe("PNG canvas timetable renderer", () => {
+  it("draws course blocks, titles, and conflict badges without errors", () => {
+    const drawnTexts: string[] = [];
+    const mockCtx = {
+      fillStyle: "",
+      strokeStyle: "",
+      lineWidth: 1,
+      font: "",
+      textBaseline: "alphabetic",
+      textAlign: "left",
+      globalAlpha: 1,
+      fillRect: () => undefined,
+      strokeRect: () => undefined,
+      beginPath: () => undefined,
+      moveTo: () => undefined,
+      lineTo: () => undefined,
+      arcTo: () => undefined,
+      closePath: () => undefined,
+      fill: () => undefined,
+      stroke: () => undefined,
+      save: () => undefined,
+      restore: () => undefined,
+      clip: () => undefined,
+      setLineDash: () => undefined,
+      measureText: (text: string) => ({ width: text.length * 7 }),
+      fillText: (text: string) => {
+        drawnTexts.push(text);
+      },
+    } as unknown as CanvasRenderingContext2D;
+
+    const blocks: Block[] = [
+      {
+        key: "ALPHA1000:FALL_L01:0",
+        code: "ALPHA1000",
+        sectionId: "FALL_L01",
+        term: "FALL",
+        label: "LEC 01",
+        day: 1,
+        start: 9 * 60,
+        end: 10 * 60 + 20,
+        location: "LT-1",
+        instructor: "Prof. A",
+        bg: "#2f6f5e",
+        fg: "#ffffff",
+      },
+    ];
+
+    const dims = drawTimetableCanvas(
+      mockCtx,
+      blocks,
+      new Map([["ALPHA1000:FALL_L01:0", { col: 0, cols: 1 }]]),
+      new Set(["ALPHA1000:FALL_L01:0"]),
+      { title: "秋季方案", subtitle: "已选 1 门 · 3 学分", courses: FIXTURES },
+    );
+
+    expect(dims.width).toBe(1280);
+    expect(dims.height).toBeGreaterThanOrEqual(520);
+    expect(drawnTexts).toContain("秋季方案");
+    expect(drawnTexts).toContain("ALPHA1000 LEC 01");
+    expect(drawnTexts).toContain("Fixture Alpha");
+    expect(drawnTexts).toContain("冲突");
   });
 });

@@ -56,6 +56,7 @@ export function ExportMenu({
       const ok = await downloadTimetablePng(blocks, slots, conflictKeys, {
         title: `${scheduleName}${termSuffix}`,
         subtitle: `已选 ${courseCount} 门 · ${credits} 学分`,
+        courses,
       });
       if (ok) {
         toast.success("已导出课表图片 (.png)");
@@ -82,12 +83,12 @@ export function ExportMenu({
           导出课表
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-52">
+      <DropdownMenuContent align="end" className="w-60">
         <DropdownMenuItem onSelect={handleExportIcs} className="cursor-pointer gap-2">
           <CalendarArrowDown className="size-4 text-muted-foreground" />
           <div className="grid">
             <span className="text-xs font-medium">导出日历 (.ics)</span>
-            <span className="text-[11px] text-muted-foreground">每周重复日程，支持导入日历</span>
+            <span className="text-[11px] text-muted-foreground">14 周重复日程 · Asia/Shanghai</span>
           </div>
         </DropdownMenuItem>
         <DropdownMenuItem
@@ -99,7 +100,9 @@ export function ExportMenu({
           <ImageDown className="size-4 text-muted-foreground" />
           <div className="grid">
             <span className="text-xs font-medium">导出图片 (.png)</span>
-            <span className="text-[11px] text-muted-foreground">高清周课表图片，便于保存分享</span>
+            <span className="text-[11px] text-muted-foreground">
+              2x 高清周课表图片，含课名与教室
+            </span>
           </div>
         </DropdownMenuItem>
       </DropdownMenuContent>

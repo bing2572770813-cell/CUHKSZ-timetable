@@ -32,11 +32,14 @@ import {
   deleteSchedule,
   duplicateSchedule,
   getActiveSchedule,
-  importSharedSchedule,
+  importSharedScheduleWithMeta,
   loadScheduleStore,
+  parseScheduleStore,
   renameSchedule,
   saveScheduleStore,
+  STORAGE_KEY,
   switchSchedule,
+  syncScheduleFromUrl,
   updateActiveScheduleState,
   type ScheduleStore,
 } from "@/lib/schedule/storage";
@@ -110,10 +113,19 @@ function Index() {
     setReady(true);
     const saved = loadScheduleStore(COURSES);
     const hasUrlSchedule = Boolean(search.s);
-    const nextStore = hasUrlSchedule
-      ? importSharedSchedule(saved, decodeState(search, COURSES))
-      : saved;
-    setStore(nextStore);
+    if (hasUrlSchedule) {
+      const result = importSharedScheduleWithMeta(saved, decodeState(search, COURSES));
+      setStore(result.store);
+      if (result.action === "created") {
+        toast(`已导入分享课表为「${result.schedule.name}」`, {
+          description: `原有 ${saved.schedules.length} 个本地方案均已保留`,
+        });
+      } else if (result.action === "switched") {
+        toast(`已切换到匹配的本地方案「${result.schedule.name}」`);
+      }
+    } else {
+      setStore(saved);
+    }
     setHydrated(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -124,17 +136,26 @@ function Index() {
     saveScheduleStore(store);
   }, [store, hydrated]);
 
-  // Preserve browser Back/Forward navigation: when URL search changes externally, sync state from it.
+  // Sync schedule changes made in other browser tabs via the storage event.
+  useEffect(() => {
+    if (!hydrated) return;
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key !== STORAGE_KEY || !event.newValue) return;
+      const incoming = parseScheduleStore(event.newValue, COURSES);
+      if (incoming) setStore(incoming);
+    };
+    window.addEventListener("storage", handleStorage);
+    return () => window.removeEventListener("storage", handleStorage);
+  }, [hydrated]);
+
+  // Preserve browser Back/Forward navigation: when URL search changes externally, reconcile without
+  // overwriting existing saved plans.
   useEffect(() => {
     if (!hydrated) return;
     if (sameSearch(search, lastSyncedRef.current)) return;
     lastSyncedRef.current = search;
     const decoded = decodeState(search, COURSES);
-    setStore((prevStore) => {
-      const currentEncoded = encodeState(getActiveSchedule(prevStore).state);
-      if (sameSearch(currentEncoded, search)) return prevStore;
-      return updateActiveScheduleState(prevStore, decoded);
-    });
+    setStore((prevStore) => syncScheduleFromUrl(prevStore, decoded));
   }, [search, hydrated]);
 
   // 【2 的位置】从 state.selections 提取当前已选课程代码，传给修读进度组件做“本学期拟选”双色预览
@@ -199,6 +220,21 @@ function Index() {
     (sum, sel) => sum + (COURSES.find((c) => c.code === sel.code)?.credits ?? 0),
     0,
   );
+  const displayedCourseCodes = useMemo(
+    () =>
+      selectedTerm === "ALL"
+        ? state.selections.map((s) => s.code)
+        : Array.from(new Set(blocks.map((b) => b.code))),
+    [selectedTerm, state.selections, blocks],
+  );
+  const displayedCredits = useMemo(
+    () =>
+      displayedCourseCodes.reduce(
+        (sum, code) => sum + (COURSES.find((c) => c.code === code)?.credits ?? 0),
+        0,
+      ),
+    [displayedCourseCodes],
+  );
 
   const addByCode = (prev: PlanState, code: string) => {
     const course = COURSES.find((c) => c.code === code);
@@ -226,8 +262,12 @@ function Index() {
     const preview = addByCode(state, code);
     if (preview === state) return;
     // 目录里有大量没有上课时间的班别：加进去课表是空的，必须当场说清楚。
-    if (!resolveBlocks(preview, COURSES).some((block) => block.code === code)) {
-      toast(`${code} 没有可用的上课时间`, {
+    if (
+      !blocksForTerm(resolveBlocks(preview, COURSES), selectedTerm).some(
+        (block) => block.code === code,
+      )
+    ) {
+      toast(termLabel ? `${code} 在${termLabel}没有可用的上课时间` : `${code} 没有可用的上课时间`, {
         description: "课表上不会显示它；可在卡片里的「编辑时间段」补上。",
       });
     }
@@ -288,6 +328,7 @@ function Index() {
             <ScheduleSwitcher
               schedules={store.schedules}
               activeId={store.activeId}
+              courses={COURSES}
               onSelect={(id) => setStore((prev) => switchSchedule(prev, id))}
               onCreate={() => {
                 setStore((prev) => createSchedule(prev));
@@ -302,13 +343,20 @@ function Index() {
                 toast("已复制当前课表方案");
               }}
               onDelete={(id) => {
-                const target = store.schedules.find((s) => s.id === id);
+                const previousStore = store;
+                const target = previousStore.schedules.find((s) => s.id === id);
                 setStore((prev) => deleteSchedule(prev, id));
                 if (target) {
                   toast(
-                    store.schedules.length > 1
+                    previousStore.schedules.length > 1
                       ? `已删除「${target.name}」`
                       : `已重置「${target.name}」`,
+                    {
+                      action: {
+                        label: "撤销",
+                        onClick: () => setStore(previousStore),
+                      },
+                    },
                   );
                 }
               }}
@@ -327,8 +375,8 @@ function Index() {
               conflictKeys={conflictKeys}
               courses={COURSES}
               selectedTerm={selectedTerm}
-              credits={credits}
-              courseCount={state.selections.length}
+              credits={displayedCredits}
+              courseCount={displayedCourseCodes.length}
             />
             <ShareButton search={encoded} />
             <Button

@@ -609,6 +609,7 @@ export function ControlPanel({
                   course={course}
                   selection={selection}
                   state={state}
+                  selectedTerm={selectedTerm}
                   hasConflict={conflictCodes.has(course.code)}
                   hasExclusion={exclusionCodes.has(course.code)}
                   onPick={(type, sectionId) => onPick(course.code, type, sectionId)}
@@ -666,17 +667,20 @@ export function ControlPanel({
                 const selected = selectedCodes.has(course.code);
                 const fit = fitMap.get(course.code);
                 const fitStatus = fit?.status ?? "fit";
-                // 摘要显示点「加入」后真正会用的班别；没有可用班别时退回到当前学期第一个有时间段的班别。
+                // 摘要显示点「加入」后真正会用的班别；没有可用班别时仅在当前学期班别内退回，绝不混入另一学期时间。
                 const termSections = sectionsForTerm(course, selectedTerm);
                 const lecture =
-                  course.sections.find((s) => s.id === fit?.picks?.LEC) ??
+                  termSections.find((s) => s.id === fit?.picks?.LEC) ??
                   termSections.find(
                     (s) =>
                       s.type === "LEC" &&
                       getEffectiveMeetings(course.code, s, state).some((m) => m.start < m.end),
                   ) ??
+                  termSections.find((s) =>
+                    getEffectiveMeetings(course.code, s, state).some((m) => m.start < m.end),
+                  ) ??
                   termSections.find((s) => s.type === "LEC") ??
-                  course.sections.find((s) => s.type === "LEC");
+                  termSections[0];
                 const lectureMeetings = lecture
                   ? getEffectiveMeetings(course.code, lecture, state).filter(
                       (meeting) => meeting.start < meeting.end,

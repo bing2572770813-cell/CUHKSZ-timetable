@@ -22,6 +22,7 @@ export interface PngExportOptions {
   title?: string;
   subtitle?: string;
   scale?: number;
+  courses?: readonly Course[];
 }
 
 function pad2(value: number): string {
@@ -36,17 +37,39 @@ function escapeIcsText(value: string): string {
     .replace(/,/g, "\\,");
 }
 
-/** RFC 5545 Section 3.1 line folding at 75 characters with CRLF + single space continuation. */
+function codePointUtf8Bytes(codePoint: number): number {
+  if (codePoint <= 0x7f) return 1;
+  if (codePoint <= 0x7ff) return 2;
+  if (codePoint <= 0xffff) return 3;
+  return 4;
+}
+
+/**
+ * RFC 5545 Section 3.1 line folding at 75 UTF-8 octets with CRLF + single space continuation,
+ * respecting Unicode code-point boundaries so multi-byte CJK characters are never split.
+ */
 function foldIcsLine(line: string): string {
-  const maxLen = 75;
-  if (line.length <= maxLen) return line;
+  const maxOctets = 75;
   const parts: string[] = [];
-  let offset = 0;
-  let limit = maxLen;
-  while (offset < line.length) {
-    parts.push(line.slice(offset, offset + limit));
-    offset += limit;
-    limit = maxLen - 1;
+  let current = "";
+  let currentBytes = 0;
+  let limit = maxOctets;
+
+  for (const ch of line) {
+    const cp = ch.codePointAt(0) ?? 0;
+    const bytes = codePointUtf8Bytes(cp);
+    if (currentBytes + bytes > limit && current.length > 0) {
+      parts.push(current);
+      current = ch;
+      currentBytes = bytes;
+      limit = maxOctets - 1; // Leading space on continuation line consumes 1 octet.
+    } else {
+      current += ch;
+      currentBytes += bytes;
+    }
+  }
+  if (current.length > 0 || parts.length === 0) {
+    parts.push(current);
   }
   return parts.join("\r\n ");
 }
@@ -138,6 +161,7 @@ export function generateIcs(
       `班别：${block.label}`,
       block.term ? `学期：${block.term === "FALL" ? "秋季" : "春季"}` : "",
       block.instructor ? `教师：${block.instructor}` : "",
+      course ? `学分：${course.credits} · 学院：${course.school}` : "",
     ].filter(Boolean);
 
     const safeUidKey = block.key.replace(/[^a-zA-Z0-9._-]/g, "_");
@@ -346,6 +370,10 @@ export function drawTimetableCanvas(
     }
   }
 
+  const courseNameByCode = new Map(
+    (options.courses ?? []).map((course) => [course.code, course.name]),
+  );
+
   // Course blocks
   for (const block of drawable) {
     const start = Math.max(block.start, rangeStart);
@@ -360,13 +388,14 @@ export function drawTimetableCanvas(
     const w = Math.max(8, subColWidth - 6);
     const h = Math.max(18, yForMinute(end) - yForMinute(start) - 4);
     const conflict = conflictKeys.has(block.key);
+    const courseName = courseNameByCode.get(block.code);
 
     drawRoundedRect(ctx, x, y, w, h, 7);
     ctx.fillStyle = block.bg;
     ctx.fill();
 
     ctx.lineWidth = conflict ? 2.5 : 1;
-    ctx.strokeStyle = conflict ? "#dc2626" : "rgba(17, 24, 39, 0.12)";
+    ctx.strokeStyle = conflict ? "#dc2626" : "rgba(17, 24, 39, 0.14)";
     ctx.stroke();
 
     // Text inside block
@@ -375,6 +404,8 @@ export function drawTimetableCanvas(
     ctx.clip();
 
     const textX = x + 8;
+    const badgeWidth = conflict && w >= 92 ? 34 : 0;
+    const headerMaxW = w - 16 - (badgeWidth > 0 ? badgeWidth + 4 : 0);
     const maxTextW = w - 16;
     ctx.fillStyle = block.fg;
     ctx.textAlign = "left";
@@ -382,7 +413,21 @@ export function drawTimetableCanvas(
 
     let cursorY = y + 6;
     ctx.font = `600 12px ${fontSans}`;
-    ctx.fillText(truncateText(ctx, `${block.code} ${block.label}`, maxTextW), textX, cursorY);
+    ctx.fillText(truncateText(ctx, `${block.code} ${block.label}`, headerMaxW), textX, cursorY);
+
+    if (badgeWidth > 0) {
+      drawRoundedRect(ctx, x + w - badgeWidth - 6, y + 5, badgeWidth, 15, 4);
+      ctx.fillStyle = "#dc2626";
+      ctx.fill();
+      ctx.fillStyle = "#ffffff";
+      ctx.font = `600 10px ${fontSans}`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("冲突", x + w - badgeWidth / 2 - 6, y + 12.5);
+      ctx.fillStyle = block.fg;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+    }
     cursorY += 16;
 
     if (h >= 38) {
@@ -394,17 +439,35 @@ export function drawTimetableCanvas(
       );
       cursorY += 15;
     }
-    if (h >= 56 && block.location) {
-      ctx.globalAlpha = 0.92;
+    if (courseName && h >= 54 && cursorY + 13 <= y + h - 4) {
+      ctx.globalAlpha = 0.94;
+      ctx.font = `500 11px ${fontSans}`;
+      ctx.fillText(truncateText(ctx, courseName, maxTextW), textX, cursorY);
+      cursorY += 15;
+    }
+    if (block.location && cursorY + 13 <= y + h - 4) {
+      ctx.globalAlpha = 0.9;
+      ctx.font = `400 11px ${fontSans}`;
       ctx.fillText(truncateText(ctx, block.location, maxTextW), textX, cursorY);
       cursorY += 15;
     }
-    if (h >= 74 && block.instructor) {
-      ctx.globalAlpha = 0.82;
+    if (block.instructor && cursorY + 13 <= y + h - 4) {
+      ctx.globalAlpha = 0.8;
+      ctx.font = `400 10.5px ${fontSans}`;
       ctx.fillText(truncateText(ctx, block.instructor, maxTextW), textX, cursorY);
     }
     ctx.restore();
   }
+
+  // Crisp outer grid frame (left, bottom, right)
+  ctx.strokeStyle = "#e5e7eb";
+  ctx.lineWidth = 1;
+  ctx.strokeRect(
+    paddingX + 0.5,
+    headerHeight + 0.5,
+    width - paddingX * 2 - 1,
+    dayHeaderHeight + gridHeight - 1,
+  );
 
   // Footer
   ctx.fillStyle = "#9ca3af";

@@ -212,4 +212,63 @@ describe("selectedTerm accuracy in ControlPanel fitMap and filters", () => {
     // TERM2001 only meets on Thursday in SPRING, not FALL.
     expect(screen.queryByTestId("available-TERM2001")).toBeNull();
   });
+
+  it("never leaks SPRING lecture times into the row summary when selectedTerm is FALL", () => {
+    render(
+      <ControlPanel
+        courses={fixtureCourses}
+        allCourses={fixtureCourses}
+        selectedTerm="FALL"
+        onSelectTerm={handler}
+        selectedLevel="ALL"
+        onSelectLevel={handler}
+        state={EMPTY_STATE}
+        conflictCodes={new Set()}
+        exclusionCodes={new Set()}
+        onAdd={handler}
+        onRemove={handler}
+        onPick={handler}
+        onColors={handler}
+        onMeetings={handler}
+        onResetMeetings={handler}
+        onLoadExample={handler}
+      />,
+    );
+
+    search("TERM2002");
+    const rowText = screen.getByTestId("available-TERM2002").textContent ?? "";
+    expect(rowText).toContain("时间待定");
+    expect(rowText).not.toContain("周二");
+  });
+
+  it("shows a term-mismatch notice and one-click switch in SelectedCourseCard", () => {
+    const picked: Array<{ code: string; type: string; sectionId: string }> = [];
+    const springState = addCourse(EMPTY_STATE, clashInFallFreeInSpring, { LEC: "SPRING_L01" });
+
+    render(
+      <ControlPanel
+        courses={fixtureCourses}
+        allCourses={fixtureCourses}
+        selectedTerm="FALL"
+        onSelectTerm={handler}
+        selectedLevel="ALL"
+        onSelectLevel={handler}
+        state={springState}
+        conflictCodes={new Set()}
+        exclusionCodes={new Set()}
+        onAdd={handler}
+        onRemove={handler}
+        onPick={(code, type, sectionId) => picked.push({ code, type, sectionId })}
+        onColors={handler}
+        onMeetings={handler}
+        onResetMeetings={handler}
+        onLoadExample={handler}
+      />,
+    );
+
+    const card = screen.getByTestId("selected-TERM2001");
+    expect(card.textContent).toContain("当前周历仅显示秋季班别");
+    fireEvent.click(screen.getByRole("button", { name: "切到秋季班别" }));
+    expect(picked).toEqual([{ code: "TERM2001", type: "LEC", sectionId: "FALL_L01" }]);
+  });
 });
