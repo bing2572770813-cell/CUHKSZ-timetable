@@ -202,7 +202,7 @@ describe("DegreeProgressPanel progress bars, disclosures, swatches, and course t
     const progressbars = screen.getAllByRole("progressbar");
     expect(progressbars.length).toBeGreaterThanOrEqual(2);
 
-    const overallBar = screen.getByRole("progressbar", { name: "方案總修讀進度" });
+    const overallBar = screen.getByRole("progressbar", { name: "方案总修读进度" });
     expect(overallBar).toHaveAttribute("aria-valuemin", "0");
     expect(overallBar).toHaveAttribute("aria-valuenow", "0");
     expect(Number(overallBar.getAttribute("aria-valuemax"))).toBeGreaterThan(0);
