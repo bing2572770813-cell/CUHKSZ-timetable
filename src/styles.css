@@ -180,3 +180,34 @@
     font-family: var(--font-sans);
   }
 }
+
+@media print {
+  @page {
+    size: landscape;
+    margin: 10mm;
+  }
+
+  * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body {
+    background-color: #ffffff !important;
+  }
+
+  header,
+  footer,
+  [data-sonner-toaster] {
+    display: none !important;
+  }
+
+  [aria-label="周历课程表"] {
+    width: 100% !important;
+    break-inside: avoid;
+  }
+
+  [aria-label="周历课程表"] .overflow-x-auto {
+    overflow: visible !important;
+  }
+}

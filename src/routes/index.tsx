@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { DegreeProgressPanel } from "@/components/DegreeProgressPanel";
 import { ConflictBanner } from "@/components/schedule/ConflictBanner";
 import { ControlPanel } from "@/components/schedule/ControlPanel";
+import { ExportMenu } from "@/components/schedule/ExportMenu";
 import { ShareButton } from "@/components/schedule/ShareButton";
 import { WeekCalendar } from "@/components/schedule/WeekCalendar";
 import { Button } from "@/components/ui/button";
@@ -195,7 +196,7 @@ function Index() {
 
   return (
     <div className="flex min-h-screen flex-col bg-background" data-ready={ready}>
-      <header className="border-b border-border bg-card/70">
+      <header className="border-b border-border bg-card/70 print:hidden">
         <div className="mx-auto grid w-full max-w-[1500px] gap-3 px-3.5 py-3.5 sm:px-4 sm:py-4 md:grid-cols-[minmax(0,1fr)_auto] md:items-center">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
@@ -217,6 +218,20 @@ function Index() {
               门 · <span className="font-semibold text-foreground">{credits}</span> 学分
             </p>
             <ShareButton search={encoded} />
+            <ExportMenu
+              blocks={blocks}
+              slots={slots}
+              conflictKeys={conflictKeys}
+              selectedTerm={selectedTerm}
+              termLabel={termLabel}
+              onBeforePrint={() => {
+                if (mainView === "progress") {
+                  setMainView("schedule");
+                  return true;
+                }
+                return false;
+              }}
+            />
             <Button
               variant="outline"
               size="sm"
@@ -309,10 +324,10 @@ function Index() {
 
       <ConflictBanner conflicts={conflicts} exclusions={exclusions} />
 
-      <main className="mx-auto w-full max-w-[1500px] flex-1 px-3.5 py-3.5 sm:px-4 sm:py-4">
+      <main className="mx-auto w-full max-w-[1500px] flex-1 px-3.5 py-3.5 sm:px-4 sm:py-4 print:max-w-none print:p-0">
         {mainView === "schedule" && (
-          <div className="grid items-start gap-4 sm:gap-5 lg:grid-cols-[380px_minmax(0,1fr)]">
-            <div className={cn(mobileTab !== "panel" && "hidden lg:block")}>
+          <div className="grid items-start gap-4 sm:gap-5 lg:grid-cols-[380px_minmax(0,1fr)] print:block">
+            <div className={cn(mobileTab !== "panel" && "hidden lg:block", "print:hidden")}>
               <ControlPanel
                 courses={visibleCourses}
                 allCourses={COURSES}
@@ -340,7 +355,13 @@ function Index() {
               />
             </div>
 
-            <div className={cn("min-w-0", mobileTab !== "calendar" && "hidden lg:block")}>
+            <div
+              className={cn(
+                "min-w-0",
+                mobileTab !== "calendar" && "hidden lg:block",
+                "print:block",
+              )}
+            >
               <WeekCalendar
                 blocks={blocks}
                 slots={slots}
@@ -355,7 +376,7 @@ function Index() {
         {mainView === "progress" && <DegreeProgressPanel plannedCourseCodes={plannedCourseCodes} />}
 
         {mainView === "split" && (
-          <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
+          <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] print:block">
             <WeekCalendar
               blocks={blocks}
               slots={slots}
@@ -363,12 +384,14 @@ function Index() {
               termLabel={termLabel}
               hasSelections={state.selections.length > 0}
             />
-            <DegreeProgressPanel plannedCourseCodes={plannedCourseCodes} />
+            <div className="print:hidden">
+              <DegreeProgressPanel plannedCourseCodes={plannedCourseCodes} />
+            </div>
           </div>
         )}
       </main>
 
-      <footer className="border-t border-border bg-card/70">
+      <footer className="border-t border-border bg-card/70 print:hidden">
         <div className="mx-auto grid w-full max-w-[1500px] gap-2.5 px-3.5 py-4 text-sm sm:px-4">
           <div>
             <p className="font-display font-semibold">{CREDIT}</p>

@@ -65,7 +65,10 @@ export function WeekCalendar({
   const hidden = blocks.filter((b) => b.end <= DAY_START || b.start >= DAY_END).length;
 
   return (
-    <section aria-label="周历课程表" className="rounded-xl border border-border bg-card shadow-sm">
+    <section
+      aria-label="周历课程表"
+      className="rounded-xl border border-border bg-card shadow-sm print:rounded-none print:border-none print:shadow-none"
+    >
       <div className="flex items-center justify-between gap-2 px-3 pt-2.5">
         <p className="text-xs tabular-nums text-muted-foreground">
           {formatTime(rangeStart)}–{formatTime(rangeEnd)}
@@ -77,7 +80,7 @@ export function WeekCalendar({
             type="button"
             aria-pressed={fullDay}
             onClick={() => setFullDay((open) => !open)}
-            className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground print:hidden"
           >
             {fullDay ? (
               <>
@@ -94,8 +97,8 @@ export function WeekCalendar({
         )}
       </div>
 
-      <div className="overflow-x-auto">
-        <div className="min-w-[680px] px-2 pb-4 pt-2">
+      <div className="overflow-x-auto print:overflow-visible">
+        <div className="min-w-[680px] px-2 pb-4 pt-2 print:w-full print:min-w-0 print:px-0">
           <div className={cn(COLUMNS, "border-b border-border pb-2")}>
             <div />
             {DAYS.map((day) => (
