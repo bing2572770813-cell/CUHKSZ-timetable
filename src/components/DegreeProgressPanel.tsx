@@ -203,7 +203,7 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
             <select
               value={majorPlan.id}
               onChange={(e) => setState((prev) => ({ ...prev, majorId: e.target.value }))}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800"
+              className="rounded-lg border border-input bg-white px-3 py-2 text-sm text-slate-800"
             >
               {LISTED_MAJORS.map((m) => (
                 <option key={m.id} value={m.id}>
@@ -218,7 +218,7 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
             <select
               value={minorPlan.id}
               onChange={(e) => setState((prev) => ({ ...prev, minorId: e.target.value }))}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800"
+              className="rounded-lg border border-input bg-white px-3 py-2 text-sm text-slate-800"
             >
               {LISTED_MINORS.map((m) => (
                 <option key={m.id} value={m.id}>
@@ -240,7 +240,7 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
           <button
             type="button"
             onClick={() => setState((prev) => ({ ...prev, completedCodes: [] }))}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            className="rounded-lg border border-input bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
           >
             清空已修記錄
           </button>
@@ -272,7 +272,7 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
             style={{ width: `${summary.completedPct}%` }}
           />
           <div
-            className="bg-amber-400 transition-all duration-300"
+            className="bg-progress-planned transition-all duration-300"
             style={{ width: `${summary.plannedPct}%` }}
           />
         </div>
@@ -283,7 +283,7 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
             已修完成（點擊課程切換）
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-sm bg-amber-400" />
+            <span className="h-2.5 w-2.5 rounded-sm bg-progress-planned" />
             本學期擬選（連動當前排課表）
           </span>
           <span>加入本學期課表後仍差：{summary.remainingAfterPlanned} 學分</span>
@@ -335,7 +335,7 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
                     aria-expanded={open}
                     aria-label={`${open ? "收起" : "展開"}${mod.label}`}
                     onClick={() => setModuleOpen((prev) => ({ ...prev, [mod.id]: !open }))}
-                    className="grid size-6 cursor-pointer place-items-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                    className="grid size-6 cursor-pointer place-items-center rounded-md text-muted-foreground hover:bg-slate-100 hover:text-slate-700"
                   >
                     {open ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
                   </button>
@@ -348,7 +348,7 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
                   style={{ width: `${mod.donePct}%` }}
                 />
                 <div
-                  className="bg-amber-400 transition-all duration-300"
+                  className="bg-progress-planned transition-all duration-300"
                   style={{ width: `${mod.planPct}%` }}
                 />
               </div>
@@ -381,7 +381,7 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
                             </span>
                           </div>
                           <div className="truncate text-[11px] text-slate-700">{course.nameZh}</div>
-                          <div className="truncate text-[10px] text-slate-500">
+                          <div className="truncate text-[10px] text-muted-foreground">
                             {course.nameEn}
                             {course.note ? `（${course.note}）` : ""}
                           </div>

@@ -2,7 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import { findConflicts, findExclusions, layoutBlocks, overlaps } from "@/lib/schedule/conflicts";
 import { COURSES } from "@/lib/schedule/courses";
-import { PRESETS } from "@/lib/schedule/palette";
+import {
+  contrastRatio,
+  FALLBACK_PRESET,
+  PRESETS,
+  WCAG_AA_TEXT_CONTRAST,
+} from "@/lib/schedule/palette";
 import {
   addCourse,
   blocksForTerm,
@@ -272,5 +277,25 @@ describe("resolved blocks", () => {
     expect(blocksForTerm(blocks, "FALL").map((block) => block.key)).toEqual(["fall", "custom"]);
     expect(blocksForTerm(blocks, "SPRING").map((block) => block.key)).toEqual(["spring", "custom"]);
     expect(blocksForTerm(blocks, "ALL")).toHaveLength(3);
+  });
+});
+
+describe("palette WCAG AA contrast", () => {
+  it("computes standard WCAG 2.2 relative-luminance contrast ratios", () => {
+    expect(contrastRatio("#000000", "#ffffff")).toBeCloseTo(21, 2);
+    expect(contrastRatio("#2f6f5e", "#2f6f5e")).toBeCloseTo(1, 5);
+    expect(contrastRatio("#2f6f5e", "#ffffff")).toBeCloseTo(5.91, 2);
+    expect(contrastRatio("#ffffff", "#2f6f5e")).toBeCloseTo(contrastRatio("#2f6f5e", "#ffffff"), 5);
+    expect(() => contrastRatio("invalid", "#ffffff")).toThrow(RangeError);
+  });
+
+  it("ensures every course preset meets WCAG 2.2 AA normal-text contrast (>= 4.5:1)", () => {
+    for (const preset of [...PRESETS, FALLBACK_PRESET]) {
+      const ratio = contrastRatio(preset.fg, preset.bg);
+      expect(
+        ratio,
+        `Preset "${preset.name}" (${preset.fg} on ${preset.bg}) has contrast ${ratio.toFixed(2)}:1`,
+      ).toBeGreaterThanOrEqual(WCAG_AA_TEXT_CONTRAST);
+    }
   });
 });

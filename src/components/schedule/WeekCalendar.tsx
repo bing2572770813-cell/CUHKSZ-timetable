@@ -196,7 +196,7 @@ export function WeekCalendar({
                             <p className="truncate opacity-90">{b.location}</p>
                           )}
                           {minutes >= 80 && b.instructor && (
-                            <p className="truncate opacity-80">{b.instructor}</p>
+                            <p className="truncate">{b.instructor}</p>
                           )}
                         </div>
                       </div>

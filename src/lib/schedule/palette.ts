@@ -22,6 +22,33 @@ export function presetAt(index: number): Preset {
   return PRESETS[index % PRESETS.length] ?? FALLBACK_PRESET;
 }
 
+export const WCAG_AA_TEXT_CONTRAST = 4.5;
+
 export function isHexColor(value: string): boolean {
   return /^#[0-9a-f]{6}$/i.test(value);
+}
+
+function linearizeChannel(channel8Bit: number): number {
+  const srgb = channel8Bit / 255;
+  return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
+}
+
+/** WCAG 2.2 relative luminance for a 6-digit sRGB hex color. */
+export function relativeLuminance(hex: string): number {
+  if (!isHexColor(hex)) {
+    throw new RangeError(`Expected a 6-digit hex color, received "${hex}"`);
+  }
+  const r = linearizeChannel(Number.parseInt(hex.slice(1, 3), 16));
+  const g = linearizeChannel(Number.parseInt(hex.slice(3, 5), 16));
+  const b = linearizeChannel(Number.parseInt(hex.slice(5, 7), 16));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/** WCAG 2.2 contrast ratio between two 6-digit sRGB hex colors (Technique G18). */
+export function contrastRatio(hexA: string, hexB: string): number {
+  const l1 = relativeLuminance(hexA);
+  const l2 = relativeLuminance(hexB);
+  const lighter = Math.max(l1, l2);
+  const darker = Math.min(l1, l2);
+  return (lighter + 0.05) / (darker + 0.05);
 }
