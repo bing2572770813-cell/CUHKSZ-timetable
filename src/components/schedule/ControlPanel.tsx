@@ -13,16 +13,15 @@ import { useEffect, useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { blocksForTerm, fittingPicks, resolveBlocks } from "@/lib/schedule/state";
+import { findExcludedCodes } from "@/lib/schedule/conflicts";
+import {
+  evaluateCourseFit,
+  getMeetings,
+  occupiedMeetingsForTerm,
+  type CourseFit,
+} from "@/lib/schedule/state";
 import { summarizeMeetings } from "@/lib/schedule/time";
-import type {
-  Course,
-  Meeting,
-  PlanState,
-  Section,
-  SectionType,
-  Selection,
-} from "@/lib/schedule/types";
+import type { Course, Meeting, PlanState, SectionType, Selection } from "@/lib/schedule/types";
 import { cn } from "@/lib/utils";
 
 import { SelectedCourseCard } from "./SelectedCourseCard";
@@ -55,47 +54,52 @@ const TIME_SLOT_OPTIONS: readonly {
   { id: "EVENING", label: "晚间", hint: "18:00后", startMin: 18 * 60, endMin: 24 * 60 },
 ];
 
-function getEffectiveMeetings(courseCode: string, section: Section, state: PlanState): Meeting[] {
-  return state.overrides[courseCode]?.[section.id] ?? section.meetings;
+const TERM_OPTIONS = [
+  { value: "ALL", label: "全部" },
+  { value: "FALL", label: "秋季" },
+  { value: "SPRING", label: "春季" },
+] as const;
+
+const LEVEL_OPTIONS = [
+  { value: "ALL", label: "全部" },
+  { value: "UG", label: "本科 (UG)" },
+  { value: "PG", label: "研究生 (PG)" },
+] as const;
+
+interface ChipOption<T extends string> {
+  value: T;
+  label: string;
 }
 
-/** Without a single section that has real times there is nothing to check against the timetable. */
-function hasUsableTime(course: Course): boolean {
-  return course.sections.some((section) => section.meetings.some((m) => m.start < m.end));
-}
-
-/** Why a course can or cannot join the current timetable; drives both the badge and the filter. */
-type FitStatus = "selected" | "no-time" | "excluded" | "clash" | "fit";
-
-function Chips({
+function Chips<T extends string>({
   label,
   options,
   value,
   onChange,
 }: {
   label: string;
-  options: string[];
-  value: string;
-  onChange: (value: string) => void;
+  options: readonly ChipOption<T>[];
+  value: T;
+  onChange: (value: T) => void;
 }) {
   return (
     <div className="grid grid-cols-[2.75rem_minmax(0,1fr)] items-start gap-2">
       <span className="pt-1 text-xs text-muted-foreground">{label}</span>
       <div className="flex flex-wrap gap-1.5" role="group" aria-label={`${label}筛选`}>
-        {[ALL, ...options].map((option) => (
+        {options.map((option) => (
           <button
-            key={option}
+            key={option.value}
             type="button"
-            aria-pressed={value === option}
-            onClick={() => onChange(option)}
+            aria-pressed={value === option.value}
+            onClick={() => onChange(option.value)}
             className={cn(
               "cursor-pointer rounded-full border px-2.5 py-1 text-xs transition-colors",
-              value === option
+              value === option.value
                 ? "border-primary bg-primary text-primary-foreground"
                 : "border-border bg-background hover:bg-accent",
             )}
           >
-            {option}
+            {option.label}
           </button>
         ))}
       </div>
@@ -154,6 +158,10 @@ export function ControlPanel({
   const [selectedTimeSlot, setSelectedTimeSlot] = useState<TimeSlotId>("ALL");
 
   const schools = useMemo(() => Array.from(new Set(courses.map((c) => c.school))), [courses]);
+  const schoolOptions = useMemo(
+    () => [ALL, ...schools].map((name) => ({ value: name, label: name })),
+    [schools],
+  );
   // 首屏的「从学院开始」快捷入口，按课程数取前四个。
   const topSchools = useMemo(() => {
     const counts = new Map<string, number>();
@@ -164,52 +172,33 @@ export function ControlPanel({
   const selectedCodes = useMemo(() => new Set(selectedCodeList), [selectedCodeList]);
 
   // 已选课表占用的时间块。只算当前学期视图里的块：切到秋季后，春季班别不该挡住新增课程。
-  const occupiedMeetings = useMemo<Meeting[]>(() => {
-    const blocks = blocksForTerm(resolveBlocks(state, allCourses), selectedTerm);
-    return blocks.map((b) => ({
-      day: b.day,
-      start: b.start,
-      end: b.end,
-      location: b.location,
-    }));
-  }, [state, allCourses, selectedTerm]);
+  const occupiedMeetings = useMemo(
+    () => occupiedMeetingsForTerm(state, allCourses, selectedTerm),
+    [state, allCourses, selectedTerm],
+  );
 
   // 与已选课程互为互斥的课程代码（任一方列出即算）。
-  const excludedBySelection = useMemo(() => {
-    const blocked = new Set<string>();
-    if (selectedCodeList.length === 0) return blocked;
-    const selected = new Set(selectedCodeList);
-    for (const course of allCourses) {
-      if (course.exclusions.some((code) => selected.has(code))) blocked.add(course.code);
-    }
-    for (const code of selectedCodeList) {
-      const course = allCourses.find((c) => c.code === code);
-      for (const other of course?.exclusions ?? []) blocked.add(other);
-    }
-    return blocked;
-  }, [allCourses, selectedCodeList]);
+  const excludedBySelection = useMemo(
+    () => findExcludedCodes(selectedCodeList, allCourses),
+    [allCourses, selectedCodeList],
+  );
 
   // 每门课的加入判定：既有真实的“能否排出无冲突班别组合”，也对时间未知的课诚实。
   // picks 就是点「加入」时真正会用的班别，列表摘要因此可以显示真实时间而不是默认班别。
   const fitMap = useMemo(() => {
-    const map = new Map<
-      string,
-      { status: FitStatus; picks: Partial<Record<SectionType, string>> | null }
-    >();
+    const map = new Map<string, CourseFit>();
     for (const course of courses) {
-      if (selectedCodes.has(course.code)) {
-        map.set(course.code, { status: "selected", picks: null });
-      } else if (excludedBySelection.has(course.code)) {
-        map.set(course.code, { status: "excluded", picks: null });
-      } else if (!hasUsableTime(course)) {
-        map.set(course.code, { status: "no-time", picks: null });
-      } else {
-        const picks = fittingPicks(state, course, occupiedMeetings);
-        map.set(course.code, { status: picks ? "fit" : "clash", picks });
-      }
+      map.set(
+        course.code,
+        evaluateCourseFit(state, course, occupiedMeetings, {
+          selectedCodes,
+          excludedCodes: excludedBySelection,
+          preferredTerm: selectedTerm,
+        }),
+      );
     }
     return map;
-  }, [courses, selectedCodes, excludedBySelection, state, occupiedMeetings]);
+  }, [courses, selectedCodes, excludedBySelection, state, occupiedMeetings, selectedTerm]);
 
   // 统计高级筛选抽屉里当前激活的条件数量（用于在折叠态展示角标）
   const activeAdvancedCount = useMemo(() => {
@@ -262,7 +251,7 @@ export function ControlPanel({
       // 3. 周几与上课时段精细筛选（只要该课存在任意班别在所选周几/时段上课即命中）
       if (selectedDays.length > 0 || selectedTimeSlot !== "ALL") {
         const hasMatchingSection = c.sections.some((sec) => {
-          const meetings = getEffectiveMeetings(c.code, sec, state);
+          const meetings = getMeetings(state, c, sec.id);
           return meetings.some((m) => {
             const matchDay = selectedDays.length === 0 || selectedDays.includes(m.day);
             const matchSlot =
@@ -291,7 +280,7 @@ export function ControlPanel({
 
   const hasAnyFilterActive = keyword !== "" || onlyAvailableNoConflict || activeAdvancedCount > 0;
   // 没有任何检索条件时只展示引导，不渲染上千行课程。
-  const hasCriteria = hasAnyFilterActive || school !== ALL;
+  const hasCriteria = hasAnyFilterActive;
 
   const [visibleLimit, setVisibleLimit] = useState(LIST_STEP);
   useEffect(() => {
@@ -493,69 +482,25 @@ export function ControlPanel({
               </div>
             </div>
 
-            <Chips label="学院" options={schools} value={school} onChange={setSchool} />
+            <Chips label="学院" options={schoolOptions} value={school} onChange={setSchool} />
 
-            <div className="grid grid-cols-[2.75rem_minmax(0,1fr)] items-center gap-2">
-              <span className="text-xs text-muted-foreground">学期</span>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {(
-                  [
-                    { value: "ALL", label: "全部" },
-                    { value: "FALL", label: "秋季" },
-                    { value: "SPRING", label: "春季" },
-                  ] as const
-                ).map((item) => {
-                  const active = selectedTerm === item.value;
-                  return (
-                    <button
-                      key={item.value}
-                      type="button"
-                      onClick={() => onSelectTerm(item.value)}
-                      className={
-                        active
-                          ? "cursor-pointer rounded-full bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground"
-                          : "cursor-pointer rounded-full border border-border bg-background px-2.5 py-1 text-xs text-foreground hover:bg-muted"
-                      }
-                    >
-                      {item.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+            <Chips
+              label="学期"
+              options={TERM_OPTIONS}
+              value={selectedTerm}
+              onChange={onSelectTerm}
+            />
 
             <p className="col-start-2 text-[11px] text-muted-foreground">
               周历只画该学期的班别；课程列表也按开课学期过滤，加入时会优先选该学期的班别。
             </p>
 
-            <div className="grid grid-cols-[2.75rem_minmax(0,1fr)] items-center gap-2">
-              <span className="text-xs text-muted-foreground">层次</span>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {(
-                  [
-                    { value: "ALL", label: "全部" },
-                    { value: "UG", label: "本科 (UG)" },
-                    { value: "PG", label: "研究生 (PG)" },
-                  ] as const
-                ).map((item) => {
-                  const active = selectedLevel === item.value;
-                  return (
-                    <button
-                      key={item.value}
-                      type="button"
-                      onClick={() => onSelectLevel(item.value)}
-                      className={
-                        active
-                          ? "cursor-pointer rounded-full bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground"
-                          : "cursor-pointer rounded-full border border-border bg-background px-2.5 py-1 text-xs text-foreground hover:bg-muted"
-                      }
-                    >
-                      {item.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+            <Chips
+              label="层次"
+              options={LEVEL_OPTIONS}
+              value={selectedLevel}
+              onChange={onSelectLevel}
+            />
           </div>
         )}
       </section>
@@ -663,7 +608,7 @@ export function ControlPanel({
                   ) ??
                   course.sections.find((s) => s.type === "LEC");
                 const lectureMeetings = lecture
-                  ? getEffectiveMeetings(course.code, lecture, state).filter(
+                  ? getMeetings(state, course, lecture.id).filter(
                       (meeting) => meeting.start < meeting.end,
                     )
                   : [];

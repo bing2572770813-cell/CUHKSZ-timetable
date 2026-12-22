@@ -54,6 +54,25 @@ export function findExclusions(codes: string[], courses: readonly Course[]): Exc
   return pairs;
 }
 
+/** Course codes excluded by any currently selected course (in either direction). */
+export function findExcludedCodes(
+  selectedCodes: readonly string[],
+  courses: readonly Course[],
+): Set<string> {
+  const blocked = new Set<string>();
+  if (selectedCodes.length === 0) return blocked;
+  const selected = new Set(selectedCodes);
+  for (const course of courses) {
+    if (selected.has(course.code)) {
+      for (const other of course.exclusions) blocked.add(other);
+    }
+    if (course.exclusions.some((code) => selected.has(code))) {
+      blocked.add(course.code);
+    }
+  }
+  return blocked;
+}
+
 export interface Slot {
   col: number;
   cols: number;

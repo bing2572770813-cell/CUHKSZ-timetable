@@ -1,12 +1,20 @@
 import { describe, expect, it } from "vitest";
 
-import { findConflicts, findExclusions, layoutBlocks, overlaps } from "@/lib/schedule/conflicts";
+import {
+  findConflicts,
+  findExcludedCodes,
+  findExclusions,
+  layoutBlocks,
+  overlaps,
+} from "@/lib/schedule/conflicts";
 import { COURSES } from "@/lib/schedule/courses";
 import { PRESETS } from "@/lib/schedule/palette";
 import {
   addCourse,
   blocksForTerm,
   EMPTY_STATE,
+  evaluateCourseFit,
+  occupiedMeetingsForTerm,
   resolveBlocks,
   setColors,
   setMeetings,
@@ -80,6 +88,20 @@ describe("exclusions", () => {
       { a: "STA2001", b: "ECO2121" },
     ]);
     expect(findExclusions(["STA2001", "CSS3310"], COURSES)).toEqual([]);
+  });
+
+  it("collects all excluded course codes in either direction", () => {
+    const fixtures: Course[] = [
+      { ...ALPHA, code: "A1000", exclusions: ["B1000"] },
+      { ...ALPHA, code: "B1000", exclusions: [] },
+      { ...ALPHA, code: "C1000", exclusions: ["A1000"] },
+      { ...ALPHA, code: "D1000", exclusions: [] },
+    ];
+
+    expect(findExcludedCodes([], fixtures)).toEqual(new Set());
+    expect(findExcludedCodes(["A1000"], fixtures)).toEqual(new Set(["B1000", "C1000"]));
+    expect(findExcludedCodes(["B1000"], fixtures)).toEqual(new Set(["A1000"]));
+    expect(findExcludedCodes(["D1000"], fixtures)).toEqual(new Set());
   });
 });
 
@@ -272,5 +294,118 @@ describe("resolved blocks", () => {
     expect(blocksForTerm(blocks, "FALL").map((block) => block.key)).toEqual(["fall", "custom"]);
     expect(blocksForTerm(blocks, "SPRING").map((block) => block.key)).toEqual(["spring", "custom"]);
     expect(blocksForTerm(blocks, "ALL")).toHaveLength(3);
+  });
+
+  it("derives occupied meetings for the selected term while keeping custom and overridden slots", () => {
+    const dualTerm: Course = {
+      ...ALPHA,
+      code: "DUAL1000",
+      terms: ["FALL", "SPRING"],
+      sections: [
+        { ...section("FALL_L01", "LEC", 1, 540), term: "FALL" },
+        { ...section("SPRING_L01", "LEC", 2, 600), term: "SPRING" },
+      ],
+    };
+    const springOnly: Course = {
+      ...BETA,
+      code: "SPR2000",
+      terms: ["SPRING"],
+      sections: [{ ...section("SPRING_L02", "LEC", 3, 700), term: "SPRING" }],
+    };
+    const catalog = [dualTerm, springOnly];
+
+    let state = addCourse(addCourse(EMPTY_STATE, dualTerm), springOnly);
+    state = setMeetings(state, "DUAL1000", "FALL_L01", [
+      { day: 4, start: 800, end: 880, location: "Override Room" },
+    ]);
+    state = setMeetings(state, "DUAL1000", CUSTOM_SECTION_ID, [
+      { day: 5, start: 900, end: 960, location: "Custom Slot" },
+    ]);
+
+    expect(occupiedMeetingsForTerm(state, catalog, "FALL")).toEqual([
+      { day: 4, start: 800, end: 880, location: "Override Room" },
+      { day: 5, start: 900, end: 960, location: "Custom Slot" },
+    ]);
+    expect(occupiedMeetingsForTerm(state, catalog, "SPRING")).toEqual([
+      { day: 5, start: 900, end: 960, location: "Custom Slot" },
+      { day: 3, start: 700, end: 780, location: "LT-1" },
+    ]);
+    expect(occupiedMeetingsForTerm(state, catalog, "ALL")).toHaveLength(3);
+  });
+});
+
+describe("course fit evaluation", () => {
+  const dualTermCourse: Course = {
+    ...ALPHA,
+    code: "MULTI1000",
+    terms: ["FALL", "SPRING"],
+    sections: [
+      { ...section("FALL_L01", "LEC", 1, 540), term: "FALL" },
+      { ...section("SPRING_L01", "LEC", 2, 600), term: "SPRING" },
+    ],
+  };
+
+  const noTimeCourse: Course = {
+    ...ALPHA,
+    code: "NOTIME1000",
+    sections: [
+      {
+        id: "FALL_L01",
+        term: "FALL",
+        type: "LEC",
+        label: "LEC 01",
+        instructor: "TBA",
+        meetings: [{ day: 1, start: 0, end: 0, location: "" }],
+      },
+    ],
+  };
+
+  it("reports selected, excluded, no-time, clash, and fit statuses", () => {
+    const selectedState = addCourse(EMPTY_STATE, ALPHA);
+    expect(evaluateCourseFit(selectedState, ALPHA, [])).toEqual({
+      status: "selected",
+      picks: null,
+    });
+
+    expect(
+      evaluateCourseFit(EMPTY_STATE, BETA, [], {
+        excludedCodes: new Set(["BETA2000"]),
+      }),
+    ).toEqual({ status: "excluded", picks: null });
+
+    expect(evaluateCourseFit(EMPTY_STATE, noTimeCourse, [])).toEqual({
+      status: "no-time",
+      picks: null,
+    });
+
+    const clashingOccupied = [{ day: 3, start: 540, end: 620, location: "LT-1" }];
+    expect(evaluateCourseFit(EMPTY_STATE, BETA, clashingOccupied)).toEqual({
+      status: "clash",
+      picks: null,
+    });
+
+    expect(evaluateCourseFit(EMPTY_STATE, BETA, [])).toEqual({
+      status: "fit",
+      picks: { LEC: "FALL_L02" },
+    });
+  });
+
+  it("prefers sections matching preferredTerm when multiple terms fit", () => {
+    expect(evaluateCourseFit(EMPTY_STATE, dualTermCourse, [], { preferredTerm: "FALL" })).toEqual({
+      status: "fit",
+      picks: { LEC: "FALL_L01" },
+    });
+
+    expect(evaluateCourseFit(EMPTY_STATE, dualTermCourse, [], { preferredTerm: "SPRING" })).toEqual(
+      {
+        status: "fit",
+        picks: { LEC: "SPRING_L01" },
+      },
+    );
+
+    expect(evaluateCourseFit(EMPTY_STATE, dualTermCourse, [], { preferredTerm: "ALL" })).toEqual({
+      status: "fit",
+      picks: { LEC: "FALL_L01" },
+    });
   });
 });

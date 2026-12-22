@@ -15,7 +15,8 @@ import {
   addCourse,
   blocksForTerm,
   EMPTY_STATE,
-  fittingPicks,
+  evaluateCourseFit,
+  occupiedMeetingsForTerm,
   removeCourse,
   resetMeetings,
   resolveBlocks,
@@ -131,14 +132,8 @@ function Index() {
     if (!course) return prev;
     // 优先挑一组不撞当前课表的班别；若正在按学期筛选，先试该学期的班别。
     // 只按当前学期视图里看得见的时间来避让，否则切到秋季视图后仍会被春季班别挡住。
-    const occupied = blocksForTerm(resolveBlocks(prev, COURSES), selectedTerm).map((block) => ({
-      day: block.day,
-      start: block.start,
-      end: block.end,
-      location: block.location,
-    }));
-    const preferredTerm = selectedTerm === "ALL" ? undefined : selectedTerm;
-    const picks = fittingPicks(prev, course, occupied, preferredTerm);
+    const occupied = occupiedMeetingsForTerm(prev, COURSES, selectedTerm);
+    const { picks } = evaluateCourseFit(prev, course, occupied, { preferredTerm: selectedTerm });
     return picks ? addCourse(prev, course, picks) : addCourse(prev, course);
   };
 

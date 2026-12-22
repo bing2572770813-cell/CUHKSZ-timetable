@@ -227,3 +227,56 @@ export function blocksForTerm(blocks: readonly Block[], term: TermFilter): Block
   if (term === "ALL") return [...blocks];
   return blocks.filter((block) => block.term === undefined || block.term === term);
 }
+
+/** Occupied meeting slots in the given term view (including custom slots, which have no term). */
+export function occupiedMeetingsForTerm(
+  state: PlanState,
+  courses: readonly Course[],
+  term: TermFilter,
+): Meeting[] {
+  return blocksForTerm(resolveBlocks(state, courses), term).map((block) => ({
+    day: block.day,
+    start: block.start,
+    end: block.end,
+    location: block.location,
+  }));
+}
+
+/** Why a course can or cannot join the current timetable; drives both the badge and the filter. */
+export type FitStatus = "selected" | "no-time" | "excluded" | "clash" | "fit";
+
+export interface CourseFit {
+  status: FitStatus;
+  picks: Partial<Record<SectionType, string>> | null;
+}
+
+/** Without a single section that has real times there is nothing to check against the timetable. */
+function hasUsableTime(course: Course): boolean {
+  return course.sections.some((section) => section.meetings.some((m) => m.start < m.end));
+}
+
+/**
+ * Evaluates whether `course` can join `state` without clashing with `occupied` meetings,
+ * preferring sections in `preferredTerm` (when not "ALL").
+ */
+export function evaluateCourseFit(
+  state: PlanState,
+  course: Course,
+  occupied: readonly Meeting[],
+  options: {
+    selectedCodes?: ReadonlySet<string>;
+    excludedCodes?: ReadonlySet<string>;
+    preferredTerm?: TermFilter;
+  } = {},
+): CourseFit {
+  const isSelected = options.selectedCodes
+    ? options.selectedCodes.has(course.code)
+    : state.selections.some((s) => s.code === course.code);
+  if (isSelected) return { status: "selected", picks: null };
+  if (options.excludedCodes?.has(course.code)) return { status: "excluded", picks: null };
+  if (!hasUsableTime(course)) return { status: "no-time", picks: null };
+  const term =
+    options.preferredTerm && options.preferredTerm !== "ALL" ? options.preferredTerm : undefined;
+  const picks = fittingPicks(state, course, occupied, term);
+  return { status: picks ? "fit" : "clash", picks };
+}
