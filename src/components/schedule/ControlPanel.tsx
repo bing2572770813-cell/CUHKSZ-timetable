@@ -12,7 +12,9 @@ import {
 import { useEffect, useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { blocksForTerm, fittingPicks, resolveBlocks } from "@/lib/schedule/state";
 import { summarizeMeetings } from "@/lib/schedule/time";
 import type {
@@ -99,6 +101,69 @@ function Chips({
           </button>
         ))}
       </div>
+    </div>
+  );
+}
+
+const TERM_OPTIONS = [
+  { value: "ALL", label: "全部" },
+  { value: "FALL", label: "秋季" },
+  { value: "SPRING", label: "春季" },
+] as const;
+
+const LEVEL_OPTIONS = [
+  { value: "ALL", label: "全部" },
+  { value: "UG", label: "本科 (UG)" },
+  { value: "PG", label: "研究生 (PG)" },
+] as const;
+
+function FilterToggleGroup<T extends string>({
+  label,
+  ariaLabel,
+  options,
+  value,
+  onChange,
+}: {
+  label: string;
+  ariaLabel: string;
+  options: readonly { value: T; label: string }[];
+  value: T;
+  onChange: (value: T) => void;
+}) {
+  return (
+    <div className="grid grid-cols-[2.75rem_minmax(0,1fr)] items-center gap-2">
+      <span className="text-xs text-muted-foreground">{label}</span>
+      <ToggleGroup
+        type="single"
+        role="group"
+        aria-label={ariaLabel}
+        value={value}
+        onValueChange={(next) => {
+          if (next) onChange(next as T);
+        }}
+        className="flex flex-wrap items-center justify-start gap-1.5"
+      >
+        {options.map((item) => {
+          const active = value === item.value;
+          return (
+            <ToggleGroupItem
+              key={item.value}
+              value={item.value}
+              role={undefined}
+              aria-checked={undefined}
+              aria-pressed={active}
+              className={cn(
+                "h-auto min-w-0 rounded-full px-2.5 py-1 text-xs font-normal",
+                active
+                  ? "bg-primary font-medium text-primary-foreground hover:bg-primary hover:text-primary-foreground data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+                  : "border border-border bg-background text-foreground hover:bg-muted hover:text-foreground",
+              )}
+            >
+              {item.label}
+            </ToggleGroupItem>
+          );
+        })}
+      </ToggleGroup>
     </div>
   );
 }
@@ -311,113 +376,113 @@ export function ControlPanel({
       aria-label="选课控制面板"
       className="grid content-start gap-4 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:gap-5 lg:overflow-y-auto lg:pr-1"
     >
-      <section className="grid gap-2.5 rounded-xl border border-border bg-card p-3 shadow-sm">
-        {/* 第一层：搜索框 */}
-        <div className="relative">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            type="search"
-            aria-label="搜索课程"
-            placeholder="按课号或中文课名搜索，如 STA2001"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            className="pl-8"
-          />
-        </div>
+      <Collapsible open={showAdvancedFilters} onOpenChange={setShowAdvancedFilters} asChild>
+        <section className="grid gap-2.5 rounded-xl border border-border bg-card p-3 shadow-sm">
+          {/* 第一层：搜索框 */}
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              type="search"
+              aria-label="搜索课程"
+              placeholder="按课号或中文课名搜索，如 STA2001"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              className="pl-8"
+            />
+          </div>
 
-        {/* 第一层：高频快捷开关 + 渐进式高级筛选触发器 */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <button
-            type="button"
-            aria-pressed={onlyAvailableNoConflict}
-            onClick={() => setOnlyAvailableNoConflict((prev) => !prev)}
-            className={cn(
-              "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
-              onlyAvailableNoConflict
-                ? "border-emerald-600 bg-emerald-600 text-white"
-                : "border-border bg-background text-foreground hover:bg-accent",
-            )}
-          >
-            <CheckCircle2 className="size-3.5" />
-            仅看无冲突可选课
-          </button>
-
-          <div className="flex items-center gap-1.5">
-            {hasAnyFilterActive && (
-              <button
-                type="button"
-                onClick={resetAllFilters}
-                title="清空全部筛选"
-                className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
-              >
-                <RotateCcw className="size-3" />
-                重置
-              </button>
-            )}
+          {/* 第一层：高频快捷开关 + 渐进式高级筛选触发器 */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <button
               type="button"
-              aria-expanded={showAdvancedFilters}
-              onClick={() => setShowAdvancedFilters((prev) => !prev)}
+              aria-pressed={onlyAvailableNoConflict}
+              onClick={() => setOnlyAvailableNoConflict((prev) => !prev)}
               className={cn(
-                "inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors",
-                showAdvancedFilters || activeAdvancedCount > 0
-                  ? "border-primary/40 bg-primary/10 text-primary"
-                  : "border-border bg-background text-muted-foreground hover:text-foreground",
+                "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
+                onlyAvailableNoConflict
+                  ? "border-emerald-600 bg-emerald-600 text-white"
+                  : "border-border bg-background text-foreground hover:bg-accent",
               )}
             >
-              <SlidersHorizontal className="size-3.5" />
-              筛选
-              {activeAdvancedCount > 0 && (
-                <span className="ml-0.5 rounded-full bg-primary px-1.5 py-0.2 text-[10px] font-semibold text-primary-foreground">
-                  {activeAdvancedCount}
+              <CheckCircle2 className="size-3.5" />
+              仅看无冲突可选课
+            </button>
+
+            <div className="flex items-center gap-1.5">
+              {hasAnyFilterActive && (
+                <button
+                  type="button"
+                  onClick={resetAllFilters}
+                  title="清空全部筛选"
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+                >
+                  <RotateCcw className="size-3" />
+                  重置
+                </button>
+              )}
+              <CollapsibleTrigger asChild>
+                <button
+                  type="button"
+                  className={cn(
+                    "inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors",
+                    showAdvancedFilters || activeAdvancedCount > 0
+                      ? "border-primary/40 bg-primary/10 text-primary"
+                      : "border-border bg-background text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <SlidersHorizontal className="size-3.5" />
+                  筛选
+                  {activeAdvancedCount > 0 && (
+                    <span className="ml-0.5 rounded-full bg-primary px-1.5 py-0.2 text-[10px] font-semibold text-primary-foreground">
+                      {activeAdvancedCount}
+                    </span>
+                  )}
+                  {showAdvancedFilters ? (
+                    <ChevronUp className="size-3.5" />
+                  ) : (
+                    <ChevronDown className="size-3.5" />
+                  )}
+                </button>
+              </CollapsibleTrigger>
+            </div>
+          </div>
+
+          {/* 折叠态摘要提示：收起时仍让用户一眼看到当前限制了哪些条件 */}
+          {!showAdvancedFilters && activeAdvancedCount > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 rounded-lg bg-muted/50 px-2.5 py-1.5 text-[11px] text-muted-foreground">
+              <span>已启用：</span>
+              {school !== ALL && (
+                <span className="rounded bg-background px-1.5 py-0.5 text-foreground shadow-2xs">
+                  {school}
                 </span>
               )}
-              {showAdvancedFilters ? (
-                <ChevronUp className="size-3.5" />
-              ) : (
-                <ChevronDown className="size-3.5" />
+              {selectedTerm !== "ALL" && (
+                <span className="rounded bg-background px-1.5 py-0.5 text-foreground shadow-2xs">
+                  {selectedTerm === "FALL" ? "秋季" : "春季"}
+                </span>
               )}
-            </button>
-          </div>
-        </div>
+              {selectedLevel !== "ALL" && (
+                <span className="rounded bg-background px-1.5 py-0.5 text-foreground shadow-2xs">
+                  {selectedLevel}
+                </span>
+              )}
+              {selectedDays.length > 0 && (
+                <span className="rounded bg-background px-1.5 py-0.5 text-foreground shadow-2xs">
+                  {selectedDays
+                    .map((d) => DAY_OPTIONS.find((item) => item.value === d)?.label)
+                    .join("/")}
+                </span>
+              )}
+              {selectedTimeSlot !== "ALL" && activeSlotConfig && (
+                <span className="rounded bg-background px-1.5 py-0.5 text-foreground shadow-2xs">
+                  {activeSlotConfig.label}
+                </span>
+              )}
+            </div>
+          )}
 
-        {/* 折叠态摘要提示：收起时仍让用户一眼看到当前限制了哪些条件 */}
-        {!showAdvancedFilters && activeAdvancedCount > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5 rounded-lg bg-muted/50 px-2.5 py-1.5 text-[11px] text-muted-foreground">
-            <span>已启用：</span>
-            {school !== ALL && (
-              <span className="rounded bg-background px-1.5 py-0.5 text-foreground shadow-2xs">
-                {school}
-              </span>
-            )}
-            {selectedTerm !== "ALL" && (
-              <span className="rounded bg-background px-1.5 py-0.5 text-foreground shadow-2xs">
-                {selectedTerm === "FALL" ? "秋季" : "春季"}
-              </span>
-            )}
-            {selectedLevel !== "ALL" && (
-              <span className="rounded bg-background px-1.5 py-0.5 text-foreground shadow-2xs">
-                {selectedLevel}
-              </span>
-            )}
-            {selectedDays.length > 0 && (
-              <span className="rounded bg-background px-1.5 py-0.5 text-foreground shadow-2xs">
-                {selectedDays
-                  .map((d) => DAY_OPTIONS.find((item) => item.value === d)?.label)
-                  .join("/")}
-              </span>
-            )}
-            {selectedTimeSlot !== "ALL" && activeSlotConfig && (
-              <span className="rounded bg-background px-1.5 py-0.5 text-foreground shadow-2xs">
-                {activeSlotConfig.label}
-              </span>
-            )}
-          </div>
-        )}
-
-        {/* 第二层：渐进式展开的精细筛选抽屉 */}
-        {showAdvancedFilters && (
-          <div className="grid gap-3 border-t border-border/70 pt-2.5">
+          {/* 第二层：渐进式展开的精细筛选抽屉 */}
+          <CollapsibleContent className="grid gap-3 border-t border-border/70 pt-2.5">
             {/* 周几筛选（支持多选） */}
             <div className="grid grid-cols-[2.75rem_minmax(0,1fr)] items-start gap-2">
               <span className="pt-1 text-xs text-muted-foreground">周几</span>
@@ -495,70 +560,28 @@ export function ControlPanel({
 
             <Chips label="学院" options={schools} value={school} onChange={setSchool} />
 
-            <div className="grid grid-cols-[2.75rem_minmax(0,1fr)] items-center gap-2">
-              <span className="text-xs text-muted-foreground">学期</span>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {(
-                  [
-                    { value: "ALL", label: "全部" },
-                    { value: "FALL", label: "秋季" },
-                    { value: "SPRING", label: "春季" },
-                  ] as const
-                ).map((item) => {
-                  const active = selectedTerm === item.value;
-                  return (
-                    <button
-                      key={item.value}
-                      type="button"
-                      onClick={() => onSelectTerm(item.value)}
-                      className={
-                        active
-                          ? "cursor-pointer rounded-full bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground"
-                          : "cursor-pointer rounded-full border border-border bg-background px-2.5 py-1 text-xs text-foreground hover:bg-muted"
-                      }
-                    >
-                      {item.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+            <FilterToggleGroup
+              label="学期"
+              ariaLabel="学期筛选"
+              options={TERM_OPTIONS}
+              value={selectedTerm}
+              onChange={onSelectTerm}
+            />
 
             <p className="col-start-2 text-[11px] text-muted-foreground">
               周历只画该学期的班别；课程列表也按开课学期过滤，加入时会优先选该学期的班别。
             </p>
 
-            <div className="grid grid-cols-[2.75rem_minmax(0,1fr)] items-center gap-2">
-              <span className="text-xs text-muted-foreground">层次</span>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {(
-                  [
-                    { value: "ALL", label: "全部" },
-                    { value: "UG", label: "本科 (UG)" },
-                    { value: "PG", label: "研究生 (PG)" },
-                  ] as const
-                ).map((item) => {
-                  const active = selectedLevel === item.value;
-                  return (
-                    <button
-                      key={item.value}
-                      type="button"
-                      onClick={() => onSelectLevel(item.value)}
-                      className={
-                        active
-                          ? "cursor-pointer rounded-full bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground"
-                          : "cursor-pointer rounded-full border border-border bg-background px-2.5 py-1 text-xs text-foreground hover:bg-muted"
-                      }
-                    >
-                      {item.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-        )}
-      </section>
+            <FilterToggleGroup
+              label="层次"
+              ariaLabel="层次筛选"
+              options={LEVEL_OPTIONS}
+              value={selectedLevel}
+              onChange={onSelectLevel}
+            />
+          </CollapsibleContent>
+        </section>
+      </Collapsible>
 
       <section aria-labelledby="selected-heading" className="grid gap-2">
         <div className="flex items-center justify-between gap-2">

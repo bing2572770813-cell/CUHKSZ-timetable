@@ -9,6 +9,7 @@ import { ControlPanel } from "@/components/schedule/ControlPanel";
 import { ShareButton } from "@/components/schedule/ShareButton";
 import { WeekCalendar } from "@/components/schedule/WeekCalendar";
 import { Button } from "@/components/ui/button";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { findConflicts, findExclusions, layoutBlocks } from "@/lib/schedule/conflicts";
 import { COURSES, EXAMPLE_CODES } from "@/lib/schedule/courses";
 import {
@@ -194,153 +195,175 @@ function Index() {
   };
 
   return (
-    <div className="flex min-h-screen flex-col bg-background" data-ready={ready}>
-      <header className="border-b border-border bg-card/70">
-        <div className="mx-auto grid w-full max-w-[1500px] gap-3 px-3.5 py-3.5 sm:px-4 sm:py-4 md:grid-cols-[minmax(0,1fr)_auto] md:items-center">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-              <h1 className="font-display text-xl font-semibold tracking-tight sm:text-2xl">
-                选课试排器
-              </h1>
-              <span className="rounded-full border border-primary/30 bg-primary/10 px-2.5 py-0.5 text-xs font-semibold text-primary">
-                {CREDIT}
-              </span>
+    <Tabs
+      asChild
+      value={mobileTab}
+      onValueChange={(value) => {
+        if (value === "panel" || value === "calendar") setMobileTab(value);
+      }}
+    >
+      <div className="flex min-h-screen flex-col bg-background" data-ready={ready}>
+        <header className="border-b border-border bg-card/70">
+          <div className="mx-auto grid w-full max-w-[1500px] gap-3 px-3.5 py-3.5 sm:px-4 sm:py-4 md:grid-cols-[minmax(0,1fr)_auto] md:items-center">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                <h1 className="font-display text-xl font-semibold tracking-tight sm:text-2xl">
+                  选课试排器
+                </h1>
+                <span className="rounded-full border border-primary/30 bg-primary/10 px-2.5 py-0.5 text-xs font-semibold text-primary">
+                  {CREDIT}
+                </span>
+              </div>
+              <p className="mt-1 text-xs text-muted-foreground sm:text-sm">{DESCRIPTION}</p>
             </div>
-            <p className="mt-1 text-xs text-muted-foreground sm:text-sm">{DESCRIPTION}</p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <p
-              className="mr-1 text-xs tabular-nums text-muted-foreground sm:text-sm"
-              data-testid="summary"
-            >
-              已选 <span className="font-semibold text-foreground">{state.selections.length}</span>{" "}
-              门 · <span className="font-semibold text-foreground">{credits}</span> 学分
-            </p>
-            <ShareButton search={encoded} />
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={state.selections.length === 0}
-              onClick={clearTimetable}
-            >
-              清空课表
-            </Button>
-          </div>
-        </div>
-
-        {/* 【3 的位置】顶部主功能切换栏（排课表 / 修读进度 / 桌面对照） */}
-        <div className="border-t border-border/70 bg-background/60 px-3.5 py-2 sm:px-4">
-          <div className="mx-auto flex w-full max-w-[1500px] flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              size="sm"
-              variant={mainView === "schedule" ? "default" : "outline"}
-              onClick={() => setMainView("schedule")}
-              className="gap-1.5"
-            >
-              <CalendarDays className="size-3.5" />
-              排课表
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant={mainView === "progress" ? "default" : "outline"}
-              onClick={() => setMainView("progress")}
-              className="gap-1.5"
-            >
-              <GraduationCap className="size-3.5" />
-              专业修读进度
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant={mainView === "split" ? "default" : "outline"}
-              onClick={() => setMainView("split")}
-              className="hidden gap-1.5 lg:inline-flex"
-            >
-              <Columns2 className="size-3.5" />
-              课表 + 进度对照
-            </Button>
-          </div>
-        </div>
-
-        {/* 移动端视图切换栏（仅在“排课表”视图且 lg 以下显示） */}
-        {mainView === "schedule" && (
-          <div className="border-t border-border/70 bg-muted/30 px-3.5 py-2 lg:hidden">
-            <div
-              role="tablist"
-              aria-label="移动端视图切换"
-              className="mx-auto grid max-w-md grid-cols-2 gap-1.5 rounded-lg bg-muted p-1"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={mobileTab === "panel"}
-                onClick={() => setMobileTab("panel")}
-                className={cn(
-                  "flex cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-medium transition-colors",
-                  mobileTab === "panel"
-                    ? "bg-background text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
+            <div className="flex flex-wrap items-center gap-2">
+              <p
+                className="mr-1 text-xs tabular-nums text-muted-foreground sm:text-sm"
+                data-testid="summary"
               >
-                <ListChecks className="size-3.5" />
-                选课与已选 ({state.selections.length})
-              </button>
-              <button
+                已选{" "}
+                <span className="font-semibold text-foreground">{state.selections.length}</span> 门
+                · <span className="font-semibold text-foreground">{credits}</span> 学分
+              </p>
+              <ShareButton search={encoded} />
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={state.selections.length === 0}
+                onClick={clearTimetable}
+              >
+                清空课表
+              </Button>
+            </div>
+          </div>
+
+          {/* 【3 的位置】顶部主功能切换栏（排课表 / 修读进度 / 桌面对照） */}
+          <nav
+            aria-label="主视图切换"
+            className="border-t border-border/70 bg-background/60 px-3.5 py-2 sm:px-4"
+          >
+            <div className="mx-auto flex w-full max-w-[1500px] flex-wrap items-center gap-2">
+              <Button
                 type="button"
-                role="tab"
-                aria-selected={mobileTab === "calendar"}
-                onClick={() => setMobileTab("calendar")}
-                className={cn(
-                  "flex cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-medium transition-colors",
-                  mobileTab === "calendar"
-                    ? "bg-background text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
+                size="sm"
+                variant={mainView === "schedule" ? "default" : "outline"}
+                aria-current={mainView === "schedule" ? "page" : undefined}
+                onClick={() => setMainView("schedule")}
+                className="gap-1.5"
               >
                 <CalendarDays className="size-3.5" />
-                周课表 ({blocks.length})
-              </button>
+                排课表
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={mainView === "progress" ? "default" : "outline"}
+                aria-current={mainView === "progress" ? "page" : undefined}
+                onClick={() => setMainView("progress")}
+                className="gap-1.5"
+              >
+                <GraduationCap className="size-3.5" />
+                专业修读进度
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={mainView === "split" ? "default" : "outline"}
+                aria-current={mainView === "split" ? "page" : undefined}
+                onClick={() => setMainView("split")}
+                className="hidden gap-1.5 lg:inline-flex"
+              >
+                <Columns2 className="size-3.5" />
+                课表 + 进度对照
+              </Button>
             </div>
-          </div>
-        )}
-      </header>
+          </nav>
 
-      <ConflictBanner conflicts={conflicts} exclusions={exclusions} />
-
-      <main className="mx-auto w-full max-w-[1500px] flex-1 px-3.5 py-3.5 sm:px-4 sm:py-4">
-        {mainView === "schedule" && (
-          <div className="grid items-start gap-4 sm:gap-5 lg:grid-cols-[380px_minmax(0,1fr)]">
-            <div className={cn(mobileTab !== "panel" && "hidden lg:block")}>
-              <ControlPanel
-                courses={visibleCourses}
-                allCourses={COURSES}
-                selectedTerm={selectedTerm}
-                onSelectTerm={setSelectedTerm}
-                selectedLevel={selectedLevel}
-                onSelectLevel={setSelectedLevel}
-                state={state}
-                conflictCodes={conflictCodes}
-                exclusionCodes={exclusionCodes}
-                onAdd={handleAdd}
-                onRemove={removeByCode}
-                onPick={(code, type, sectionId) =>
-                  setState((prev) => setPick(prev, code, type, sectionId))
-                }
-                onColors={(code, colors) => setState((prev) => setColors(prev, code, colors))}
-                onMeetings={(code, sectionId, meetings) =>
-                  setState((prev) => setMeetings(prev, code, sectionId, meetings))
-                }
-                onResetMeetings={(code, sectionId) =>
-                  setState((prev) => resetMeetings(prev, code, sectionId))
-                }
-                onLoadExample={() => setState(EXAMPLE_CODES.reduce(addByCode, EMPTY_STATE))}
-                onOpenMobileCalendar={() => setMobileTab("calendar")}
-              />
+          {/* 移动端视图切换栏（仅在“排课表”视图且 lg 以下显示） */}
+          {mainView === "schedule" && (
+            <div className="border-t border-border/70 bg-muted/30 px-3.5 py-2 lg:hidden">
+              <TabsList
+                aria-label="移动端视图切换"
+                className="mx-auto grid h-auto w-full max-w-md grid-cols-2 gap-1.5 rounded-lg bg-muted p-1"
+              >
+                <TabsTrigger
+                  value="panel"
+                  className="flex items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs"
+                >
+                  <ListChecks className="size-3.5" />
+                  选课与已选 ({state.selections.length})
+                </TabsTrigger>
+                <TabsTrigger
+                  value="calendar"
+                  className="flex items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs"
+                >
+                  <CalendarDays className="size-3.5" />
+                  周课表 ({blocks.length})
+                </TabsTrigger>
+              </TabsList>
             </div>
+          )}
+        </header>
 
-            <div className={cn("min-w-0", mobileTab !== "calendar" && "hidden lg:block")}>
+        <ConflictBanner conflicts={conflicts} exclusions={exclusions} />
+
+        <main className="mx-auto w-full max-w-[1500px] flex-1 px-3.5 py-3.5 sm:px-4 sm:py-4">
+          {mainView === "schedule" && (
+            <div className="grid items-start gap-4 sm:gap-5 lg:grid-cols-[380px_minmax(0,1fr)]">
+              <TabsContent
+                value="panel"
+                forceMount
+                className={cn("mt-0", mobileTab !== "panel" && "hidden lg:block")}
+              >
+                <ControlPanel
+                  courses={visibleCourses}
+                  allCourses={COURSES}
+                  selectedTerm={selectedTerm}
+                  onSelectTerm={setSelectedTerm}
+                  selectedLevel={selectedLevel}
+                  onSelectLevel={setSelectedLevel}
+                  state={state}
+                  conflictCodes={conflictCodes}
+                  exclusionCodes={exclusionCodes}
+                  onAdd={handleAdd}
+                  onRemove={removeByCode}
+                  onPick={(code, type, sectionId) =>
+                    setState((prev) => setPick(prev, code, type, sectionId))
+                  }
+                  onColors={(code, colors) => setState((prev) => setColors(prev, code, colors))}
+                  onMeetings={(code, sectionId, meetings) =>
+                    setState((prev) => setMeetings(prev, code, sectionId, meetings))
+                  }
+                  onResetMeetings={(code, sectionId) =>
+                    setState((prev) => resetMeetings(prev, code, sectionId))
+                  }
+                  onLoadExample={() => setState(EXAMPLE_CODES.reduce(addByCode, EMPTY_STATE))}
+                  onOpenMobileCalendar={() => setMobileTab("calendar")}
+                />
+              </TabsContent>
+
+              <TabsContent
+                value="calendar"
+                forceMount
+                className={cn("mt-0 min-w-0", mobileTab !== "calendar" && "hidden lg:block")}
+              >
+                <WeekCalendar
+                  blocks={blocks}
+                  slots={slots}
+                  conflictKeys={conflictKeys}
+                  termLabel={termLabel}
+                  hasSelections={state.selections.length > 0}
+                />
+              </TabsContent>
+            </div>
+          )}
+
+          {mainView === "progress" && (
+            <DegreeProgressPanel plannedCourseCodes={plannedCourseCodes} />
+          )}
+
+          {mainView === "split" && (
+            <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
               <WeekCalendar
                 blocks={blocks}
                 slots={slots}
@@ -348,45 +371,31 @@ function Index() {
                 termLabel={termLabel}
                 hasSelections={state.selections.length > 0}
               />
+              <DegreeProgressPanel plannedCourseCodes={plannedCourseCodes} />
             </div>
-          </div>
-        )}
+          )}
+        </main>
 
-        {mainView === "progress" && <DegreeProgressPanel plannedCourseCodes={plannedCourseCodes} />}
-
-        {mainView === "split" && (
-          <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
-            <WeekCalendar
-              blocks={blocks}
-              slots={slots}
-              conflictKeys={conflictKeys}
-              termLabel={termLabel}
-              hasSelections={state.selections.length > 0}
-            />
-            <DegreeProgressPanel plannedCourseCodes={plannedCourseCodes} />
-          </div>
-        )}
-      </main>
-
-      <footer className="border-t border-border bg-card/70">
-        <div className="mx-auto grid w-full max-w-[1500px] gap-2.5 px-3.5 py-4 text-sm sm:px-4">
-          <div>
-            <p className="font-display font-semibold">{CREDIT}</p>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              主办单位 | 香港中文大学（深圳）人文社科学院跨文化交流学科部
+        <footer className="border-t border-border bg-card/70">
+          <div className="mx-auto grid w-full max-w-[1500px] gap-2.5 px-3.5 py-4 text-sm sm:px-4">
+            <div>
+              <p className="font-display font-semibold">{CREDIT}</p>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                主办单位 | 香港中文大学（深圳）人文社科学院跨文化交流学科部
+              </p>
+            </div>
+            <div className="text-xs text-muted-foreground">
+              <p className="font-medium">2026 AI Vibe Coding Competition</p>
+              <p>Presented by the Division of Intercultural Communication</p>
+              <p>School of Humanities and Social Science</p>
+              <p>The Chinese University of Hong Kong, Shenzhen</p>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              课程与开课信息抓取自教务系统，部分班别缺少上课时间；互斥与先修关系为手工补充。实际开课与时间请以学校教务系统为准，本页未使用任何学校官方标识。
             </p>
           </div>
-          <div className="text-xs text-muted-foreground">
-            <p className="font-medium">2026 AI Vibe Coding Competition</p>
-            <p>Presented by the Division of Intercultural Communication</p>
-            <p>School of Humanities and Social Science</p>
-            <p>The Chinese University of Hong Kong, Shenzhen</p>
-          </div>
-          <p className="text-xs text-muted-foreground">
-            课程与开课信息抓取自教务系统，部分班别缺少上课时间；互斥与先修关系为手工补充。实际开课与时间请以学校教务系统为准，本页未使用任何学校官方标识。
-          </p>
-        </div>
-      </footer>
-    </div>
+        </footer>
+      </div>
+    </Tabs>
   );
 }

@@ -1,5 +1,9 @@
 import { ChevronDown, ChevronUp } from "lucide-react";
 import React, { useEffect, useMemo, useState } from "react";
+
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Progress } from "@/components/ui/progress";
+
 import {
   DEMO_PROGRESS_PRESET,
   MAJOR_PLANS,
@@ -266,24 +270,28 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
           </span>
         </div>
 
-        <div className="flex h-3.5 w-full overflow-hidden rounded-full bg-slate-200">
-          <div
-            className="bg-indigo-600 transition-all duration-300"
-            style={{ width: `${summary.completedPct}%` }}
-          />
-          <div
-            className="bg-amber-400 transition-all duration-300"
-            style={{ width: `${summary.plannedPct}%` }}
-          />
-        </div>
+        <Progress
+          value={Math.min(summary.completedCredits, summary.totalTarget)}
+          max={summary.totalTarget}
+          secondaryValue={summary.plannedCredits}
+          aria-label="方案總修讀進度"
+          aria-valuetext={
+            summary.plannedCredits > 0
+              ? `已修 ${summary.completedCredits} / ${summary.totalTarget} 學分，本學期擬選 +${summary.plannedCredits} 學分`
+              : `已修 ${summary.completedCredits} / ${summary.totalTarget} 學分`
+          }
+          className="h-3.5 bg-slate-200"
+          indicatorClassName="bg-indigo-600 duration-300"
+          secondaryIndicatorClassName="bg-amber-400 duration-300"
+        />
 
         <div className="flex flex-wrap items-center gap-4 pt-1 text-xs text-slate-600">
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-sm bg-indigo-600" />
+            <span aria-hidden="true" className="h-2.5 w-2.5 rounded-sm bg-indigo-600" />
             已修完成（點擊課程切換）
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-sm bg-amber-400" />
+            <span aria-hidden="true" className="h-2.5 w-2.5 rounded-sm bg-amber-400" />
             本學期擬選（連動當前排課表）
           </span>
           <span>加入本學期課表後仍差：{summary.remainingAfterPlanned} 學分</span>
@@ -304,8 +312,16 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
       <div className="space-y-4">
         {moduleStats.map((mod) => {
           const open = moduleOpen[mod.id] ?? mod.needCredits > 0;
+          const req = Math.max(1, mod.requiredCredits);
           return (
-            <div key={mod.id} className="rounded-lg border border-slate-200 p-4">
+            <Collapsible
+              key={mod.id}
+              open={open}
+              onOpenChange={(nextOpen) =>
+                setModuleOpen((prev) => ({ ...prev, [mod.id]: nextOpen }))
+              }
+              className="rounded-lg border border-slate-200 p-4"
+            >
               <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-semibold text-slate-800">{mod.label}</h3>
@@ -330,80 +346,83 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
                       ? "已達學分要求"
                       : `還差 ${mod.needCredits} 學分（約 ${mod.needCourses} 門課）`}
                   </span>
-                  <button
-                    type="button"
-                    aria-expanded={open}
-                    aria-label={`${open ? "收起" : "展開"}${mod.label}`}
-                    onClick={() => setModuleOpen((prev) => ({ ...prev, [mod.id]: !open }))}
-                    className="grid size-6 cursor-pointer place-items-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-                  >
-                    {open ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
-                  </button>
+                  <CollapsibleTrigger asChild>
+                    <button
+                      type="button"
+                      aria-label={`${open ? "收起" : "展開"}${mod.label}`}
+                      className="grid size-6 cursor-pointer place-items-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                    >
+                      {open ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
+                    </button>
+                  </CollapsibleTrigger>
                 </div>
               </div>
 
-              <div className="mb-3 flex h-2 w-full overflow-hidden rounded-full bg-slate-100">
-                <div
-                  className="bg-indigo-600 transition-all duration-300"
-                  style={{ width: `${mod.donePct}%` }}
-                />
-                <div
-                  className="bg-amber-400 transition-all duration-300"
-                  style={{ width: `${mod.planPct}%` }}
-                />
-              </div>
+              <Progress
+                value={Math.min(mod.doneCredits, req)}
+                max={req}
+                secondaryValue={mod.planCredits}
+                aria-label={`${mod.label}修讀進度`}
+                aria-valuetext={
+                  mod.planCredits > 0
+                    ? `已修 ${mod.doneCredits} / ${mod.requiredCredits} 學分，擬選 +${mod.planCredits} 學分`
+                    : `已修 ${mod.doneCredits} / ${mod.requiredCredits} 學分`
+                }
+                className="mb-3 h-2 bg-slate-100"
+                indicatorClassName="bg-indigo-600 duration-300"
+                secondaryIndicatorClassName="bg-amber-400 duration-300"
+              />
 
-              {open && (
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  {mod.courses.map((course) => {
-                    const upper = course.code.toUpperCase();
-                    const isDone = completedSet.has(upper);
-                    const isPlanned = !isDone && plannedSet.has(upper);
+              <CollapsibleContent className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {mod.courses.map((course) => {
+                  const upper = course.code.toUpperCase();
+                  const isDone = completedSet.has(upper);
+                  const isPlanned = !isDone && plannedSet.has(upper);
 
-                    return (
-                      <button
-                        key={course.code}
-                        type="button"
-                        onClick={() => toggleCourseCompleted(course.code)}
-                        className={`flex items-center justify-between rounded-lg border px-3 py-2 text-left text-xs transition ${
+                  return (
+                    <button
+                      key={course.code}
+                      type="button"
+                      aria-pressed={isDone}
+                      onClick={() => toggleCourseCompleted(course.code)}
+                      className={`flex items-center justify-between rounded-lg border px-3 py-2 text-left text-xs transition ${
+                        isDone
+                          ? "border-indigo-200 bg-indigo-50/70 text-indigo-950"
+                          : isPlanned
+                            ? "border-amber-200 bg-amber-50/70 text-amber-950"
+                            : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                      }`}
+                    >
+                      <div className="min-w-0 pr-2">
+                        <div className="font-semibold">
+                          {course.code}{" "}
+                          <span className="font-normal text-slate-600">
+                            · {course.credits} 學分
+                          </span>
+                        </div>
+                        <div className="truncate text-[11px] text-slate-700">{course.nameZh}</div>
+                        <div className="truncate text-[10px] text-slate-500">
+                          {course.nameEn}
+                          {course.note ? `（${course.note}）` : ""}
+                        </div>
+                      </div>
+
+                      <span
+                        className={`shrink-0 rounded px-2 py-0.5 text-[11px] font-medium ${
                           isDone
-                            ? "border-indigo-200 bg-indigo-50/70 text-indigo-950"
+                            ? "bg-indigo-600 text-white"
                             : isPlanned
-                              ? "border-amber-200 bg-amber-50/70 text-amber-950"
-                              : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                              ? "bg-amber-400 text-slate-950"
+                              : "bg-slate-100 text-slate-600"
                         }`}
                       >
-                        <div className="min-w-0 pr-2">
-                          <div className="font-semibold">
-                            {course.code}{" "}
-                            <span className="font-normal text-slate-600">
-                              · {course.credits} 學分
-                            </span>
-                          </div>
-                          <div className="truncate text-[11px] text-slate-700">{course.nameZh}</div>
-                          <div className="truncate text-[10px] text-slate-500">
-                            {course.nameEn}
-                            {course.note ? `（${course.note}）` : ""}
-                          </div>
-                        </div>
-
-                        <span
-                          className={`shrink-0 rounded px-2 py-0.5 text-[11px] font-medium ${
-                            isDone
-                              ? "bg-indigo-600 text-white"
-                              : isPlanned
-                                ? "bg-amber-400 text-slate-950"
-                                : "bg-slate-100 text-slate-600"
-                          }`}
-                        >
-                          {isDone ? "已修" : isPlanned ? "擬選" : "未修"}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+                        {isDone ? "已修" : isPlanned ? "擬選" : "未修"}
+                      </span>
+                    </button>
+                  );
+                })}
+              </CollapsibleContent>
+            </Collapsible>
           );
         })}
       </div>
