@@ -86,32 +86,43 @@ jobs:
       - name: Verify build artifact integrity
         run: sha256sum -c .output/SHA256SUMS.txt
 
-      - name: Validate Cloudflare secrets
+      - name: Check Cloudflare secrets
+        id: check_secrets
+        shell: bash
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
-            echo "::error::Missing CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID secret. See docs/deployment.md for setup instructions."
-            exit 1
+          if [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            printf 'has_secrets=true\n' >> "$GITHUB_OUTPUT"
+          else
+            printf 'has_secrets=false\n' >> "$GITHUB_OUTPUT"
           fi
 
       - name: Prepare Wrangler preview command
         id: wrangler_cmd
+        if: steps.check_secrets.outputs.has_secrets == 'true'
+        shell: bash
         env:
           RAW_PREVIEW_ALIAS: ${{ inputs.preview_alias }}
         run: |
+          export LC_ALL=C
           if [ -n "$RAW_PREVIEW_ALIAS" ]; then
-            if ! printf '%s' "$RAW_PREVIEW_ALIAS" | grep -Eq '^[a-z0-9][a-z0-9-]{0,62}$'; then
-              echo "::error::Invalid preview_alias '$RAW_PREVIEW_ALIAS'. Use 1-63 lowercase letters, digits, or hyphens."
+            if [[ "$RAW_PREVIEW_ALIAS" == *$'\n'* || "$RAW_PREVIEW_ALIAS" == *$'\r'* ]]; then
+              echo "::error::Invalid preview_alias: must be a single line without newline or carriage return characters."
               exit 1
             fi
-            echo "command=versions upload --preview-alias $RAW_PREVIEW_ALIAS" >> "$GITHUB_OUTPUT"
+            if [[ ! "$RAW_PREVIEW_ALIAS" =~ ^[a-z0-9][a-z0-9-]{0,61}[a-z0-9]$ ]]; then
+              echo "::error::Invalid preview_alias. Use 2-63 lowercase ASCII letters, digits, or hyphens (no leading or trailing hyphen)."
+              exit 1
+            fi
+            printf 'command=versions upload --preview-alias %s\n' "$RAW_PREVIEW_ALIAS" >> "$GITHUB_OUTPUT"
           else
-            echo "command=versions upload" >> "$GITHUB_OUTPUT"
+            printf 'command=versions upload\n' >> "$GITHUB_OUTPUT"
           fi
 
       - name: Upload preview version to Cloudflare Workers
+        if: steps.check_secrets.outputs.has_secrets == 'true'
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -120,12 +131,31 @@ jobs:
           command: ${{ steps.wrangler_cmd.outputs.command }}
 
       - name: Write deployment summary
+        if: steps.check_secrets.outputs.has_secrets == 'true'
+        shell: bash
+        env:
+          WRANGLER_COMMAND: ${{ steps.wrangler_cmd.outputs.command }}
         run: |
           {
             echo "### Cloudflare Workers Preview Deployed"
             echo "- Environment: \`preview\`"
             echo "- Commit: \`${GITHUB_SHA}\`"
-            echo "- Command: \`wrangler ${{ steps.wrangler_cmd.outputs.command }}\`"
+            echo "- Command: \`wrangler ${WRANGLER_COMMAND}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Skip deployment when secrets are missing
+        if: steps.check_secrets.outputs.has_secrets != 'true'
+        shell: bash
+        run: |
+          echo "::notice::Skipping Cloudflare Workers preview deployment because CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID secret is not configured."
+          {
+            echo "### Cloudflare Workers Preview Deployment Skipped"
+            echo ""
+            echo "Deployment was skipped because one or more required Cloudflare secrets are not configured in this repository/environment:"
+            echo "- \`CLOUDFLARE_API_TOKEN\`"
+            echo "- \`CLOUDFLARE_ACCOUNT_ID\`"
+            echo ""
+            echo "Configure both secrets (see \`docs/deployment.md\`) to enable preview deployments."
           } >> "$GITHUB_STEP_SUMMARY"
 
   deploy-production:
@@ -147,17 +177,21 @@ jobs:
       - name: Verify build artifact integrity
         run: sha256sum -c .output/SHA256SUMS.txt
 
-      - name: Validate Cloudflare secrets
+      - name: Check Cloudflare secrets
+        id: check_secrets
+        shell: bash
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
-            echo "::error::Missing CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID secret. See docs/deployment.md for setup instructions."
-            exit 1
+          if [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            printf 'has_secrets=true\n' >> "$GITHUB_OUTPUT"
+          else
+            printf 'has_secrets=false\n' >> "$GITHUB_OUTPUT"
           fi
 
       - name: Deploy to Cloudflare Workers (Production)
+        if: steps.check_secrets.outputs.has_secrets == 'true'
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -165,10 +199,27 @@ jobs:
           workingDirectory: .output/server
 
       - name: Write deployment summary
+        if: steps.check_secrets.outputs.has_secrets == 'true'
+        shell: bash
         run: |
           {
             echo "### Cloudflare Workers Production Deployed"
             echo "- Environment: \`production\`"
             echo "- Commit: \`${GITHUB_SHA}\`"
             echo "- Command: \`wrangler deploy\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Skip deployment when secrets are missing
+        if: steps.check_secrets.outputs.has_secrets != 'true'
+        shell: bash
+        run: |
+          echo "::notice::Skipping Cloudflare Workers production deployment because CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID secret is not configured."
+          {
+            echo "### Cloudflare Workers Production Deployment Skipped"
+            echo ""
+            echo "Deployment was skipped because one or more required Cloudflare secrets are not configured in this repository/environment:"
+            echo "- \`CLOUDFLARE_API_TOKEN\`"
+            echo "- \`CLOUDFLARE_ACCOUNT_ID\`"
+            echo ""
+            echo "Configure both secrets (see \`docs/deployment.md\`) to enable production deployments."
           } >> "$GITHUB_STEP_SUMMARY"
