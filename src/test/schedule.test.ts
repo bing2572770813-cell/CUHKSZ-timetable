@@ -315,17 +315,27 @@ describe("semicolon meeting time parsing", () => {
       { day: 2, start: 8 * 60 + 30, end: 9 * 60 + 50, location: "Teaching Complex B206" },
     ]);
 
-    const zeroMeetings: string[] = [];
+    const malformedMeetings: string[] = [];
+    let totalMeetings = 0;
     for (const item of COURSES) {
       for (const sec of item.sections) {
         for (const meeting of sec.meetings) {
-          if (meeting.start === 0 && meeting.end === 0) {
-            zeroMeetings.push(`${item.code}:${sec.id}`);
+          totalMeetings += 1;
+          if (
+            (meeting.start === 0 && meeting.end === 0) ||
+            meeting.start < 0 ||
+            meeting.end <= meeting.start ||
+            meeting.location.includes(";")
+          ) {
+            malformedMeetings.push(
+              `${item.code}:${sec.id} (${meeting.start}-${meeting.end} @ ${meeting.location})`,
+            );
           }
         }
       }
     }
-    expect(zeroMeetings).toEqual([]);
+    expect(totalMeetings).toBeGreaterThan(1000);
+    expect(malformedMeetings).toEqual([]);
   });
 });
 
