@@ -40,6 +40,12 @@ export interface Course {
   sections: Section[];
 }
 
+export type CourseLookup = readonly Course[] | ReadonlyMap<string, Course>;
+
+export function isCourseMap(courses: CourseLookup): courses is ReadonlyMap<string, Course> {
+  return courses instanceof Map;
+}
+
 export interface Selection {
   code: string;
   picks: Partial<Record<SectionType, string>>;
@@ -80,4 +86,32 @@ export interface Block {
   instructor: string;
   bg: string;
   fg: string;
+}
+
+/** Half-open minute interval [start, end) within a single day. */
+export interface TimeInterval {
+  readonly start: number;
+  readonly end: number;
+}
+
+/** Bitmask constants for fast time-slot filtering in CourseIndexEntry. */
+export const TIME_SLOT_BIT = {
+  MORNING: 1 << 0,
+  AFTERNOON: 1 << 1,
+  EVENING: 1 << 2,
+} as const;
+
+/**
+ * Precomputed metadata for a single course built once when the catalog loads.
+ * Eliminates repeated `.toLowerCase()`, `sections.filter(...)`, and meeting scans
+ * during interactive search, filtering, and conflict checks.
+ */
+export interface CourseIndexEntry {
+  readonly codeLower: string;
+  readonly nameLower: string;
+  readonly sectionsByType: Readonly<Record<SectionType, readonly Section[]>>;
+  readonly dayMask: number;
+  readonly slotMask: number;
+  readonly hasDefaultUsableTime: boolean;
+  readonly defaultLecture: Section | undefined;
 }
