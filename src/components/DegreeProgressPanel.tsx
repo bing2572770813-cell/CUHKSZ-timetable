@@ -13,7 +13,11 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { safeStorageGetJson } from "@/lib/security";
 import { cn } from "@/lib/utils";
-import { calculateCreditProgress } from "../lib/degreeProgress";
+import {
+  calculateProgramProgress,
+  getCourseProgressStatus,
+  normalizeCourseCode,
+} from "../lib/degreeProgress";
 import {
   DEMO_PROGRESS_PRESET,
   MAJOR_PLANS,
@@ -111,66 +115,36 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
   );
 
   const completedSet = useMemo(
-    () => new Set(state.completedCodes.map((c) => c.trim().toUpperCase())),
+    () => new Set(state.completedCodes.map(normalizeCourseCode).filter(Boolean)),
     [state.completedCodes],
   );
 
   const plannedSet = useMemo(() => {
-    const codes = new Set(plannedCourseCodes.map((c) => c.trim().toUpperCase()));
+    const codes = new Set(plannedCourseCodes.map(normalizeCourseCode).filter(Boolean));
     for (const c of completedSet) {
       codes.delete(c);
     }
     return codes;
   }, [plannedCourseCodes, completedSet]);
 
-  const activeCourses: CourseRequirementItem[] = useMemo(
-    () => [...majorPlan.courses, ...minorPlan.courses],
-    [majorPlan, minorPlan],
+  const { summary: progressSummary, moduleStats } = useMemo(
+    () => calculateProgramProgress([majorPlan, minorPlan], completedSet, plannedSet),
+    [majorPlan, minorPlan, completedSet, plannedSet],
   );
 
-  const summary = useMemo(() => {
-    const totalTarget = Math.max(
-      1,
-      majorPlan.schemeCreditsRequired + minorPlan.schemeCreditsRequired,
-    );
-    const progress = calculateCreditProgress(activeCourses, completedSet, plannedSet, totalTarget);
-
-    return {
-      completedCredits: progress.completedCredits,
-      plannedCredits: progress.plannedCredits,
-      totalTarget: progress.targetCredits,
-      remainingCredits: progress.remainingCredits,
-      remainingAfterPlanned: progress.remainingAfterPlanned,
-      estimatedRemainingCourses: progress.estimatedRemainingCourses,
-      completedPct: progress.completedPct,
-      plannedPct: progress.plannedPct,
-    };
-  }, [activeCourses, completedSet, plannedSet, majorPlan, minorPlan]);
-
-  const moduleStats = useMemo(() => {
-    const modules = [...majorPlan.modules, ...minorPlan.modules];
-    return modules.map((mod) => {
-      const modCourses = activeCourses.filter((c) => c.category === mod.id);
-      const progress = calculateCreditProgress(
-        modCourses,
-        completedSet,
-        plannedSet,
-        mod.requiredCredits,
-        mod.estimatedCourseCredits || 3,
-      );
-
-      return {
-        ...mod,
-        doneCredits: progress.completedCredits,
-        planCredits: progress.plannedCredits,
-        donePct: progress.completedPct,
-        planPct: progress.plannedPct,
-        needCredits: progress.remainingCredits,
-        needCourses: progress.estimatedRemainingCourses,
-        courses: modCourses,
-      };
-    });
-  }, [majorPlan, minorPlan, activeCourses, completedSet, plannedSet]);
+  const summary = useMemo(
+    () => ({
+      completedCredits: progressSummary.completedCredits,
+      plannedCredits: progressSummary.plannedCredits,
+      totalTarget: progressSummary.targetCredits,
+      remainingCredits: progressSummary.remainingCredits,
+      remainingAfterPlanned: progressSummary.remainingAfterPlanned,
+      estimatedRemainingCourses: progressSummary.estimatedRemainingCourses,
+      completedPct: progressSummary.completedPct,
+      plannedPct: progressSummary.plannedPct,
+    }),
+    [progressSummary],
+  );
 
   const allExpanded =
     moduleStats.length > 0 && moduleStats.every((mod) => moduleOpen[mod.id] ?? mod.needCredits > 0);
@@ -182,14 +156,22 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
     setModuleOpen(next);
   };
 
-  const toggleCourseCompleted = (code: string) => {
-    const upper = code.trim().toUpperCase();
+  const toggleCourseCompleted = (
+    course: CourseRequirementItem,
+    listedCodesInModule: ReadonlySet<string>,
+  ) => {
+    const upper = normalizeCourseCode(course.code);
+    const unlistedEquivalents = (course.equivalentCodes ?? [])
+      .map(normalizeCourseCode)
+      .filter((code) => code && code !== upper && !listedCodesInModule.has(code));
+    const codesToClear = new Set([upper, ...unlistedEquivalents]);
+
     setState((prev) => {
-      const exists = prev.completedCodes.some((c) => c.trim().toUpperCase() === upper);
+      const exists = prev.completedCodes.some((c) => codesToClear.has(normalizeCourseCode(c)));
       return {
         ...prev,
         completedCodes: exists
-          ? prev.completedCodes.filter((c) => c.trim().toUpperCase() !== upper)
+          ? prev.completedCodes.filter((c) => !codesToClear.has(normalizeCourseCode(c)))
           : [...prev.completedCodes, upper],
       };
     });
@@ -471,59 +453,69 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
 
               {open && (
                 <div className="grid grid-cols-1 gap-2 @md:grid-cols-2">
-                  {mod.courses.map((course) => {
-                    const upper = course.code.toUpperCase();
-                    const isDone = completedSet.has(upper);
-                    const isPlanned = !isDone && plannedSet.has(upper);
+                  {(() => {
+                    const listedCodesInModule = new Set(
+                      mod.courses.map((c) => normalizeCourseCode(c.code)),
+                    );
+                    return mod.courses.map((course) => {
+                      const status = getCourseProgressStatus(
+                        course,
+                        completedSet,
+                        plannedSet,
+                        listedCodesInModule,
+                      );
+                      const isDone = status === "completed";
+                      const isPlanned = status === "planned";
 
-                    return (
-                      <button
-                        key={course.code}
-                        type="button"
-                        aria-pressed={isDone}
-                        onClick={() => toggleCourseCompleted(course.code)}
-                        className={cn(
-                          "flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-xs transition-all focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
-                          isDone
-                            ? "border-primary bg-primary/10 text-foreground shadow-2xs"
-                            : isPlanned
-                              ? "border-caution bg-caution-soft text-foreground shadow-2xs"
-                              : "border-input bg-card text-foreground hover:border-ring/60 hover:bg-accent/50",
-                        )}
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="font-semibold tabular-nums">
-                            {course.code}{" "}
-                            <span className="font-normal text-muted-foreground">
-                              · {course.credits} 学分
-                            </span>
-                          </div>
-                          <div className="truncate text-[11px] text-foreground/90">
-                            {course.nameZh}
-                          </div>
-                          <div className="truncate text-[10px] text-muted-foreground">
-                            <span lang="en">{course.nameEn}</span>
-                            {course.note ? `（${course.note}）` : ""}
-                          </div>
-                        </div>
-
-                        <span
+                      return (
+                        <button
+                          key={course.code}
+                          type="button"
+                          aria-pressed={isDone}
+                          onClick={() => toggleCourseCompleted(course, listedCodesInModule)}
                           className={cn(
-                            "inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium",
+                            "flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-xs transition-all focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
                             isDone
-                              ? "bg-primary text-primary-foreground"
+                              ? "border-primary bg-primary/10 text-foreground shadow-2xs"
                               : isPlanned
-                                ? "bg-caution text-background"
-                                : "bg-secondary text-secondary-foreground",
+                                ? "border-caution bg-caution-soft text-foreground shadow-2xs"
+                                : "border-input bg-card text-foreground hover:border-ring/60 hover:bg-accent/50",
                           )}
                         >
-                          {isDone && <Check className="size-3" />}
-                          {isPlanned && <CalendarDays className="size-3" />}
-                          {isDone ? "已修" : isPlanned ? "拟选" : "未修"}
-                        </span>
-                      </button>
-                    );
-                  })}
+                          <div className="min-w-0 flex-1">
+                            <div className="font-semibold tabular-nums">
+                              {course.code}{" "}
+                              <span className="font-normal text-muted-foreground">
+                                · {course.credits} 学分
+                              </span>
+                            </div>
+                            <div className="truncate text-[11px] text-foreground/90">
+                              {course.nameZh}
+                            </div>
+                            <div className="truncate text-[10px] text-muted-foreground">
+                              <span lang="en">{course.nameEn}</span>
+                              {course.note ? `（${course.note}）` : ""}
+                            </div>
+                          </div>
+
+                          <span
+                            className={cn(
+                              "inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium",
+                              isDone
+                                ? "bg-primary text-primary-foreground"
+                                : isPlanned
+                                  ? "bg-caution text-background"
+                                  : "bg-secondary text-secondary-foreground",
+                            )}
+                          >
+                            {isDone && <Check className="size-3" />}
+                            {isPlanned && <CalendarDays className="size-3" />}
+                            {isDone ? "已修" : isPlanned ? "拟选" : "未修"}
+                          </span>
+                        </button>
+                      );
+                    });
+                  })()}
                 </div>
               )}
             </div>
