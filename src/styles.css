@@ -77,6 +77,10 @@
   --color-caution-soft: var(--caution-soft);
   --color-caution-foreground: var(--caution-foreground);
   --color-grid-line: var(--grid-line);
+  --color-daydream: var(--daydream);
+  --color-daydream-soft: var(--daydream-soft);
+  --color-daydream-foreground: var(--daydream-foreground);
+  --color-daydream-glow: var(--daydream-glow);
   --font-display:
     "Fraunces", "Noto Serif SC", "Songti SC", "STSong", "Source Han Serif SC", "SimSun", Georgia,
     serif;
@@ -126,6 +130,10 @@
   --caution-soft: oklch(0.965 0.05 95);
   --caution-foreground: oklch(0.37 0.07 70);
   --grid-line: oklch(0.9 0.014 90);
+  --daydream: oklch(0.49 0.145 292);
+  --daydream-soft: oklch(0.955 0.032 292);
+  --daydream-foreground: oklch(0.32 0.115 292);
+  --daydream-glow: oklch(0.74 0.125 255);
 }
 
 .dark {
@@ -169,6 +177,10 @@
   --caution-soft: oklch(0.32 0.05 85);
   --caution-foreground: oklch(0.93 0.06 90);
   --grid-line: oklch(1 0 0 / 12%);
+  --daydream: oklch(0.75 0.15 292);
+  --daydream-soft: oklch(0.28 0.065 292);
+  --daydream-foreground: oklch(0.93 0.05 292);
+  --daydream-glow: oklch(0.62 0.13 255);
 }
 
 @layer base {
