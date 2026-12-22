@@ -5,6 +5,7 @@ on:
     branches:
       - main
   pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -14,21 +15,16 @@ permissions:
   contents: read
 
 jobs:
-  check:
-    name: Format, Lint, Typecheck, Test & Build
+  quality:
+    name: Format, Lint & Typecheck
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci
+      - name: Setup Node.js & dependencies
+        uses: ./.github/actions/setup-node-ci
 
       - name: Check formatting (Prettier)
         run: npm run format:check
@@ -39,8 +35,42 @@ jobs:
       - name: Typecheck (TypeScript)
         run: npm run typecheck
 
+  test:
+    name: Unit & Component Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js & dependencies
+        uses: ./.github/actions/setup-node-ci
+
       - name: Run tests (Vitest)
         run: npm run test
 
-      - name: Build (Vite / Nitro)
+  build:
+    name: Production Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js & dependencies
+        uses: ./.github/actions/setup-node-ci
+
+      - name: Build (Vite / Nitro Cloudflare Workers)
         run: npm run build
+
+      - name: Verify Cloudflare Workers build output
+        run: |
+          test -f .output/server/wrangler.json
+          test -f .output/server/index.mjs
+          test -d .output/public
+          {
+            echo "### Build Output Verified"
+            echo "- Worker config: \`.output/server/wrangler.json\`"
+            echo "- Worker entry: \`.output/server/index.mjs\`"
+            echo "- Static assets: \`$(find .output/public -type f | wc -l | tr -d ' ') files\`"
+          } >> "$GITHUB_STEP_SUMMARY"
