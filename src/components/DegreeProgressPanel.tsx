@@ -1,5 +1,8 @@
 import { ChevronDown, ChevronUp } from "lucide-react";
 import React, { useEffect, useMemo, useState } from "react";
+
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import {
   DEMO_PROGRESS_PRESET,
   MAJOR_PLANS,
@@ -32,7 +35,7 @@ const FALLBACK_MAJOR: ProgramPlan = MAJOR_PLANS[0] ?? {
 
 const FALLBACK_MINOR: ProgramPlan = MINOR_PLANS[0] ?? {
   id: "none",
-  name: "無副修 No Minor",
+  name: "无副修 No Minor",
   type: "minor",
   schemeCreditsRequired: 0,
   modules: [],
@@ -194,16 +197,16 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
   };
 
   return (
-    <div className="space-y-5 rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
+    <div className="space-y-5 rounded-xl border border-border bg-card p-4 text-card-foreground shadow-sm sm:p-6">
       {/* 专业与副修选择器 */}
-      <div className="flex flex-col gap-3 border-b border-slate-100 pb-4 lg:flex-row lg:items-end lg:justify-between">
-        <div className="grid flex-1 grid-cols-1 gap-3 md:grid-cols-2">
+      <div className="flex flex-col gap-3 border-b border-border pb-4 lg:flex-row lg:items-end lg:justify-between">
+        <div className="grid flex-1 grid-cols-1 items-end gap-3 md:grid-cols-2">
           <label className="flex flex-col gap-1 text-sm">
-            <span className="font-medium text-slate-700">主修方案 Major Programme</span>
+            <span className="font-medium text-foreground">主修方案 Major Programme</span>
             <select
               value={majorPlan.id}
               onChange={(e) => setState((prev) => ({ ...prev, majorId: e.target.value }))}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800"
+              className="rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground transition-colors focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
             >
               {LISTED_MAJORS.map((m) => (
                 <option key={m.id} value={m.id}>
@@ -214,11 +217,11 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
           </label>
 
           <label className="flex flex-col gap-1 text-sm">
-            <span className="font-medium text-slate-700">副修方案 Minor Programme（可選）</span>
+            <span className="font-medium text-foreground">副修方案 Minor Programme（可选）</span>
             <select
               value={minorPlan.id}
               onChange={(e) => setState((prev) => ({ ...prev, minorId: e.target.value }))}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800"
+              className="rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground transition-colors focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
             >
               {LISTED_MINORS.map((m) => (
                 <option key={m.id} value={m.id}>
@@ -230,73 +233,70 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
         </div>
 
         <div className="flex flex-wrap gap-2">
-          <button
+          <Button type="button" size="sm" onClick={() => setState({ ...DEMO_PROGRESS_PRESET })}>
+            一键载入示例档案
+          </Button>
+          <Button
             type="button"
-            onClick={() => setState({ ...DEMO_PROGRESS_PRESET })}
-            className="rounded-lg bg-indigo-600 px-3 py-2 text-xs font-medium text-white hover:bg-indigo-700"
-          >
-            一鍵載入示例檔案
-          </button>
-          <button
-            type="button"
+            variant="outline"
+            size="sm"
             onClick={() => setState((prev) => ({ ...prev, completedCodes: [] }))}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
           >
-            清空已修記錄
-          </button>
+            清空已修记录
+          </Button>
         </div>
       </div>
 
       {/* 总修读进度条 */}
-      <div className="space-y-2 rounded-lg bg-slate-50 p-4">
+      <div className="space-y-2 rounded-lg border border-border/70 bg-muted p-4">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <div>
-            <span className="text-base font-semibold text-slate-900">
-              方案修讀進度：{summary.completedCredits} / {summary.totalTarget} 學分
+            <span className="text-base font-semibold text-foreground">
+              方案修读进度：{summary.completedCredits} / {summary.totalTarget} 学分
             </span>
             {summary.plannedCredits > 0 && (
-              <span className="ml-2 text-xs font-medium text-amber-700">
-                （本學期課表擬選 +{summary.plannedCredits} 學分 → 預計{" "}
-                {summary.completedCredits + summary.plannedCredits} 學分）
+              <span className="ml-2 text-xs font-medium text-caution-foreground">
+                （本学期课表拟选 +{summary.plannedCredits} 学分 → 预计{" "}
+                {summary.completedCredits + summary.plannedCredits} 学分）
               </span>
             )}
           </div>
-          <span className="text-sm font-medium text-indigo-700">
-            還差 {summary.remainingCredits} 學分（約 {summary.estimatedRemainingCourses} 門課）
+          <span className="text-sm font-medium text-primary">
+            还差 {summary.remainingCredits} 学分（约 {summary.estimatedRemainingCourses} 门课）
           </span>
         </div>
 
-        <div className="flex h-3.5 w-full overflow-hidden rounded-full bg-slate-200">
+        <div className="flex h-3.5 w-full overflow-hidden rounded-full bg-foreground/10">
           <div
-            className="bg-indigo-600 transition-all duration-300"
+            className="bg-primary transition-all duration-300"
             style={{ width: `${summary.completedPct}%` }}
           />
           <div
-            className="bg-amber-400 transition-all duration-300"
+            className="bg-caution transition-all duration-300"
             style={{ width: `${summary.plannedPct}%` }}
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-4 pt-1 text-xs text-slate-600">
+        <div className="flex flex-wrap items-center gap-4 pt-1 text-xs text-muted-foreground">
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-sm bg-indigo-600" />
-            已修完成（點擊課程切換）
+            <span className="h-2.5 w-2.5 rounded-sm bg-primary" />
+            已修完成（点击课程切换）
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-sm bg-amber-400" />
-            本學期擬選（連動當前排課表）
+            <span className="h-2.5 w-2.5 rounded-sm bg-caution" />
+            本学期拟选（联动当前排课表）
           </span>
-          <span>加入本學期課表後仍差：{summary.remainingAfterPlanned} 學分</span>
+          <span>加入本学期课表后仍差：{summary.remainingAfterPlanned} 学分</span>
         </div>
 
         {summary.plannedCredits === 0 && plannedCourseCodes.length > 0 && (
-          <p className="text-[11px] text-slate-500">
-            當前課表沒有本方案列出的課程，所以「本學期擬選」為 0 學分。
+          <p className="text-[11px] text-muted-foreground">
+            当前课表没有本方案列出的课程，所以「本学期拟选」为 0 学分。
           </p>
         )}
 
-        <p className="text-[11px] text-slate-500">
-          依所選培養方案估算，只統計方案內列出的課程，並非學校官方學位審核結果。
+        <p className="text-[11px] text-muted-foreground">
+          依所选培养方案估算，只统计方案内列出的课程，并非学校官方学位审核结果。
         </p>
       </div>
 
@@ -305,50 +305,55 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
         {moduleStats.map((mod) => {
           const open = moduleOpen[mod.id] ?? mod.needCredits > 0;
           return (
-            <div key={mod.id} className="rounded-lg border border-slate-200 p-4">
+            <div key={mod.id} className="rounded-lg border border-border bg-card p-4">
               <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
                 <div>
-                  <h3 className="text-sm font-semibold text-slate-800">{mod.label}</h3>
-                  <p className="text-xs text-slate-500">
-                    已修 {mod.doneCredits} / {mod.requiredCredits} 學分
-                    {mod.planCredits > 0 ? ` · 擬選 +${mod.planCredits} 學分` : ""}
+                  <h3 className="text-sm font-semibold text-foreground">{mod.label}</h3>
+                  <p className="text-xs text-muted-foreground">
+                    已修 {mod.doneCredits} / {mod.requiredCredits} 学分
+                    {mod.planCredits > 0 ? ` · 拟选 +${mod.planCredits} 学分` : ""}
                   </p>
                   {mod.ruleHint && (
-                    <p className="mt-0.5 text-[11px] text-slate-500">規則提示：{mod.ruleHint}</p>
+                    <p className="mt-0.5 text-[11px] text-muted-foreground">
+                      规则提示：{mod.ruleHint}
+                    </p>
                   )}
                 </div>
 
                 <div className="flex items-start gap-1.5">
                   <span
-                    className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                    className={cn(
+                      "rounded-full px-2.5 py-0.5 text-xs font-medium",
                       mod.needCredits === 0
-                        ? "bg-emerald-50 text-emerald-700"
-                        : "bg-amber-50 text-amber-800"
-                    }`}
+                        ? "bg-success-soft text-success-foreground"
+                        : "bg-caution-soft text-caution-foreground",
+                    )}
                   >
                     {mod.needCredits === 0
-                      ? "已達學分要求"
-                      : `還差 ${mod.needCredits} 學分（約 ${mod.needCourses} 門課）`}
+                      ? "已达学分要求"
+                      : `还差 ${mod.needCredits} 学分（约 ${mod.needCourses} 门课）`}
                   </span>
-                  <button
+                  <Button
                     type="button"
+                    variant="ghost"
+                    size="icon"
                     aria-expanded={open}
-                    aria-label={`${open ? "收起" : "展開"}${mod.label}`}
+                    aria-label={`${open ? "收起" : "展开"}${mod.label}`}
                     onClick={() => setModuleOpen((prev) => ({ ...prev, [mod.id]: !open }))}
-                    className="grid size-6 cursor-pointer place-items-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                    className="size-6 text-muted-foreground hover:text-foreground"
                   >
                     {open ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
-                  </button>
+                  </Button>
                 </div>
               </div>
 
-              <div className="mb-3 flex h-2 w-full overflow-hidden rounded-full bg-slate-100">
+              <div className="mb-3 flex h-2 w-full overflow-hidden rounded-full bg-muted">
                 <div
-                  className="bg-indigo-600 transition-all duration-300"
+                  className="bg-primary transition-all duration-300"
                   style={{ width: `${mod.donePct}%` }}
                 />
                 <div
-                  className="bg-amber-400 transition-all duration-300"
+                  className="bg-caution transition-all duration-300"
                   style={{ width: `${mod.planPct}%` }}
                 />
               </div>
@@ -365,38 +370,42 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
                         key={course.code}
                         type="button"
                         onClick={() => toggleCourseCompleted(course.code)}
-                        className={`flex items-center justify-between rounded-lg border px-3 py-2 text-left text-xs transition ${
+                        className={cn(
+                          "flex cursor-pointer items-center justify-between rounded-lg border px-3 py-2 text-left text-xs transition-colors focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring",
                           isDone
-                            ? "border-indigo-200 bg-indigo-50/70 text-indigo-950"
+                            ? "border-primary/40 bg-primary/10 text-foreground"
                             : isPlanned
-                              ? "border-amber-200 bg-amber-50/70 text-amber-950"
-                              : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
-                        }`}
+                              ? "border-caution/60 bg-caution-soft/70 text-foreground"
+                              : "border-border bg-card text-foreground hover:bg-muted/60",
+                        )}
                       >
                         <div className="min-w-0 pr-2">
-                          <div className="font-semibold">
+                          <div className="font-semibold text-foreground">
                             {course.code}{" "}
-                            <span className="font-normal text-slate-600">
-                              · {course.credits} 學分
+                            <span className="font-normal text-muted-foreground">
+                              · {course.credits} 学分
                             </span>
                           </div>
-                          <div className="truncate text-[11px] text-slate-700">{course.nameZh}</div>
-                          <div className="truncate text-[10px] text-slate-500">
+                          <div className="truncate text-[11px] text-foreground/90">
+                            {course.nameZh}
+                          </div>
+                          <div className="truncate text-[10px] text-muted-foreground">
                             {course.nameEn}
                             {course.note ? `（${course.note}）` : ""}
                           </div>
                         </div>
 
                         <span
-                          className={`shrink-0 rounded px-2 py-0.5 text-[11px] font-medium ${
+                          className={cn(
+                            "shrink-0 rounded px-2 py-0.5 text-[11px] font-medium",
                             isDone
-                              ? "bg-indigo-600 text-white"
+                              ? "bg-primary text-primary-foreground"
                               : isPlanned
-                                ? "bg-amber-400 text-slate-950"
-                                : "bg-slate-100 text-slate-600"
-                          }`}
+                                ? "border border-caution/50 bg-caution-soft text-caution-foreground"
+                                : "bg-muted text-muted-foreground",
+                          )}
                         >
-                          {isDone ? "已修" : isPlanned ? "擬選" : "未修"}
+                          {isDone ? "已修" : isPlanned ? "拟选" : "未修"}
                         </span>
                       </button>
                     );

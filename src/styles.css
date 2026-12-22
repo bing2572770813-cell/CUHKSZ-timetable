@@ -76,6 +76,9 @@
   --color-caution: var(--caution);
   --color-caution-soft: var(--caution-soft);
   --color-caution-foreground: var(--caution-foreground);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-success-foreground: var(--success-foreground);
   --color-grid-line: var(--grid-line);
   --font-display: "Fraunces", "Noto Serif SC", "Songti SC", "STSong", serif;
   --font-sans:
@@ -123,6 +126,9 @@
   --caution: oklch(0.8 0.14 85);
   --caution-soft: oklch(0.965 0.05 95);
   --caution-foreground: oklch(0.37 0.07 70);
+  --success: oklch(0.52 0.12 152);
+  --success-soft: oklch(0.95 0.035 152);
+  --success-foreground: oklch(0.32 0.08 152);
   --grid-line: oklch(0.9 0.014 90);
 }
 
@@ -166,6 +172,9 @@
   --caution: oklch(0.8 0.14 85);
   --caution-soft: oklch(0.32 0.05 85);
   --caution-foreground: oklch(0.93 0.06 90);
+  --success: oklch(0.7 0.14 152);
+  --success-soft: oklch(0.28 0.06 152);
+  --success-foreground: oklch(0.9 0.06 152);
   --grid-line: oklch(1 0 0 / 12%);
 }
 
