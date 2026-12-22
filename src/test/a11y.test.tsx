@@ -255,7 +255,7 @@ describe("DegreeProgressPanel heading hierarchy and live announcements", () => {
       </LiveAnnouncerProvider>,
     );
 
-    const summaryHeading = screen.getByRole("heading", { level: 2, name: /方案修讀進度/ });
+    const summaryHeading = screen.getByRole("heading", { level: 2, name: /专业修读进度/ });
     expect(summaryHeading.tagName).toBe("H2");
     const moduleHeadings = screen.getAllByRole("heading", { level: 3 });
     expect(moduleHeadings.length).toBeGreaterThan(0);
@@ -263,19 +263,19 @@ describe("DegreeProgressPanel heading hierarchy and live announcements", () => {
     const announcer = screen.getByTestId("live-announcer");
     expect(announcer.textContent).toBe("");
 
-    const presetButton = screen.getByRole("button", { name: "一鍵載入示例檔案" });
+    const presetButton = screen.getByRole("button", { name: "一键载入示例档案" });
     presetButton.focus();
     fireEvent.click(presetButton);
-    expect(announcer.textContent).toContain("已載入示例檔案");
-    expect(announcer.textContent).toContain("學分");
-    expect(announcer.textContent).toContain("還差");
+    expect(announcer.textContent).toContain("已载入示例档案");
+    expect(announcer.textContent).toContain("学分");
+    expect(announcer.textContent).toContain("还差");
     expect(document.activeElement).toBe(presetButton);
 
-    const clearButton = screen.getByRole("button", { name: "清空已修記錄" });
+    const clearButton = screen.getByRole("button", { name: "清空已修记录" });
     clearButton.focus();
     fireEvent.click(clearButton);
-    expect(announcer.textContent).toContain("已清空已修記錄");
-    expect(announcer.textContent).toContain("當前已修 0");
+    expect(announcer.textContent).toContain("已清空已修记录");
+    expect(announcer.textContent).toContain("当前已修 0");
     expect(document.activeElement).toBe(clearButton);
 
     const courseButtons = screen
@@ -285,21 +285,21 @@ describe("DegreeProgressPanel heading hierarchy and live announcements", () => {
     const firstCourseBtn = courseButtons[0]!;
     firstCourseBtn.focus();
     fireEvent.click(firstCourseBtn);
-    expect(announcer.textContent).toContain("已標記");
+    expect(announcer.textContent).toContain("已标记");
     expect(announcer.textContent).toContain("已修");
-    expect(announcer.textContent).toContain("還差");
+    expect(announcer.textContent).toContain("还差");
     expect(document.activeElement).toBe(firstCourseBtn);
   });
 });
 
 describe("renderErrorPage semantic landmark", () => {
-  it("renders standalone HTML with lang='en' and a single main landmark", () => {
+  it("renders standalone HTML with lang='zh-CN' and a single main landmark", () => {
     const html = renderErrorPage();
     const doc = new DOMParser().parseFromString(html, "text/html");
-    expect(doc.documentElement.getAttribute("lang")).toBe("en");
+    expect(doc.documentElement.getAttribute("lang")).toBe("zh-CN");
     const mains = doc.querySelectorAll("main");
     expect(mains).toHaveLength(1);
     expect(mains[0]?.classList.contains("card")).toBe(true);
-    expect(mains[0]?.querySelector("h1")?.textContent).toBe("This page didn't load");
+    expect(mains[0]?.querySelector("h1")?.textContent).toBe("页面加载失败");
   });
 });
