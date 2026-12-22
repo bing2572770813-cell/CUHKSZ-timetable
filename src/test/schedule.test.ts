@@ -10,8 +10,10 @@ import {
   filterCoursesByTermAndLevel,
   formatTerm,
   hasUsableTime,
+  matchesTimeFilter,
   occupiedMeetingsForTerm,
   optionalTermLabel,
+  pickSummaryLecture,
 } from "@/lib/schedule/filters";
 import { PRESETS } from "@/lib/schedule/palette";
 import {
@@ -352,5 +354,47 @@ describe("schedule filter rules", () => {
       selectedTimeSlot: "MORNING",
     });
     expect(available.map((c) => c.code)).toEqual(["BETA2000"]);
+  });
+
+  it("matches time slots and days accurately and filters by school and keyword", () => {
+    const eveningCourse: Course = {
+      ...BETA,
+      code: "EVE3000",
+      name: "晚间研讨课",
+      school: "HSS",
+      sections: [section("FALL_L05", "LEC", 4, 19 * 60)],
+    };
+    const pool = [ALPHA, BETA, eveningCourse];
+    const fitMap = evaluateCourseFits(pool, pool, EMPTY_STATE, "ALL");
+
+    expect(matchesTimeFilter(eveningCourse, EMPTY_STATE, [4], "EVENING")).toBe(true);
+    expect(matchesTimeFilter(eveningCourse, EMPTY_STATE, [4], "MORNING")).toBe(false);
+    expect(matchesTimeFilter(eveningCourse, EMPTY_STATE, [1], "EVENING")).toBe(false);
+
+    const bySchool = filterCourses(pool, EMPTY_STATE, fitMap, {
+      school: "HSS",
+      keyword: "",
+      onlyAvailableNoConflict: false,
+      selectedDays: [],
+      selectedTimeSlot: "ALL",
+    });
+    expect(bySchool.map((c) => c.code)).toEqual(["EVE3000"]);
+
+    const byKeyword = filterCourses(pool, EMPTY_STATE, fitMap, {
+      school: ALL_FILTER,
+      keyword: "研讨",
+      onlyAvailableNoConflict: false,
+      selectedDays: [],
+      selectedTimeSlot: "ALL",
+    });
+    expect(byKeyword.map((c) => c.code)).toEqual(["EVE3000"]);
+  });
+
+  it("picks the fitting lecture for summary or falls back to the first usable lecture", () => {
+    const picked = pickSummaryLecture(ALPHA, { status: "fit", picks: { LEC: "FALL_L03" } });
+    expect(picked?.id).toBe("FALL_L03");
+
+    const fallback = pickSummaryLecture(ALPHA);
+    expect(fallback?.id).toBe("FALL_L01");
   });
 });

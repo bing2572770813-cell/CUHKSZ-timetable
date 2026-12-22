@@ -1,5 +1,8 @@
 import { blocksForTerm, fittingPicks, getMeetings, resolveBlocks } from "./state";
-import type { Course, Meeting, PlanState, SectionType, Term, TermFilter } from "./types";
+import { isUsableMeeting } from "./time";
+import type { Course, Meeting, PlanState, Section, SectionType, Term, TermFilter } from "./types";
+
+export { isUsableMeeting };
 
 export const ALL_FILTER = "全部";
 
@@ -46,14 +49,21 @@ export function optionalTermLabel(term: TermFilter): string | undefined {
   return term === "ALL" ? undefined : formatTerm(term);
 }
 
-/** A meeting slot is usable only when its end time is strictly after its start time. */
-export function isUsableMeeting(meeting: Meeting): boolean {
-  return meeting.start < meeting.end;
-}
-
 /** Without a single section that has real times there is nothing to check against the timetable. */
 export function hasUsableTime(course: Course): boolean {
   return course.sections.some((section) => section.meetings.some(isUsableMeeting));
+}
+
+/**
+ * Picks the representative LEC section for course list summaries:
+ * prefers the fitting LEC pick, falls back to the first LEC with usable times, then any LEC.
+ */
+export function pickSummaryLecture(course: Course, fit?: CourseFit): Section | undefined {
+  return (
+    course.sections.find((s) => s.id === fit?.picks?.LEC) ??
+    course.sections.find((s) => s.type === "LEC" && s.meetings.some(isUsableMeeting)) ??
+    course.sections.find((s) => s.type === "LEC")
+  );
 }
 
 /**

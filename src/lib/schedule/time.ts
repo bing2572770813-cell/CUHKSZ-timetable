@@ -36,6 +36,11 @@ export function formatRange(start: number, end: number): string {
   return `${formatTime(start)}–${formatTime(end)}`;
 }
 
+/** A meeting slot is usable only when its end time is strictly after its start time. */
+export function isUsableMeeting(meeting: Meeting): boolean {
+  return meeting.start < meeting.end;
+}
+
 export function summarizeMeetings(meetings: Meeting[]): string {
   if (meetings.length === 0) return "未设置时间";
   const groups = new Map<string, number[]>();

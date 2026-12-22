@@ -19,6 +19,7 @@ import {
   filterCourses,
   formatTerm,
   isUsableMeeting,
+  pickSummaryLecture,
   TIME_SLOT_OPTIONS,
   type LevelFilter,
   type TimeSlotId,
@@ -406,9 +407,9 @@ export function ControlPanel({
               <div className="flex flex-wrap items-center gap-1.5">
                 {(
                   [
-                    { value: "ALL", label: "全部" },
-                    { value: "FALL", label: "秋季" },
-                    { value: "SPRING", label: "春季" },
+                    { value: "ALL", label: ALL_FILTER },
+                    { value: "FALL", label: formatTerm("FALL") },
+                    { value: "SPRING", label: formatTerm("SPRING") },
                   ] as const
                 ).map((item) => {
                   const active = selectedTerm === item.value;
@@ -562,12 +563,7 @@ export function ControlPanel({
                 const fit = fitMap.get(course.code);
                 const fitStatus = fit?.status ?? "fit";
                 // 摘要显示点「加入」后真正会用的班别；没有可用班别时退回到第一个有时间段的班别。
-                const lecture =
-                  course.sections.find((s) => s.id === fit?.picks?.LEC) ??
-                  course.sections.find(
-                    (s) => s.type === "LEC" && s.meetings.some(isUsableMeeting),
-                  ) ??
-                  course.sections.find((s) => s.type === "LEC");
+                const lecture = pickSummaryLecture(course, fit);
                 const lectureMeetings = lecture
                   ? getMeetings(state, course, lecture.id).filter(isUsableMeeting)
                   : [];
