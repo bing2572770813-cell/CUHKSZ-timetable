@@ -2,6 +2,8 @@ import { Check, Link2 } from "lucide-react";
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { buildShareUrl } from "@/lib/schedule/shareLink";
+import type { PlanState } from "@/lib/schedule/types";
 import type { PlanSearch } from "@/lib/schedule/url-state";
 
 async function copyText(text: string): Promise<boolean> {
@@ -22,15 +24,26 @@ async function copyText(text: string): Promise<boolean> {
   }
 }
 
-export function ShareButton({ search }: { search: PlanSearch }) {
+export interface ShareButtonProps {
+  search: PlanSearch;
+  state?: PlanState;
+  planName?: string;
+}
+
+export function ShareButton({ search, state, planName }: ShareButtonProps) {
   const [status, setStatus] = useState<"idle" | "copied" | "failed">("idle");
 
   const copy = async () => {
-    const params = new URLSearchParams();
-    if (search.s) params.set("s", search.s);
-    if (search.o) params.set("o", search.o);
-    const query = params.toString();
-    const url = `${window.location.origin}${window.location.pathname}${query ? `?${query}` : ""}`;
+    let url: string;
+    if (state && state.selections.length > 0) {
+      url = buildShareUrl(window.location.origin, window.location.pathname, state, planName);
+    } else {
+      const params = new URLSearchParams();
+      if (search.s) params.set("s", search.s);
+      if (search.o) params.set("o", search.o);
+      const query = params.toString();
+      url = `${window.location.origin}${window.location.pathname}${query ? `?${query}` : ""}`;
+    }
     setStatus((await copyText(url)) ? "copied" : "failed");
     window.setTimeout(() => setStatus("idle"), 2000);
   };
@@ -44,10 +57,15 @@ export function ShareButton({ search }: { search: PlanSearch }) {
 
   return (
     <>
-      <Button onClick={() => void copy()} size="sm">
+      <Button
+        onClick={() => void copy()}
+        size="sm"
+        data-testid="share-link-button"
+        variant={status === "copied" ? "secondary" : "default"}
+      >
         {status === "copied" ? <Check aria-hidden="true" /> : <Link2 aria-hidden="true" />}
         {status === "copied"
-          ? "已复制"
+          ? "已复制!"
           : status === "failed"
             ? "复制失败，请复制地址栏"
             : "复制当前课表链接"}
