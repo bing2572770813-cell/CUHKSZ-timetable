@@ -22,6 +22,7 @@ import type {
   Section,
   SectionType,
   Selection,
+  TermFilter,
 } from "@/lib/schedule/types";
 import { cn } from "@/lib/utils";
 
@@ -59,9 +60,16 @@ function getEffectiveMeetings(courseCode: string, section: Section, state: PlanS
   return state.overrides[courseCode]?.[section.id] ?? section.meetings;
 }
 
-/** Without a single section that has real times there is nothing to check against the timetable. */
-function hasUsableTime(course: Course): boolean {
-  return course.sections.some((section) => section.meetings.some((m) => m.start < m.end));
+function sectionsForTerm(course: Course, selectedTerm: TermFilter): Section[] {
+  if (selectedTerm === "ALL") return course.sections;
+  return course.sections.filter((section) => section.term === selectedTerm);
+}
+
+/** Without a single section in the active term that has real times there is nothing to check against the timetable. */
+function hasUsableTime(course: Course, selectedTerm: TermFilter, state: PlanState): boolean {
+  return sectionsForTerm(course, selectedTerm).some((section) =>
+    getEffectiveMeetings(course.code, section, state).some((m) => m.start < m.end),
+  );
 }
 
 /** Why a course can or cannot join the current timetable; drives both the badge and the filter. */
@@ -196,20 +204,22 @@ export function ControlPanel({
       string,
       { status: FitStatus; picks: Partial<Record<SectionType, string>> | null }
     >();
+    const preferredTerm = selectedTerm === "ALL" ? undefined : selectedTerm;
+    const strictTerm = selectedTerm !== "ALL";
     for (const course of courses) {
       if (selectedCodes.has(course.code)) {
         map.set(course.code, { status: "selected", picks: null });
       } else if (excludedBySelection.has(course.code)) {
         map.set(course.code, { status: "excluded", picks: null });
-      } else if (!hasUsableTime(course)) {
+      } else if (!hasUsableTime(course, selectedTerm, state)) {
         map.set(course.code, { status: "no-time", picks: null });
       } else {
-        const picks = fittingPicks(state, course, occupiedMeetings);
+        const picks = fittingPicks(state, course, occupiedMeetings, preferredTerm, strictTerm);
         map.set(course.code, { status: picks ? "fit" : "clash", picks });
       }
     }
     return map;
-  }, [courses, selectedCodes, excludedBySelection, state, occupiedMeetings]);
+  }, [courses, selectedCodes, excludedBySelection, state, occupiedMeetings, selectedTerm]);
 
   // 统计高级筛选抽屉里当前激活的条件数量（用于在折叠态展示角标）
   const activeAdvancedCount = useMemo(() => {
@@ -259,10 +269,10 @@ export function ControlPanel({
         return false;
       }
 
-      // 3. 周几与上课时段精细筛选（只要该课存在任意班别在所选周几/时段上课即命中）
+      // 3. 周几与上课时段精细筛选（仅检查当前选定学期内存在的班别）
       if (selectedDays.length > 0 || selectedTimeSlot !== "ALL") {
-        const hasMatchingSection = c.sections.some((sec) => {
-          const meetings = getEffectiveMeetings(c.code, sec, state);
+        const hasMatchingSection = sectionsForTerm(c, selectedTerm).some((sec) => {
+          const meetings = getEffectiveMeetings(c.code, sec, state).filter((m) => m.start < m.end);
           return meetings.some((m) => {
             const matchDay = selectedDays.length === 0 || selectedDays.includes(m.day);
             const matchSlot =
@@ -286,6 +296,7 @@ export function ControlPanel({
     selectedDays,
     selectedTimeSlot,
     activeSlotConfig,
+    selectedTerm,
     state,
   ]);
 
@@ -655,12 +666,16 @@ export function ControlPanel({
                 const selected = selectedCodes.has(course.code);
                 const fit = fitMap.get(course.code);
                 const fitStatus = fit?.status ?? "fit";
-                // 摘要显示点「加入」后真正会用的班别；没有可用班别时退回到第一个有时间段的班别。
+                // 摘要显示点「加入」后真正会用的班别；没有可用班别时退回到当前学期第一个有时间段的班别。
+                const termSections = sectionsForTerm(course, selectedTerm);
                 const lecture =
                   course.sections.find((s) => s.id === fit?.picks?.LEC) ??
-                  course.sections.find(
-                    (s) => s.type === "LEC" && s.meetings.some((m) => m.start < m.end),
+                  termSections.find(
+                    (s) =>
+                      s.type === "LEC" &&
+                      getEffectiveMeetings(course.code, s, state).some((m) => m.start < m.end),
                   ) ??
+                  termSections.find((s) => s.type === "LEC") ??
                   course.sections.find((s) => s.type === "LEC");
                 const lectureMeetings = lecture
                   ? getEffectiveMeetings(course.code, lecture, state).filter(

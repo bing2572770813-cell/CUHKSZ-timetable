@@ -51,8 +51,9 @@ describe("course list disclosure", () => {
 describe("conflict-aware availability", () => {
   it("labels a course that cannot be placed at all as 时间冲突", () => {
     renderPanel();
-    search("CSC4120");
-    expect(screen.getByTestId("available-CSC4120").textContent).toContain("时间冲突");
+    // CSC4107 only meets Mon/Wed 13:30–14:50, genuinely clashing with CSC3050.
+    search("CSC4107");
+    expect(screen.getByTestId("available-CSC4107").textContent).toContain("时间冲突");
   });
 
   it("labels a course without any timetable slot as 时间待定", () => {
@@ -74,7 +75,141 @@ describe("conflict-aware availability", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /仅看无冲突可选课/ }));
 
-    expect(screen.queryByTestId("available-CSC4120")).toBeNull();
+    expect(screen.queryByTestId("available-CSC4107")).toBeNull();
     expect(screen.getAllByTestId(/^available-/).length).toBeLessThan(before);
+  });
+});
+
+describe("selectedTerm accuracy in ControlPanel fitMap and filters", () => {
+  const occupiedCourse = {
+    code: "OCC1001",
+    name: "已选秋季课",
+    credits: 3,
+    language: "English",
+    quota: 50,
+    school: "SDS",
+    level: "UG" as const,
+    terms: ["FALL" as const],
+    prerequisites: [],
+    exclusions: [],
+    note: "",
+    sections: [
+      {
+        id: "FALL_L01",
+        term: "FALL" as const,
+        type: "LEC" as const,
+        label: "LEC 01",
+        instructor: "TBA",
+        meetings: [{ day: 1, start: 630, end: 710, location: "A101" }],
+      },
+    ],
+  };
+
+  const clashInFallFreeInSpring = {
+    ...occupiedCourse,
+    code: "TERM2001",
+    name: "秋冲突春空闲",
+    terms: ["FALL" as const, "SPRING" as const],
+    sections: [
+      {
+        id: "FALL_L01",
+        term: "FALL" as const,
+        type: "LEC" as const,
+        label: "LEC 01",
+        instructor: "TBA",
+        meetings: [{ day: 1, start: 630, end: 710, location: "A102" }],
+      },
+      {
+        id: "SPRING_L01",
+        term: "SPRING" as const,
+        type: "LEC" as const,
+        label: "LEC 01",
+        instructor: "TBA",
+        meetings: [{ day: 4, start: 900, end: 980, location: "B201" }],
+      },
+    ],
+  };
+
+  const noTimeInFallHasSpring = {
+    ...occupiedCourse,
+    code: "TERM2002",
+    name: "秋无时间春有时间",
+    terms: ["FALL" as const, "SPRING" as const],
+    sections: [
+      {
+        id: "FALL_L01",
+        term: "FALL" as const,
+        type: "LEC" as const,
+        label: "LEC 01",
+        instructor: "TBA",
+        meetings: [],
+      },
+      {
+        id: "SPRING_L01",
+        term: "SPRING" as const,
+        type: "LEC" as const,
+        label: "LEC 01",
+        instructor: "TBA",
+        meetings: [{ day: 2, start: 540, end: 620, location: "C301" }],
+      },
+    ],
+  };
+
+  const fixtureCourses = [occupiedCourse, clashInFallFreeInSpring, noTimeInFallHasSpring];
+
+  it("evaluates clash and no-time strictly against the selectedTerm sections", () => {
+    const state = addCourse(EMPTY_STATE, occupiedCourse);
+    render(
+      <ControlPanel
+        courses={fixtureCourses}
+        allCourses={fixtureCourses}
+        selectedTerm="FALL"
+        onSelectTerm={handler}
+        selectedLevel="ALL"
+        onSelectLevel={handler}
+        state={state}
+        conflictCodes={new Set()}
+        exclusionCodes={new Set()}
+        onAdd={handler}
+        onRemove={handler}
+        onPick={handler}
+        onColors={handler}
+        onMeetings={handler}
+        onResetMeetings={handler}
+        onLoadExample={handler}
+      />,
+    );
+
+    search("TERM");
+    expect(screen.getByTestId("available-TERM2001").textContent).toContain("时间冲突");
+    expect(screen.getByTestId("available-TERM2002").textContent).toContain("时间待定");
+  });
+
+  it("filters by weekday using only sections belonging to selectedTerm", () => {
+    render(
+      <ControlPanel
+        courses={fixtureCourses}
+        allCourses={fixtureCourses}
+        selectedTerm="FALL"
+        onSelectTerm={handler}
+        selectedLevel="ALL"
+        onSelectLevel={handler}
+        state={EMPTY_STATE}
+        conflictCodes={new Set()}
+        exclusionCodes={new Set()}
+        onAdd={handler}
+        onRemove={handler}
+        onPick={handler}
+        onColors={handler}
+        onMeetings={handler}
+        onResetMeetings={handler}
+        onLoadExample={handler}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /筛选/ }));
+    fireEvent.click(screen.getByRole("button", { name: "周四" }));
+    // TERM2001 only meets on Thursday in SPRING, not FALL.
+    expect(screen.queryByTestId("available-TERM2001")).toBeNull();
   });
 });

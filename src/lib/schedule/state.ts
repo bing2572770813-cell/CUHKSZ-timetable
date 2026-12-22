@@ -16,10 +16,16 @@ import {
 
 export const EMPTY_STATE: PlanState = { selections: [], overrides: {} };
 
-export function defaultPicks(course: Course): Partial<Record<SectionType, string>> {
+export function defaultPicks(
+  course: Course,
+  preferredTerm?: Term,
+): Partial<Record<SectionType, string>> {
   const picks: Partial<Record<SectionType, string>> = {};
   for (const type of SECTION_TYPES) {
-    const first = course.sections.find((s) => s.type === type);
+    const first =
+      (preferredTerm
+        ? course.sections.find((s) => s.type === type && s.term === preferredTerm)
+        : undefined) ?? course.sections.find((s) => s.type === type);
     if (first) picks[type] = first.id;
   }
   return picks;
@@ -28,18 +34,23 @@ export function defaultPicks(course: Course): Partial<Record<SectionType, string
 /**
  * Chooses one section per section type so the whole course lands without overlapping `occupied`,
  * or any of its own meetings. Sections of `preferredTerm` are tried first, so a timetable built
- * while the 秋季 filter is active does not silently pick a 春季 section. Returns null when no such
- * combination exists (or when a section type has no section with real times).
+ * while the 秋季 filter is active does not silently pick a 春季 section. When `strictTerm` is
+ * true and `preferredTerm` is set, only sections from `preferredTerm` are considered. Returns null
+ * when no such combination exists (or when a section type has no section with real times).
  */
 export function fittingPicks(
   state: PlanState,
   course: Course,
   occupied: readonly Meeting[],
   preferredTerm?: Term,
+  strictTerm = false,
 ): Partial<Record<SectionType, string>> | null {
   const groups = SECTION_TYPES.map((type) => {
-    const sections = course.sections.filter((section) => section.type === type);
-    if (!preferredTerm || sections.length < 2) return sections;
+    const sections = course.sections.filter(
+      (section) =>
+        section.type === type && (!strictTerm || !preferredTerm || section.term === preferredTerm),
+    );
+    if (!preferredTerm || strictTerm || sections.length < 2) return sections;
     return [...sections].sort(
       (a, b) => Number(b.term === preferredTerm) - Number(a.term === preferredTerm),
     );

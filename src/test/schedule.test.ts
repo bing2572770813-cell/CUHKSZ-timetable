@@ -1,17 +1,35 @@
 import { describe, expect, it } from "vitest";
 
 import { findConflicts, findExclusions, layoutBlocks, overlaps } from "@/lib/schedule/conflicts";
-import { COURSES } from "@/lib/schedule/courses";
+import { COURSES, EXAMPLE_CODES } from "@/lib/schedule/courses";
+import { generateIcs } from "@/lib/schedule/export";
 import { PRESETS } from "@/lib/schedule/palette";
 import {
   addCourse,
   blocksForTerm,
   EMPTY_STATE,
+  fittingPicks,
   resolveBlocks,
   setColors,
   setMeetings,
   setPick,
 } from "@/lib/schedule/state";
+import {
+  createDefaultStore,
+  createSchedule,
+  deleteSchedule,
+  duplicateSchedule,
+  getActiveSchedule,
+  importSharedSchedule,
+  loadScheduleStore,
+  renameSchedule,
+  saveScheduleStore,
+  STORAGE_KEY,
+  switchSchedule,
+  updateActiveScheduleState,
+  type StorageLike,
+} from "@/lib/schedule/storage";
+import { parseCatalogTime } from "@/lib/schedule/time";
 import {
   CUSTOM_SECTION_ID,
   type Block,
@@ -272,5 +290,248 @@ describe("resolved blocks", () => {
     expect(blocksForTerm(blocks, "FALL").map((block) => block.key)).toEqual(["fall", "custom"]);
     expect(blocksForTerm(blocks, "SPRING").map((block) => block.key)).toEqual(["spring", "custom"]);
     expect(blocksForTerm(blocks, "ALL")).toHaveLength(3);
+  });
+});
+
+describe("semicolon meeting time parsing", () => {
+  it("parses standard HH:MM and semicolon-concatenated catalog time strings", () => {
+    expect(parseCatalogTime("8:30")).toBe(510);
+    expect(parseCatalogTime("8:30;19")).toBe(510);
+    expect(parseCatalogTime("9:50;19")).toBe(590);
+    expect(parseCatalogTime("10:30;09")).toBe(630);
+    expect(parseCatalogTime("19:30;18")).toBe(1170);
+    expect(parseCatalogTime("invalid")).toBeNull();
+  });
+
+  it("parses previously malformed semicolon meetings in COURSES into valid non-zero ranges", () => {
+    const act2111 = course("ACT2111");
+    const fallL08 = act2111.sections.find((s) => s.id === "FALL_L08");
+    expect(fallL08?.meetings).toEqual([
+      { day: 2, start: 8 * 60 + 30, end: 9 * 60 + 50, location: "Teaching Complex B206" },
+    ]);
+
+    const zeroMeetings: string[] = [];
+    for (const item of COURSES) {
+      for (const sec of item.sections) {
+        for (const meeting of sec.meetings) {
+          if (meeting.start === 0 && meeting.end === 0) {
+            zeroMeetings.push(`${item.code}:${sec.id}`);
+          }
+        }
+      }
+    }
+    expect(zeroMeetings).toEqual([]);
+  });
+});
+
+describe("onboarding example courses", () => {
+  it("contains only valid catalog courses with drawable meetings", () => {
+    expect(EXAMPLE_CODES.length).toBeGreaterThanOrEqual(3);
+    let state = EMPTY_STATE;
+    for (const code of EXAMPLE_CODES) {
+      const found = COURSES.find((c) => c.code === code);
+      expect(found, `EXAMPLE_CODES contains missing course ${code}`).toBeDefined();
+      const picks = fittingPicks(
+        state,
+        found!,
+        resolveBlocks(state, COURSES).map((b) => ({
+          day: b.day,
+          start: b.start,
+          end: b.end,
+          location: b.location,
+        })),
+      );
+      state = picks ? addCourse(state, found!, picks) : addCourse(state, found!);
+    }
+    const blocks = resolveBlocks(state, COURSES);
+    expect(blocks.length).toBeGreaterThanOrEqual(EXAMPLE_CODES.length);
+    for (const code of EXAMPLE_CODES) {
+      expect(
+        blocks.some((b) => b.code === code),
+        `example course ${code} produced no drawable blocks`,
+      ).toBe(true);
+    }
+  });
+});
+
+function createMemoryStorage(): StorageLike & { map: Map<string, string> } {
+  const map = new Map<string, string>();
+  return {
+    map,
+    getItem: (key) => map.get(key) ?? null,
+    setItem: (key, value) => {
+      map.set(key, value);
+    },
+  };
+}
+
+describe("localStorage persistence & multi-schedule CRUD", () => {
+  it("persists and restores schedules including picks, colors, and overrides", () => {
+    const storage = createMemoryStorage();
+    let state = addCourse(addCourse(EMPTY_STATE, ALPHA), BETA);
+    state = setPick(state, "ALPHA1000", "LEC", "FALL_L03");
+    state = setColors(state, "BETA2000", { bg: "#123abc", fg: "#fefefe" });
+    state = setMeetings(state, "ALPHA1000", CUSTOM_SECTION_ID, [
+      { day: 5, start: 600, end: 680, location: "Lab 1" },
+    ]);
+
+    let store = createDefaultStore(EMPTY_STATE, 1000);
+    store = updateActiveScheduleState(store, state, 2000);
+    expect(saveScheduleStore(store, storage)).toBe(true);
+
+    const restored = loadScheduleStore(FIXTURES, storage, 3000);
+    expect(restored.schedules).toHaveLength(1);
+    expect(getActiveSchedule(restored).state).toEqual(state);
+  });
+
+  it("recovers gracefully from corrupt localStorage JSON and drops unknown courses", () => {
+    const storage = createMemoryStorage();
+    storage.setItem(STORAGE_KEY, "{not valid json");
+    const fallback = loadScheduleStore(FIXTURES, storage, 1000);
+    expect(fallback.schedules).toHaveLength(1);
+    expect(getActiveSchedule(fallback).state).toEqual(EMPTY_STATE);
+
+    storage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        version: 1,
+        activeId: "p1",
+        schedules: [
+          {
+            id: "p1",
+            name: "Plan A",
+            updatedAt: 100,
+            state: {
+              selections: [
+                { code: "MISSING9999", picks: {}, bg: "#000000", fg: "#ffffff" },
+                { code: "ALPHA1000", picks: { LEC: "FALL_L03" }, bg: "#112233", fg: "#ffffff" },
+              ],
+              overrides: {},
+            },
+          },
+        ],
+      }),
+    );
+    const cleaned = loadScheduleStore(FIXTURES, storage, 2000);
+    expect(getActiveSchedule(cleaned).state.selections.map((s) => s.code)).toEqual(["ALPHA1000"]);
+  });
+
+  it("supports create, switch, rename, duplicate, delete, and shared-link import", () => {
+    const stateA = addCourse(EMPTY_STATE, ALPHA);
+    const stateB = addCourse(EMPTY_STATE, BETA);
+
+    let store = createDefaultStore(stateA, 1000);
+    const firstId = store.activeId;
+
+    // Create
+    store = createSchedule(store, "备选方案", stateB, 1001);
+    const secondId = store.activeId;
+    expect(store.schedules).toHaveLength(2);
+    expect(getActiveSchedule(store).name).toBe("备选方案");
+    expect(getActiveSchedule(store).state.selections.map((s) => s.code)).toEqual(["BETA2000"]);
+
+    // Rename
+    store = renameSchedule(store, secondId, "  主力课表  ", 1002);
+    expect(getActiveSchedule(store).name).toBe("主力课表");
+    // Blank rename is ignored
+    store = renameSchedule(store, secondId, "   ", 1003);
+    expect(getActiveSchedule(store).name).toBe("主力课表");
+
+    // Duplicate
+    store = duplicateSchedule(store, secondId, 1004);
+    const copyId = store.activeId;
+    expect(store.schedules).toHaveLength(3);
+    expect(getActiveSchedule(store).name).toBe("主力课表 副本");
+    expect(getActiveSchedule(store).state).toEqual(stateB);
+
+    // Switch
+    store = switchSchedule(store, firstId);
+    expect(store.activeId).toBe(firstId);
+    expect(getActiveSchedule(store).state).toEqual(stateA);
+
+    // Import shared schedule without clobbering existing plans
+    const sharedState = addCourse(addCourse(EMPTY_STATE, ALPHA), BETA);
+    store = importSharedSchedule(store, sharedState, 1005);
+    expect(store.schedules).toHaveLength(4);
+    expect(getActiveSchedule(store).name).toBe("分享课表");
+    expect(getActiveSchedule(store).state).toEqual(sharedState);
+
+    // Delete down to last schedule resets cleanly instead of leaving empty array
+    store = deleteSchedule(store, store.activeId, 1006);
+    store = deleteSchedule(store, copyId, 1007);
+    store = deleteSchedule(store, secondId, 1008);
+    expect(store.schedules).toHaveLength(1);
+    store = deleteSchedule(store, firstId, 1009);
+    expect(store.schedules).toHaveLength(1);
+    expect(getActiveSchedule(store).state).toEqual(EMPTY_STATE);
+  });
+});
+
+describe("iCalendar (.ics) export", () => {
+  it("generates a valid RFC 5545 calendar with weekly recurring events and escaped fields", () => {
+    const blocks: Block[] = [
+      {
+        key: "ALPHA1000:FALL_L01:0",
+        code: "ALPHA1000",
+        sectionId: "FALL_L01",
+        term: "FALL",
+        label: "LEC 01",
+        day: 1,
+        start: 8 * 60 + 30,
+        end: 9 * 60 + 50,
+        location: "Teaching A, Room 101; Bldg B",
+        instructor: "Prof. Zhang",
+        bg: "#2f6f5e",
+        fg: "#ffffff",
+      },
+      {
+        key: "BETA2000:FALL_L02:0",
+        code: "BETA2000",
+        sectionId: "FALL_L02",
+        term: "FALL",
+        label: "LEC 02",
+        day: 3,
+        start: 13 * 60 + 30,
+        end: 14 * 60 + 50,
+        location: "LT-2",
+        instructor: "Dr. Li",
+        bg: "#3b5998",
+        fg: "#ffffff",
+      },
+      // Invalid block (end <= start) should be omitted
+      {
+        key: "BAD:0",
+        code: "ALPHA1000",
+        sectionId: "BAD",
+        label: "LEC 99",
+        day: 2,
+        start: 600,
+        end: 600,
+        location: "",
+        instructor: "",
+        bg: "#000000",
+        fg: "#ffffff",
+      },
+    ];
+
+    const ics = generateIcs(blocks, FIXTURES, {
+      calendarName: "我的秋季课表",
+      semesterStart: new Date(2026, 8, 2), // Wed Sep 2, 2026 -> normalized to Mon Aug 31, 2026
+      weeks: 14,
+      dtStamp: new Date(Date.UTC(2026, 8, 1, 0, 0, 0)),
+    });
+
+    expect(ics).toContain("BEGIN:VCALENDAR\r\n");
+    expect(ics).toContain("END:VCALENDAR\r\n");
+    expect(ics).toContain("BEGIN:VTIMEZONE\r\n");
+    expect(ics).toContain("TZID:Asia/Shanghai\r\n");
+    expect(ics.match(/BEGIN:VEVENT/g)).toHaveLength(2);
+    expect(ics).toContain("DTSTART;TZID=Asia/Shanghai:20260831T083000\r\n");
+    expect(ics).toContain("DTEND;TZID=Asia/Shanghai:20260831T095000\r\n");
+    expect(ics).toContain("RRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=14\r\n");
+    expect(ics).toContain("DTSTART;TZID=Asia/Shanghai:20260902T133000\r\n");
+    expect(ics).toContain("RRULE:FREQ=WEEKLY;BYDAY=WE;COUNT=14\r\n");
+    expect(ics).toContain("LOCATION:Teaching A\\, Room 101\\; Bldg B\r\n");
+    expect(ics).toContain("SUMMARY:ALPHA1000 Fixture Alpha (LEC 01)\r\n");
   });
 });

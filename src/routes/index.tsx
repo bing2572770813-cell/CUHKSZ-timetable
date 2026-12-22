@@ -1,11 +1,13 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { CalendarDays, Columns2, GraduationCap, ListChecks } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { DegreeProgressPanel } from "@/components/DegreeProgressPanel";
 import { ConflictBanner } from "@/components/schedule/ConflictBanner";
 import { ControlPanel } from "@/components/schedule/ControlPanel";
+import { ExportMenu } from "@/components/schedule/ExportMenu";
+import { ScheduleSwitcher } from "@/components/schedule/ScheduleSwitcher";
 import { ShareButton } from "@/components/schedule/ShareButton";
 import { WeekCalendar } from "@/components/schedule/WeekCalendar";
 import { Button } from "@/components/ui/button";
@@ -14,6 +16,7 @@ import { COURSES, EXAMPLE_CODES } from "@/lib/schedule/courses";
 import {
   addCourse,
   blocksForTerm,
+  defaultPicks,
   EMPTY_STATE,
   fittingPicks,
   removeCourse,
@@ -23,6 +26,20 @@ import {
   setMeetings,
   setPick,
 } from "@/lib/schedule/state";
+import {
+  createDefaultStore,
+  createSchedule,
+  deleteSchedule,
+  duplicateSchedule,
+  getActiveSchedule,
+  importSharedSchedule,
+  loadScheduleStore,
+  renameSchedule,
+  saveScheduleStore,
+  switchSchedule,
+  updateActiveScheduleState,
+  type ScheduleStore,
+} from "@/lib/schedule/storage";
 import type { PlanState } from "@/lib/schedule/types";
 import { decodeState, encodeState, type PlanSearch } from "@/lib/schedule/url-state";
 import { cn } from "@/lib/utils";
@@ -56,18 +73,69 @@ export const Route = createFileRoute("/")({
   component: Index,
 });
 
+function sameSearch(a: PlanSearch, b: PlanSearch): boolean {
+  return (a.s ?? "") === (b.s ?? "") && (a.o ?? "") === (b.o ?? "");
+}
+
 function Index() {
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
-  // The link is read once on load; afterwards this state is the working copy and the
-  // effect below mirrors it back into the address bar.
-  const [state, setState] = useState<PlanState>(() => decodeState(search, COURSES));
+  // Initial SSR/first-render state comes from URL query; client mount restores saved localStorage
+  // schedules and merges any incoming shared URL without overwriting existing plans.
+  const [store, setStore] = useState<ScheduleStore>(() =>
+    createDefaultStore(decodeState(search, COURSES)),
+  );
   const [ready, setReady] = useState(false);
+  const [hydrated, setHydrated] = useState(false);
   const [selectedTerm, setSelectedTerm] = useState<"ALL" | "FALL" | "SPRING">("ALL");
   const [selectedLevel, setSelectedLevel] = useState<"ALL" | "UG" | "PG">("ALL");
   const [mobileTab, setMobileTab] = useState<"panel" | "calendar">("panel");
   const [mainView, setMainView] = useState<MainView>("schedule");
-  useEffect(() => setReady(true), []);
+  const lastSyncedRef = useRef<PlanSearch>(search);
+
+  const activeSchedule = useMemo(() => getActiveSchedule(store), [store]);
+  const state = activeSchedule.state;
+
+  const setState = useCallback((next: PlanState | ((prev: PlanState) => PlanState)) => {
+    setStore((prevStore) => {
+      const current = getActiveSchedule(prevStore).state;
+      const resolved = typeof next === "function" ? next(current) : next;
+      if (resolved === current) return prevStore;
+      return updateActiveScheduleState(prevStore, resolved);
+    });
+  }, []);
+
+  // Hydrate saved schedules from localStorage on client mount.
+  useEffect(() => {
+    setReady(true);
+    const saved = loadScheduleStore(COURSES);
+    const hasUrlSchedule = Boolean(search.s);
+    const nextStore = hasUrlSchedule
+      ? importSharedSchedule(saved, decodeState(search, COURSES))
+      : saved;
+    setStore(nextStore);
+    setHydrated(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Persist schedule changes to localStorage automatically after client hydration.
+  useEffect(() => {
+    if (!hydrated) return;
+    saveScheduleStore(store);
+  }, [store, hydrated]);
+
+  // Preserve browser Back/Forward navigation: when URL search changes externally, sync state from it.
+  useEffect(() => {
+    if (!hydrated) return;
+    if (sameSearch(search, lastSyncedRef.current)) return;
+    lastSyncedRef.current = search;
+    const decoded = decodeState(search, COURSES);
+    setStore((prevStore) => {
+      const currentEncoded = encodeState(getActiveSchedule(prevStore).state);
+      if (sameSearch(currentEncoded, search)) return prevStore;
+      return updateActiveScheduleState(prevStore, decoded);
+    });
+  }, [search, hydrated]);
 
   // 【2 的位置】从 state.selections 提取当前已选课程代码，传给修读进度组件做“本学期拟选”双色预览
   const plannedCourseCodes = useMemo(() => state.selections.map((s) => s.code), [state.selections]);
@@ -87,12 +155,18 @@ function Index() {
 
   const encoded = useMemo(() => encodeState(state), [state]);
   useEffect(() => {
+    if (!hydrated) return;
+    if (sameSearch(encoded, search)) {
+      lastSyncedRef.current = encoded;
+      return;
+    }
     // Short delay: dragging a color picker would otherwise hit the browser's history rate limit.
     const timer = window.setTimeout(() => {
+      lastSyncedRef.current = encoded;
       void navigate({ to: ".", search: encoded, replace: true, resetScroll: false });
     }, 150);
     return () => window.clearTimeout(timer);
-  }, [encoded, navigate]);
+  }, [encoded, hydrated, navigate, search]);
 
   // 学期筛选现在也作用于周历：选「秋季」时只画秋季班别，冲突也只在这批块之间计算。
   const allBlocks = useMemo(() => resolveBlocks(state, COURSES), [state]);
@@ -138,7 +212,9 @@ function Index() {
       location: block.location,
     }));
     const preferredTerm = selectedTerm === "ALL" ? undefined : selectedTerm;
-    const picks = fittingPicks(prev, course, occupied, preferredTerm);
+    const picks =
+      fittingPicks(prev, course, occupied, preferredTerm, preferredTerm !== undefined) ??
+      (preferredTerm ? defaultPicks(course, preferredTerm) : undefined);
     return picks ? addCourse(prev, course, picks) : addCourse(prev, course);
   };
 
@@ -209,6 +285,34 @@ function Index() {
             <p className="mt-1 text-xs text-muted-foreground sm:text-sm">{DESCRIPTION}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <ScheduleSwitcher
+              schedules={store.schedules}
+              activeId={store.activeId}
+              onSelect={(id) => setStore((prev) => switchSchedule(prev, id))}
+              onCreate={() => {
+                setStore((prev) => createSchedule(prev));
+                toast("已新建空白课表方案");
+              }}
+              onRename={(id, name) => {
+                setStore((prev) => renameSchedule(prev, id, name));
+                toast(`已重命名为「${name}」`);
+              }}
+              onDuplicate={(id) => {
+                setStore((prev) => duplicateSchedule(prev, id));
+                toast("已复制当前课表方案");
+              }}
+              onDelete={(id) => {
+                const target = store.schedules.find((s) => s.id === id);
+                setStore((prev) => deleteSchedule(prev, id));
+                if (target) {
+                  toast(
+                    store.schedules.length > 1
+                      ? `已删除「${target.name}」`
+                      : `已重置「${target.name}」`,
+                  );
+                }
+              }}
+            />
             <p
               className="mr-1 text-xs tabular-nums text-muted-foreground sm:text-sm"
               data-testid="summary"
@@ -216,6 +320,16 @@ function Index() {
               已选 <span className="font-semibold text-foreground">{state.selections.length}</span>{" "}
               门 · <span className="font-semibold text-foreground">{credits}</span> 学分
             </p>
+            <ExportMenu
+              scheduleName={activeSchedule.name}
+              blocks={blocks}
+              slots={slots}
+              conflictKeys={conflictKeys}
+              courses={COURSES}
+              selectedTerm={selectedTerm}
+              credits={credits}
+              courseCount={state.selections.length}
+            />
             <ShareButton search={encoded} />
             <Button
               variant="outline"

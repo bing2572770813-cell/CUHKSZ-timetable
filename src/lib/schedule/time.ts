@@ -32,6 +32,22 @@ export function fromInputTime(value: string): number | null {
   return h * 60 + m;
 }
 
+/**
+ * Parses a time string from the course catalog, including semicolon-separated strings
+ * like "8:30;19" produced when multiple meeting rows were concatenated during scraping.
+ */
+export function parseCatalogTime(value: string): number | null {
+  const trimmed = value.trim();
+  const direct = fromInputTime(trimmed);
+  if (direct !== null) return direct;
+  if (!trimmed.includes(";")) return null;
+  for (const part of trimmed.split(";")) {
+    const parsed = fromInputTime(part.trim());
+    if (parsed !== null) return parsed;
+  }
+  return null;
+}
+
 export function formatRange(start: number, end: number): string {
   return `${formatTime(start)}–${formatTime(end)}`;
 }
