@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronUp } from "lucide-react";
+import { AlertTriangle, ChevronDown, ChevronUp } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import type { Slot } from "@/lib/schedule/conflicts";
@@ -188,9 +188,24 @@ export function WeekCalendar({
                           )}
                           style={{ backgroundColor: b.bg, color: b.fg }}
                         >
-                          <p className="truncate font-semibold">
-                            {b.code} <span className="font-normal opacity-90">{b.label}</span>
-                          </p>
+                          {conflict ? (
+                            <div className="flex flex-wrap items-center justify-between gap-x-1 gap-y-0.5">
+                              <p className="min-w-[min(3rem,100%)] flex-1 truncate font-semibold">
+                                {b.code} <span className="font-normal opacity-90">{b.label}</span>
+                              </p>
+                              <span
+                                data-testid="conflict-badge"
+                                className="inline-flex shrink-0 items-center gap-0.5 rounded border border-conflict/30 bg-conflict-soft px-1 py-0.5 text-[10px] leading-none font-semibold text-conflict-foreground"
+                              >
+                                <AlertTriangle aria-hidden="true" className="size-3 shrink-0" />
+                                <span className={slot.cols >= 3 ? "sr-only" : undefined}>冲突</span>
+                              </span>
+                            </div>
+                          ) : (
+                            <p className="truncate font-semibold">
+                              {b.code} <span className="font-normal opacity-90">{b.label}</span>
+                            </p>
+                          )}
                           {minutes >= 40 && <p className="truncate tabular-nums">{range}</p>}
                           {minutes >= 60 && b.location && (
                             <p className="truncate opacity-90">{b.location}</p>

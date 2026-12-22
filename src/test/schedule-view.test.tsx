@@ -124,4 +124,57 @@ describe("calendar blocks are reachable without a mouse", () => {
     );
     expect(screen.getByRole("group", { name: /时间冲突/ })).toBeTruthy();
   });
+
+  it("renders a visible conflict badge and icon on conflicting blocks and omits them otherwise", () => {
+    const { rerender } = render(
+      <WeekCalendar blocks={[block]} slots={slots} conflictKeys={new Set()} hasSelections />,
+    );
+    expect(screen.queryByTestId("conflict-badge")).toBeNull();
+    expect(screen.queryByText("冲突")).toBeNull();
+
+    rerender(
+      <WeekCalendar
+        blocks={[block]}
+        slots={new Map([[block.key, { col: 0, cols: 2 }]])}
+        conflictKeys={new Set([block.key])}
+        hasSelections
+      />,
+    );
+    const badge = screen.getByTestId("conflict-badge");
+    const label = screen.getByText("冲突");
+    const icon = badge.querySelector("svg");
+    expect(icon).not.toBeNull();
+    expect(icon?.getAttribute("aria-hidden")).toBe("true");
+    expect(label.className).not.toContain("sr-only");
+    expect(screen.getByRole("group", { name: /时间冲突/ })).toBeTruthy();
+  });
+
+  it("keeps the conflict badge visible on short blocks under 40 minutes", () => {
+    const shortBlock: Block = { ...block, start: 540, end: 570 };
+    render(
+      <WeekCalendar
+        blocks={[shortBlock]}
+        slots={new Map([[shortBlock.key, { col: 0, cols: 2 }]])}
+        conflictKeys={new Set([shortBlock.key])}
+        hasSelections
+      />,
+    );
+    expect(screen.getByTestId("conflict-badge")).toBeTruthy();
+    expect(screen.getByText("冲突")).toBeTruthy();
+  });
+
+  it("uses sr-only text in narrow 3+ column conflicts while keeping the icon visible", () => {
+    render(
+      <WeekCalendar
+        blocks={[block]}
+        slots={new Map([[block.key, { col: 0, cols: 3 }]])}
+        conflictKeys={new Set([block.key])}
+        hasSelections
+      />,
+    );
+    const badge = screen.getByTestId("conflict-badge");
+    expect(badge.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
+    expect(screen.getByText("冲突").className).toContain("sr-only");
+    expect(screen.getByRole("group", { name: /时间冲突/ })).toBeTruthy();
+  });
 });
