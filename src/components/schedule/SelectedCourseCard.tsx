@@ -12,6 +12,7 @@ import {
   type PlanState,
   type SectionType,
   type Selection,
+  type TermFilter,
 } from "@/lib/schedule/types";
 import { cn } from "@/lib/utils";
 
@@ -22,6 +23,7 @@ export interface SelectedCourseCardProps {
   course: Course;
   selection: Selection;
   state: PlanState;
+  selectedTerm?: TermFilter;
   hasConflict: boolean;
   hasExclusion: boolean;
   onPick: (type: SectionType, sectionId: string) => void;
@@ -35,6 +37,7 @@ export function SelectedCourseCard({
   course,
   selection,
   state,
+  selectedTerm = "ALL",
   hasConflict,
   hasExclusion,
   onPick,
@@ -47,14 +50,40 @@ export function SelectedCourseCard({
   const [showColors, setShowColors] = useState(false);
 
   const picked = SECTION_TYPES.flatMap((type) => {
-    const ofType = course.sections.filter((s) => s.type === type);
-    const current = ofType.find((s) => s.id === selection.picks[type]) ?? ofType[0];
+    const rawOfType = course.sections.filter((s) => s.type === type);
+    const ofType =
+      selectedTerm === "ALL"
+        ? rawOfType
+        : [...rawOfType].sort(
+            (a, b) => Number(b.term === selectedTerm) - Number(a.term === selectedTerm),
+          );
+    const current = rawOfType.find((s) => s.id === selection.picks[type]) ?? rawOfType[0];
     return current ? [{ type, ofType, current }] : [];
   });
 
+  const mismatchedTermPicks =
+    selectedTerm === "ALL" ? [] : picked.filter(({ current }) => current.term !== selectedTerm);
+
+  const termSwitchTargets =
+    selectedTerm === "ALL"
+      ? []
+      : mismatchedTermPicks
+          .map(({ type, ofType }) => {
+            const preferred =
+              ofType.find(
+                (s) =>
+                  s.term === selectedTerm &&
+                  getMeetings(state, course, s.id).some((m) => m.start < m.end),
+              ) ?? ofType.find((s) => s.term === selectedTerm);
+            return preferred ? { type, sectionId: preferred.id } : null;
+          })
+          .filter((item): item is { type: SectionType; sectionId: string } => item !== null);
+
   // 没有可用时间段时，这门课不会出现在周历上，也不参与冲突检测 —— 必须说清楚。
   const missingTimes = picked.some(
-    ({ current }) => !getMeetings(state, course, current.id).some(isUsableMeeting),
+    ({ current }) =>
+      (selectedTerm === "ALL" || current.term === selectedTerm) &&
+      !getMeetings(state, course, current.id).some(isUsableMeeting),
   );
 
   return (
@@ -149,6 +178,27 @@ export function SelectedCourseCard({
           </>
         )}
       </dl>
+
+      {mismatchedTermPicks.length > 0 && selectedTerm !== "ALL" && (
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-md bg-muted px-2 py-1.5 text-[11px] text-muted-foreground">
+          <span>
+            当前周历仅显示{selectedTerm === "FALL" ? "秋季" : "春季"}班别，所选班别未显示。
+          </span>
+          {termSwitchTargets.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                for (const target of termSwitchTargets) {
+                  onPick(target.type, target.sectionId);
+                }
+              }}
+              className="cursor-pointer font-medium text-primary hover:underline"
+            >
+              切到{selectedTerm === "FALL" ? "秋季" : "春季"}班别
+            </button>
+          )}
+        </div>
+      )}
 
       {missingTimes && (
         <p className="mt-2 rounded-md bg-caution-soft px-2 py-1.5 text-[11px] text-caution-foreground">

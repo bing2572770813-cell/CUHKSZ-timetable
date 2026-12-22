@@ -100,6 +100,10 @@ function getEffectiveMeetings(
 ): Meeting[] {
   return overrides[courseCode]?.[section.id] ?? section.meetings;
 }
+function sectionsForTerm(course: Course, selectedTerm: TermFilter): Section[] {
+  if (selectedTerm === "ALL") return course.sections;
+  return course.sections.filter((section) => section.term === selectedTerm);
+}
 function Chips({
   label,
   options,
@@ -332,15 +336,17 @@ export function ControlPanel({
 
       if (hasDayFilter || hasSlotFilter) {
         const hasOverrides = state.overrides[c.code] !== undefined;
-        if (entry && !hasOverrides) {
+        if (entry && !hasOverrides && selectedTerm === "ALL") {
           if (hasDayFilter && (entry.dayMask & selectedDayMask) === 0) return false;
           if (hasSlotFilter && (entry.slotMask & slotBit) === 0) return false;
           // 仅按星期或仅按时段筛选时，位掩码即为精确结果（O(1)）；同时启用两者时再校验同一时间段同时命中。
           if (!hasDayFilter || !hasSlotFilter) return true;
         }
 
-        const hasMatchingSection = c.sections.some((sec) => {
-          const meetings = getEffectiveMeetings(c.code, sec, state.overrides);
+        const hasMatchingSection = sectionsForTerm(c, selectedTerm).some((sec) => {
+          const meetings = getEffectiveMeetings(c.code, sec, state.overrides).filter(
+            isUsableMeeting,
+          );
           return meetings.some((m) => {
             const matchDay =
               !hasDayFilter || (m.day >= 1 && m.day <= 6 && (selectedDayMask & (1 << m.day)) !== 0);
@@ -363,11 +369,13 @@ export function ControlPanel({
     keyword,
     selectedDayMask,
     activeSlotConfig,
+    selectedTerm,
     searchIndex,
     state.overrides,
   ]);
 
   const preferredTerm = selectedTerm === "ALL" ? undefined : selectedTerm;
+  const strictTerm = selectedTerm !== "ALL";
 
   // 按需计算冲突状态：
   // - 无筛选条件时 0 次计算；
@@ -389,6 +397,7 @@ export function ControlPanel({
           effectiveOccupiedByDay,
           preferredTerm,
           searchIndex.get(course.code),
+          strictTerm,
         );
         if (result.status === "fit") {
           map.set(course.code, result);
@@ -411,6 +420,7 @@ export function ControlPanel({
           effectiveOccupiedByDay,
           preferredTerm,
           searchIndex.get(course.code),
+          strictTerm,
         ),
       );
     }
@@ -425,6 +435,7 @@ export function ControlPanel({
     excludedBySelection,
     effectiveOccupiedByDay,
     preferredTerm,
+    strictTerm,
     searchIndex,
   ]);
 
@@ -733,6 +744,7 @@ export function ControlPanel({
                   course={course}
                   selection={selection}
                   state={state}
+                  selectedTerm={selectedTerm}
                   hasConflict={conflictCodes.has(course.code)}
                   hasExclusion={exclusionCodes.has(course.code)}
                   onPick={(type, sectionId) => onPick(course.code, type, sectionId)}
@@ -819,16 +831,23 @@ export function ControlPanel({
                 const fit = fitMap.get(course.code);
                 const fitStatus = fit?.status ?? "fit";
                 const entry = searchIndex.get(course.code);
-                // 摘要显示点「加入」后真正会用的班别；没有可用班别时退回到预计算的默认大课班别。
+                // 摘要显示点「加入」后真正会用的班别；没有可用班别时仅在当前学期班别内退回，绝不混入另一学期时间。
+                const termSections = sectionsForTerm(course, selectedTerm);
                 const lecture =
                   (fit?.picks?.LEC
-                    ? course.sections.find((s) => s.id === fit.picks?.LEC)
+                    ? termSections.find((s) => s.id === fit.picks?.LEC)
                     : undefined) ??
-                  entry?.defaultLecture ??
-                  course.sections.find(
-                    (s) => s.type === "LEC" && s.meetings.some(isUsableMeeting),
+                  (selectedTerm === "ALL" ? entry?.defaultLecture : undefined) ??
+                  termSections.find(
+                    (s) =>
+                      s.type === "LEC" &&
+                      getEffectiveMeetings(course.code, s, state.overrides).some(isUsableMeeting),
                   ) ??
-                  course.sections.find((s) => s.type === "LEC");
+                  termSections.find((s) =>
+                    getEffectiveMeetings(course.code, s, state.overrides).some(isUsableMeeting),
+                  ) ??
+                  termSections.find((s) => s.type === "LEC") ??
+                  termSections[0];
                 const lectureMeetings = lecture
                   ? getEffectiveMeetings(course.code, lecture, state.overrides).filter(
                       isUsableMeeting,

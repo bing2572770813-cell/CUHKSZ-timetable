@@ -212,19 +212,32 @@ export function hasUsableTime(
   course: Course,
   overrides?: Overrides,
   indexEntry?: CourseIndexEntry,
+  strictTerm?: Term,
 ): boolean {
   const courseOverrides = overrides?.[course.code];
-  if (!courseOverrides && indexEntry) return indexEntry.hasDefaultUsableTime;
+  if (!courseOverrides && !strictTerm && indexEntry) return indexEntry.hasDefaultUsableTime;
   return course.sections.some((section) => {
+    if (strictTerm && section.term !== strictTerm) return false;
     const meetings = courseOverrides?.[section.id] ?? section.meetings;
-    return meetings.some((meeting) => meeting.start < meeting.end);
+    return meetings.some(isUsableMeeting);
   });
 }
 
-export function defaultPicks(course: Course): Partial<Record<SectionType, string>> {
+export function defaultPicks(
+  course: Course,
+  preferredTerm?: Term,
+): Partial<Record<SectionType, string>> {
   const picks: Partial<Record<SectionType, string>> = {};
   for (const type of SECTION_TYPES) {
-    const first = course.sections.find((s) => s.type === type);
+    const first =
+      (preferredTerm
+        ? (course.sections.find(
+            (s) =>
+              s.type === type &&
+              s.term === preferredTerm &&
+              s.meetings.some((m) => m.start < m.end),
+          ) ?? course.sections.find((s) => s.type === type && s.term === preferredTerm))
+        : undefined) ?? course.sections.find((s) => s.type === type);
     if (first) picks[type] = first.id;
   }
   return picks;
@@ -233,8 +246,9 @@ export function defaultPicks(course: Course): Partial<Record<SectionType, string
 /**
  * Chooses one section per section type so the whole course lands without overlapping `occupied`,
  * or any of its own meetings. Sections of `preferredTerm` are tried first, so a timetable built
- * while the 秋季 filter is active does not silently pick a 春季 section. Returns null when no such
- * combination exists (or when a section type has no section with real times).
+ * while the 秋季 filter is active does not silently pick a 春季 section. When `strictTerm` is
+ * true and `preferredTerm` is set, only sections from `preferredTerm` are considered. Returns null
+ * when no such combination exists (or when a section type has no section with real times).
  */
 function isPlanState(value: PlanState | Overrides): value is PlanState {
   return "selections" in value && Array.isArray(value.selections) && "overrides" in value;
@@ -245,8 +259,12 @@ export function fittingPicks(
   course: Course,
   occupied: readonly Meeting[] | OccupiedByDay,
   preferredTerm?: Term,
-  indexEntry?: CourseIndexEntry,
+  strictTermOrIndexEntry?: boolean | CourseIndexEntry,
+  maybeIndexEntry?: CourseIndexEntry,
 ): Partial<Record<SectionType, string>> | null {
+  const strictTerm = typeof strictTermOrIndexEntry === "boolean" ? strictTermOrIndexEntry : false;
+  const indexEntry =
+    typeof strictTermOrIndexEntry === "boolean" ? maybeIndexEntry : strictTermOrIndexEntry;
   const overrides: Overrides = isPlanState(stateOrOverrides)
     ? stateOrOverrides.overrides
     : stateOrOverrides;
@@ -254,11 +272,15 @@ export function fittingPicks(
 
   const groups: (readonly Section[])[] = [];
   for (const type of SECTION_TYPES) {
-    const baseSections = indexEntry
+    const rawBaseSections = indexEntry
       ? indexEntry.sectionsByType[type]
       : course.sections.filter((section) => section.type === type);
+    const baseSections =
+      strictTerm && preferredTerm
+        ? rawBaseSections.filter((section) => section.term === preferredTerm)
+        : rawBaseSections;
     if (baseSections.length === 0) continue;
-    if (preferredTerm && baseSections.length >= 2) {
+    if (preferredTerm && !strictTerm && baseSections.length >= 2) {
       const sorted = [...baseSections].sort(
         (a, b) => Number(b.term === preferredTerm) - Number(a.term === preferredTerm),
       );
@@ -327,6 +349,7 @@ export function evaluateCourseFit(
   occupied: readonly Meeting[] | OccupiedByDay,
   preferredTerm?: Term,
   indexEntry?: CourseIndexEntry,
+  strictTerm = false,
 ): CourseFitResult {
   if (selectedCodes.has(course.code)) {
     return { status: "selected", picks: null };
@@ -334,10 +357,10 @@ export function evaluateCourseFit(
   if (excludedCodes.has(course.code)) {
     return { status: "excluded", picks: null };
   }
-  if (!hasUsableTime(course, overrides, indexEntry)) {
+  if (!hasUsableTime(course, overrides, indexEntry, strictTerm ? preferredTerm : undefined)) {
     return { status: "no-time", picks: null };
   }
-  const picks = fittingPicks(overrides, course, occupied, preferredTerm, indexEntry);
+  const picks = fittingPicks(overrides, course, occupied, preferredTerm, strictTerm, indexEntry);
   return { status: picks ? "fit" : "clash", picks };
 }
 

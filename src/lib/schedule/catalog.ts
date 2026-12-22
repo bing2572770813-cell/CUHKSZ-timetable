@@ -7,8 +7,8 @@ import {
   type SectionType,
 } from "./types";
 
-/** Courses loaded by the "example timetable" button: one time clash and one exclusion pair. */
-export const EXAMPLE_CODES: readonly string[] = ["STA2001", "CSS3310", "ECO2121"];
+/** Verified catalog courses loaded by the "example timetable" button, all with valid meetings. */
+export const EXAMPLE_CODES: readonly string[] = ["STA2001", "MAT2040", "DDA3020", "ACT3141"];
 
 const MORNING_START = 8 * 60;
 const MORNING_END = 12 * 60 + 30;

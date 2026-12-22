@@ -5,6 +5,8 @@ import { toast } from "sonner";
 
 import { ConflictBanner } from "@/components/schedule/ConflictBanner";
 import { ControlPanel } from "@/components/schedule/ControlPanel";
+import { ExportMenu } from "@/components/schedule/ExportMenu";
+import { ScheduleSwitcher } from "@/components/schedule/ScheduleSwitcher";
 import { ShareButton } from "@/components/schedule/ShareButton";
 import { WeekCalendar } from "@/components/schedule/WeekCalendar";
 import { Button } from "@/components/ui/button";
@@ -24,6 +26,7 @@ import {
   addCourse,
   blocksForTerm,
   courseHasBlocks,
+  defaultPicks,
   EMPTY_STATE,
   fittingPicks,
   groupMeetingsByDay,
@@ -36,6 +39,23 @@ import {
   setMeetings,
   setPick,
 } from "@/lib/schedule/state";
+import {
+  createDefaultStore,
+  createSchedule,
+  deleteSchedule,
+  duplicateSchedule,
+  getActiveSchedule,
+  importSharedScheduleWithMeta,
+  loadScheduleStore,
+  parseScheduleStore,
+  renameSchedule,
+  saveScheduleStore,
+  STORAGE_KEY,
+  switchSchedule,
+  syncScheduleFromUrl,
+  updateActiveScheduleState,
+  type ScheduleStore,
+} from "@/lib/schedule/storage";
 import type {
   Block,
   Course,
@@ -118,6 +138,10 @@ export const Route = createFileRoute("/")({
   component: Index,
 });
 
+function sameSearch(a: PlanSearch, b: PlanSearch): boolean {
+  return (a.s ?? "") === (b.s ?? "") && (a.o ?? "") === (b.o ?? "");
+}
+
 function Index() {
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
@@ -126,20 +150,33 @@ function Index() {
   const [catalog, setCatalog] = useState<CourseCatalog | null>(() => getLoadedCourseCatalog());
   const [catalogError, setCatalogError] = useState<string | null>(null);
   const [catalogAttempt, setCatalogAttempt] = useState(0);
-  // The link is read once as soon as the catalog is available; afterwards this state is the
-  // working copy and the effect below mirrors it back into the address bar.
-  const [state, setState] = useState<PlanState>(() => {
+  // Initial SSR/first-render state comes from URL query once catalog is ready; client mount
+  // restores saved localStorage schedules and merges any incoming shared URL non-destructively.
+  const [store, setStore] = useState<ScheduleStore>(() => {
     const preloaded = getLoadedCourseCatalog();
-    return preloaded ? decodeState(search, preloaded.byCode) : EMPTY_STATE;
+    return createDefaultStore(preloaded ? decodeState(search, preloaded.byCode) : EMPTY_STATE);
   });
-  const [hydratedFromSearch, setHydratedFromSearch] = useState(
-    () => getLoadedCourseCatalog() !== null,
-  );
   const [ready, setReady] = useState(false);
+  const [hydrated, setHydrated] = useState(false);
   const [selectedTerm, setSelectedTerm] = useState<TermFilter>("ALL");
   const [selectedLevel, setSelectedLevel] = useState<LevelFilter>("ALL");
   const [mobileTab, setMobileTab] = useState<"panel" | "calendar">("panel");
   const [mainView, setMainView] = useState<MainView>("schedule");
+  const lastSyncedRef = useRef<PlanSearch>(search);
+  const hydratedOnceRef = useRef(false);
+
+  const activeSchedule = useMemo(() => getActiveSchedule(store), [store]);
+  const state = activeSchedule.state;
+
+  const setState = useCallback((next: PlanState | ((prev: PlanState) => PlanState)) => {
+    setStore((prevStore) => {
+      const current = getActiveSchedule(prevStore).state;
+      const resolved = typeof next === "function" ? next(current) : next;
+      if (resolved === current) return prevStore;
+      return updateActiveScheduleState(prevStore, resolved);
+    });
+  }, []);
+
   useEffect(() => setReady(true), []);
 
   useEffect(() => {
@@ -150,10 +187,6 @@ function Index() {
       .then((loaded) => {
         if (cancelled) return;
         setCatalog(loaded);
-        setState((prev) =>
-          prev === EMPTY_STATE ? decodeState(initialSearchRef.current, loaded.byCode) : prev,
-        );
-        setHydratedFromSearch(true);
       })
       .catch((error: unknown) => {
         if (cancelled) return;
@@ -163,6 +196,60 @@ function Index() {
       cancelled = true;
     };
   }, [catalog, catalogAttempt]);
+
+  // Hydrate saved schedules from localStorage once the async catalog is available.
+  useEffect(() => {
+    if (!catalog || hydratedOnceRef.current) return;
+    hydratedOnceRef.current = true;
+    const saved = loadScheduleStore(catalog.byCode);
+    const initialSearch = initialSearchRef.current;
+    const hasUrlSchedule = Boolean(initialSearch.s);
+    if (hasUrlSchedule) {
+      const result = importSharedScheduleWithMeta(
+        saved,
+        decodeState(initialSearch, catalog.byCode),
+      );
+      setStore(result.store);
+      if (result.action === "created") {
+        toast(`已导入分享课表为「${result.schedule.name}」`, {
+          description: `原有 ${saved.schedules.length} 个本地方案均已保留`,
+        });
+      } else if (result.action === "switched") {
+        toast(`已切换到匹配的本地方案「${result.schedule.name}」`);
+      }
+    } else {
+      setStore(saved);
+    }
+    setHydrated(true);
+  }, [catalog]);
+
+  // Persist schedule changes to localStorage automatically after client hydration.
+  useEffect(() => {
+    if (!hydrated) return;
+    saveScheduleStore(store);
+  }, [store, hydrated]);
+
+  // Sync schedule changes made in other browser tabs via the storage event.
+  useEffect(() => {
+    if (!hydrated || !catalog) return;
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key !== STORAGE_KEY || !event.newValue) return;
+      const incoming = parseScheduleStore(event.newValue, catalog.byCode);
+      if (incoming) setStore(incoming);
+    };
+    window.addEventListener("storage", handleStorage);
+    return () => window.removeEventListener("storage", handleStorage);
+  }, [hydrated, catalog]);
+
+  // Preserve browser Back/Forward navigation: when URL search changes externally, reconcile without
+  // overwriting existing saved plans.
+  useEffect(() => {
+    if (!hydrated || !catalog) return;
+    if (sameSearch(search, lastSyncedRef.current)) return;
+    lastSyncedRef.current = search;
+    const decoded = decodeState(search, catalog.byCode);
+    setStore((prevStore) => syncScheduleFromUrl(prevStore, decoded));
+  }, [search, hydrated, catalog]);
 
   const retryCatalog = useCallback(() => {
     setCatalogError(null);
@@ -193,15 +280,20 @@ function Index() {
 
   const encoded = useMemo(() => encodeState(state), [state]);
   useEffect(() => {
-    // Wait until the catalog has loaded and initial URL state has been hydrated so a shared
-    // link (?s=...) is never overwritten with an empty query during chunk loading.
-    if (!hydratedFromSearch) return;
+    // Wait until the catalog has loaded and initial URL/localStorage state has been hydrated
+    // so a shared link (?s=...) is never overwritten with an empty query during chunk loading.
+    if (!hydrated) return;
+    if (sameSearch(encoded, search)) {
+      lastSyncedRef.current = encoded;
+      return;
+    }
     // Short delay: dragging a color picker would otherwise hit the browser's history rate limit.
     const timer = window.setTimeout(() => {
+      lastSyncedRef.current = encoded;
       void navigate({ to: ".", search: encoded, replace: true, resetScroll: false });
     }, 150);
     return () => window.clearTimeout(timer);
-  }, [encoded, hydratedFromSearch, navigate]);
+  }, [encoded, hydrated, navigate, search]);
 
   // 仅依赖选课、班别签名与时间覆盖解析课表几何结构：
   // 修改颜色（setColors）只走 O(blocks) 的颜色映射，完全跳过冲突扫描、布局与占用区间重建。
@@ -245,6 +337,18 @@ function Index() {
     () => plannedCourseCodes.reduce((sum, code) => sum + (courseByCode.get(code)?.credits ?? 0), 0),
     [plannedCourseCodes, courseByCode],
   );
+  const displayedCourseCodes = useMemo(
+    () =>
+      selectedTerm === "ALL"
+        ? state.selections.map((s) => s.code)
+        : Array.from(new Set(blocks.map((b) => b.code))),
+    [selectedTerm, state.selections, blocks],
+  );
+  const displayedCredits = useMemo(
+    () =>
+      displayedCourseCodes.reduce((sum, code) => sum + (courseByCode.get(code)?.credits ?? 0), 0),
+    [displayedCourseCodes, courseByCode],
+  );
 
   const addByCode = (prev: PlanState, code: string) => {
     const course = courseByCode.get(code);
@@ -256,13 +360,15 @@ function Index() {
         ? occupiedByDay
         : groupMeetingsByDay(blocksForTerm(resolveBlocks(prev, courseByCode), selectedTerm));
     const preferredTerm = selectedTerm === "ALL" ? undefined : selectedTerm;
-    const picks = fittingPicks(
-      prev.overrides,
-      course,
-      occupied,
-      preferredTerm,
-      courseIndexByCode.get(code),
-    );
+    const picks =
+      fittingPicks(
+        prev.overrides,
+        course,
+        occupied,
+        preferredTerm,
+        preferredTerm !== undefined,
+        courseIndexByCode.get(code),
+      ) ?? (preferredTerm ? defaultPicks(course, preferredTerm) : undefined);
     return picks ? addCourse(prev, course, picks) : addCourse(prev, course);
   };
 
@@ -276,8 +382,14 @@ function Index() {
     setState((prev) => (prev === state ? preview : addByCode(prev, code)));
     if (preview === state) return;
     // 目录里有大量没有上课时间的班别：加进去课表是空的，必须当场说清楚。
-    if (!courseHasBlocks(preview, course, courseIndexByCode.get(code))) {
-      toast(`${code} 没有可用的上课时间`, {
+    const hasVisibleBlocks =
+      selectedTerm === "ALL"
+        ? courseHasBlocks(preview, course, courseIndexByCode.get(code))
+        : blocksForTerm(resolveBlocks(preview, courseByCode), selectedTerm).some(
+            (block) => block.code === code,
+          );
+    if (!hasVisibleBlocks) {
+      toast(termLabel ? `${code} 在${termLabel}没有可用的上课时间` : `${code} 没有可用的上课时间`, {
         description: "课表上不会显示它；可在卡片里的「编辑时间段」补上。",
       });
     }
@@ -335,6 +447,42 @@ function Index() {
             <p className="mt-1 text-xs text-muted-foreground sm:text-sm">{DESCRIPTION}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <ScheduleSwitcher
+              schedules={store.schedules}
+              activeId={store.activeId}
+              courses={allCourses}
+              onSelect={(id) => setStore((prev) => switchSchedule(prev, id))}
+              onCreate={() => {
+                setStore((prev) => createSchedule(prev));
+                toast("已新建空白课表方案");
+              }}
+              onRename={(id, name) => {
+                setStore((prev) => renameSchedule(prev, id, name));
+                toast(`已重命名为「${name}」`);
+              }}
+              onDuplicate={(id) => {
+                setStore((prev) => duplicateSchedule(prev, id));
+                toast("已复制当前课表方案");
+              }}
+              onDelete={(id) => {
+                const previousStore = store;
+                const target = previousStore.schedules.find((s) => s.id === id);
+                setStore((prev) => deleteSchedule(prev, id));
+                if (target) {
+                  toast(
+                    previousStore.schedules.length > 1
+                      ? `已删除「${target.name}」`
+                      : `已重置「${target.name}」`,
+                    {
+                      action: {
+                        label: "撤销",
+                        onClick: () => setStore(previousStore),
+                      },
+                    },
+                  );
+                }
+              }}
+            />
             <p
               className="mr-1 text-xs tabular-nums text-muted-foreground sm:text-sm"
               data-testid="summary"
@@ -342,6 +490,16 @@ function Index() {
               已选 <span className="font-semibold text-foreground">{state.selections.length}</span>{" "}
               门 · <span className="font-semibold text-foreground">{credits}</span> 学分
             </p>
+            <ExportMenu
+              scheduleName={activeSchedule.name}
+              blocks={blocks}
+              slots={slots}
+              conflictKeys={conflictKeys}
+              courses={allCourses}
+              selectedTerm={selectedTerm}
+              credits={displayedCredits}
+              courseCount={displayedCourseCodes.length}
+            />
             <ShareButton search={encoded} />
             <Button
               variant="outline"

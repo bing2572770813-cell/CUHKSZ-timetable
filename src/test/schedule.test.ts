@@ -9,7 +9,8 @@ import {
   resetCourseCatalogCache,
 } from "@/lib/schedule/catalog";
 import { findConflicts, findExclusions, layoutBlocks, overlaps } from "@/lib/schedule/conflicts";
-import { COURSES } from "@/lib/schedule/courses";
+import { COURSES, EXAMPLE_CODES } from "@/lib/schedule/courses";
+import { drawTimetableCanvas, generateIcs } from "@/lib/schedule/export";
 import {
   ALL_FILTER,
   evaluateCourseFits,
@@ -29,6 +30,7 @@ import {
   blocksForTerm,
   buildExclusionIndex,
   courseHasBlocks,
+  defaultPicks,
   EMPTY_STATE,
   evaluateCourseFit,
   fittingPicks,
@@ -43,6 +45,26 @@ import {
   setMeetings,
   setPick,
 } from "@/lib/schedule/state";
+import {
+  createDefaultStore,
+  createSchedule,
+  deleteSchedule,
+  duplicateSchedule,
+  getActiveSchedule,
+  importSharedSchedule,
+  importSharedScheduleWithMeta,
+  loadScheduleStore,
+  parseScheduleStore,
+  renameSchedule,
+  saveScheduleStore,
+  STORAGE_KEY,
+  STORAGE_VERSION,
+  switchSchedule,
+  syncScheduleFromUrl,
+  updateActiveScheduleState,
+  type StorageLike,
+} from "@/lib/schedule/storage";
+import { parseCatalogTime } from "@/lib/schedule/time";
 import {
   CUSTOM_SECTION_ID,
   TIME_SLOT_BIT,
@@ -721,5 +743,431 @@ describe("optimized fit checking & color-change invariance", () => {
     findExclusions(selectedList, instrumentedByCode);
     // At most 2 Map.get calls per selected course (1 in resolveScheduleBlocks, 1 in findExclusions) — strictly O(selected), never O(1,243).
     expect(mapGetCount).toBeLessThanOrEqual(selectedCount * 2);
+  });
+});
+
+describe("semicolon meeting time parsing", () => {
+  it("parses standard HH:MM and semicolon-concatenated catalog time strings", () => {
+    expect(parseCatalogTime("8:30")).toBe(510);
+    expect(parseCatalogTime("8:30;19")).toBe(510);
+    expect(parseCatalogTime("9:50;19")).toBe(590);
+    expect(parseCatalogTime("10:30;09")).toBe(630);
+    expect(parseCatalogTime("19:30;18")).toBe(1170);
+    expect(parseCatalogTime("invalid")).toBeNull();
+  });
+
+  it("parses previously malformed semicolon meetings in COURSES into valid non-zero ranges", () => {
+    const act2111 = course("ACT2111");
+    const fallL08 = act2111.sections.find((s) => s.id === "FALL_L08");
+    expect(fallL08?.meetings).toEqual([
+      { day: 2, start: 8 * 60 + 30, end: 9 * 60 + 50, location: "Teaching Complex B206" },
+    ]);
+
+    const malformedMeetings: string[] = [];
+    let totalMeetings = 0;
+    for (const item of COURSES) {
+      for (const sec of item.sections) {
+        for (const meeting of sec.meetings) {
+          totalMeetings += 1;
+          if (
+            (meeting.start === 0 && meeting.end === 0) ||
+            meeting.start < 0 ||
+            meeting.end <= meeting.start ||
+            meeting.location.includes(";")
+          ) {
+            malformedMeetings.push(
+              `${item.code}:${sec.id} (${meeting.start}-${meeting.end} @ ${meeting.location})`,
+            );
+          }
+        }
+      }
+    }
+    expect(totalMeetings).toBeGreaterThan(1000);
+    expect(malformedMeetings).toEqual([]);
+  });
+});
+
+describe("onboarding example courses", () => {
+  it("contains only valid catalog courses with drawable meetings", () => {
+    expect(EXAMPLE_CODES.length).toBeGreaterThanOrEqual(3);
+    let state = EMPTY_STATE;
+    for (const code of EXAMPLE_CODES) {
+      const found = COURSES.find((c) => c.code === code);
+      expect(found, `EXAMPLE_CODES contains missing course ${code}`).toBeDefined();
+      const picks = fittingPicks(
+        state,
+        found!,
+        resolveBlocks(state, COURSES).map((b) => ({
+          day: b.day,
+          start: b.start,
+          end: b.end,
+          location: b.location,
+        })),
+      );
+      state = picks ? addCourse(state, found!, picks) : addCourse(state, found!);
+    }
+    const blocks = resolveBlocks(state, COURSES);
+    expect(blocks.length).toBeGreaterThanOrEqual(EXAMPLE_CODES.length);
+    for (const code of EXAMPLE_CODES) {
+      expect(
+        blocks.some((b) => b.code === code),
+        `example course ${code} produced no drawable blocks`,
+      ).toBe(true);
+    }
+    expect(findConflicts(blocks)).toEqual([]);
+
+    // Also verify EXAMPLE_CODES works cleanly when filtered to FALL or SPRING
+    for (const term of ["FALL", "SPRING"] as const) {
+      let termState = EMPTY_STATE;
+      for (const code of EXAMPLE_CODES) {
+        const found = COURSES.find((c) => c.code === code)!;
+        const occupied = blocksForTerm(resolveBlocks(termState, COURSES), term).map((b) => ({
+          day: b.day,
+          start: b.start,
+          end: b.end,
+          location: b.location,
+        }));
+        const picks =
+          fittingPicks(termState, found, occupied, term, true) ?? defaultPicks(found, term);
+        termState = addCourse(termState, found, picks);
+      }
+      const termBlocks = blocksForTerm(resolveBlocks(termState, COURSES), term);
+      for (const code of EXAMPLE_CODES) {
+        expect(
+          termBlocks.some((b) => b.code === code),
+          `example course ${code} produced no drawable blocks in ${term}`,
+        ).toBe(true);
+      }
+    }
+  });
+});
+
+function createMemoryStorage(): StorageLike & { map: Map<string, string> } {
+  const map = new Map<string, string>();
+  return {
+    map,
+    getItem: (key) => map.get(key) ?? null,
+    setItem: (key, value) => {
+      map.set(key, value);
+    },
+  };
+}
+
+describe("localStorage persistence & multi-schedule CRUD", () => {
+  it("persists and restores schedules including picks, colors, and overrides", () => {
+    const storage = createMemoryStorage();
+    let state = addCourse(addCourse(EMPTY_STATE, ALPHA), BETA);
+    state = setPick(state, "ALPHA1000", "LEC", "FALL_L03");
+    state = setColors(state, "BETA2000", { bg: "#123abc", fg: "#fefefe" });
+    state = setMeetings(state, "ALPHA1000", CUSTOM_SECTION_ID, [
+      { day: 5, start: 600, end: 680, location: "Lab 1" },
+    ]);
+
+    let store = createDefaultStore(EMPTY_STATE, 1000);
+    store = updateActiveScheduleState(store, state, 2000);
+    expect(saveScheduleStore(store, storage)).toBe(true);
+
+    const restored = loadScheduleStore(FIXTURES, storage, 3000);
+    expect(restored.schedules).toHaveLength(1);
+    expect(getActiveSchedule(restored).state).toEqual(state);
+  });
+
+  it("recovers gracefully from corrupt localStorage JSON and drops unknown courses", () => {
+    const storage = createMemoryStorage();
+    storage.setItem(STORAGE_KEY, "{not valid json");
+    const fallback = loadScheduleStore(FIXTURES, storage, 1000);
+    expect(fallback.schedules).toHaveLength(1);
+    expect(getActiveSchedule(fallback).state).toEqual(EMPTY_STATE);
+
+    storage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        version: 1,
+        activeId: "p1",
+        schedules: [
+          {
+            id: "p1",
+            name: "Plan A",
+            updatedAt: 100,
+            state: {
+              selections: [
+                { code: "MISSING9999", picks: {}, bg: "#000000", fg: "#ffffff" },
+                { code: "ALPHA1000", picks: { LEC: "FALL_L03" }, bg: "#112233", fg: "#ffffff" },
+              ],
+              overrides: {},
+            },
+          },
+        ],
+      }),
+    );
+    const cleaned = loadScheduleStore(FIXTURES, storage, 2000);
+    expect(getActiveSchedule(cleaned).state.selections.map((s) => s.code)).toEqual(["ALPHA1000"]);
+  });
+
+  it("supports create, switch, rename, duplicate, delete, and shared-link import", () => {
+    const stateA = addCourse(EMPTY_STATE, ALPHA);
+    const stateB = addCourse(EMPTY_STATE, BETA);
+
+    let store = createDefaultStore(stateA, 1000);
+    const firstId = store.activeId;
+
+    // Create
+    store = createSchedule(store, "备选方案", stateB, 1001);
+    const secondId = store.activeId;
+    expect(store.schedules).toHaveLength(2);
+    expect(getActiveSchedule(store).name).toBe("备选方案");
+    expect(getActiveSchedule(store).state.selections.map((s) => s.code)).toEqual(["BETA2000"]);
+
+    // Rename
+    store = renameSchedule(store, secondId, "  主力课表  ", 1002);
+    expect(getActiveSchedule(store).name).toBe("主力课表");
+    // Blank rename is ignored
+    store = renameSchedule(store, secondId, "   ", 1003);
+    expect(getActiveSchedule(store).name).toBe("主力课表");
+
+    // Duplicate
+    store = duplicateSchedule(store, secondId, 1004);
+    const copyId = store.activeId;
+    expect(store.schedules).toHaveLength(3);
+    expect(getActiveSchedule(store).name).toBe("主力课表 副本");
+    expect(getActiveSchedule(store).state).toEqual(stateB);
+
+    // Switch
+    store = switchSchedule(store, firstId);
+    expect(store.activeId).toBe(firstId);
+    expect(getActiveSchedule(store).state).toEqual(stateA);
+
+    // Import shared schedule without clobbering existing plans
+    const sharedState = addCourse(addCourse(EMPTY_STATE, ALPHA), BETA);
+    store = importSharedSchedule(store, sharedState, 1005);
+    expect(store.schedules).toHaveLength(4);
+    expect(getActiveSchedule(store).name).toBe("分享课表");
+    expect(getActiveSchedule(store).state).toEqual(sharedState);
+
+    // Delete down to last schedule resets cleanly instead of leaving empty array
+    store = deleteSchedule(store, store.activeId, 1006);
+    store = deleteSchedule(store, copyId, 1007);
+    store = deleteSchedule(store, secondId, 1008);
+    expect(store.schedules).toHaveLength(1);
+    store = deleteSchedule(store, firstId, 1009);
+    expect(store.schedules).toHaveLength(1);
+    expect(getActiveSchedule(store).state).toEqual(EMPTY_STATE);
+  });
+
+  it("handles Back/Forward URL sync and shared-link metadata without clobbering saved plans", () => {
+    const stateA = addCourse(EMPTY_STATE, ALPHA);
+    const stateB = addCourse(EMPTY_STATE, BETA);
+    const stateAB = addCourse(stateA, BETA);
+
+    let store = createDefaultStore(stateA, 1000);
+    store = createSchedule(store, "方案 B", stateB, 1001);
+    expect(store.version).toBe(STORAGE_VERSION);
+
+    // Navigating Back to "/" (empty URL) must NOT overwrite active saved plan with EMPTY_STATE
+    const afterEmptyUrl = syncScheduleFromUrl(store, EMPTY_STATE, 1002);
+    expect(afterEmptyUrl.schedules).toHaveLength(2);
+    expect(getActiveSchedule(afterEmptyUrl).state).toEqual(stateB);
+
+    // Navigating Back to a URL matching Plan 1 switches to Plan 1 cleanly
+    const afterMatchUrl = syncScheduleFromUrl(store, stateA, 1003);
+    expect(afterMatchUrl.schedules).toHaveLength(2);
+    expect(getActiveSchedule(afterMatchUrl).state).toEqual(stateA);
+
+    // Importing a brand-new shared schedule returns action="created" and preserves existing plans
+    const imported = importSharedScheduleWithMeta(afterMatchUrl, stateAB, 1004);
+    expect(imported.action).toBe("created");
+    expect(imported.schedule.name).toBe("分享课表");
+    expect(imported.store.schedules).toHaveLength(3);
+
+    // Importing the same shared schedule again switches/noops without creating duplicates
+    const switchedBack = importSharedScheduleWithMeta(
+      switchSchedule(imported.store, imported.store.schedules[0]!.id),
+      stateAB,
+      1005,
+    );
+    expect(switchedBack.action).toBe("switched");
+    expect(switchedBack.store.schedules).toHaveLength(3);
+
+    // parseScheduleStore handles cross-tab payload serialization cleanly
+    const reparsed = parseScheduleStore(JSON.stringify(switchedBack.store), FIXTURES, 1006);
+    expect(reparsed?.schedules).toHaveLength(3);
+    expect(reparsed?.activeId).toBe(switchedBack.store.activeId);
+  });
+});
+
+describe("iCalendar (.ics) export", () => {
+  it("generates a valid RFC 5545 calendar with weekly recurring events and escaped fields", () => {
+    const blocks: Block[] = [
+      {
+        key: "ALPHA1000:FALL_L01:0",
+        code: "ALPHA1000",
+        sectionId: "FALL_L01",
+        term: "FALL",
+        label: "LEC 01",
+        day: 1,
+        start: 8 * 60 + 30,
+        end: 9 * 60 + 50,
+        location: "Teaching A, Room 101; Bldg B",
+        instructor: "Prof. Zhang",
+        bg: "#2f6f5e",
+        fg: "#ffffff",
+      },
+      {
+        key: "BETA2000:FALL_L02:0",
+        code: "BETA2000",
+        sectionId: "FALL_L02",
+        term: "FALL",
+        label: "LEC 02",
+        day: 3,
+        start: 13 * 60 + 30,
+        end: 14 * 60 + 50,
+        location: "LT-2",
+        instructor: "Dr. Li",
+        bg: "#3b5998",
+        fg: "#ffffff",
+      },
+      // Invalid block (end <= start) should be omitted
+      {
+        key: "BAD:0",
+        code: "ALPHA1000",
+        sectionId: "BAD",
+        label: "LEC 99",
+        day: 2,
+        start: 600,
+        end: 600,
+        location: "",
+        instructor: "",
+        bg: "#000000",
+        fg: "#ffffff",
+      },
+    ];
+
+    const ics = generateIcs(blocks, FIXTURES, {
+      calendarName: "我的秋季课表",
+      semesterStart: new Date(2026, 8, 2), // Wed Sep 2, 2026 -> normalized to Mon Aug 31, 2026
+      weeks: 14,
+      dtStamp: new Date(Date.UTC(2026, 8, 1, 0, 0, 0)),
+    });
+
+    expect(ics).toContain("BEGIN:VCALENDAR\r\n");
+    expect(ics).toContain("END:VCALENDAR\r\n");
+    expect(ics).toContain("BEGIN:VTIMEZONE\r\n");
+    expect(ics).toContain("TZID:Asia/Shanghai\r\n");
+    expect(ics.match(/BEGIN:VEVENT/g)).toHaveLength(2);
+    expect(ics).toContain("DTSTART;TZID=Asia/Shanghai:20260831T083000\r\n");
+    expect(ics).toContain("DTEND;TZID=Asia/Shanghai:20260831T095000\r\n");
+    expect(ics).toContain("RRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=14\r\n");
+    expect(ics).toContain("DTSTART;TZID=Asia/Shanghai:20260902T133000\r\n");
+    expect(ics).toContain("RRULE:FREQ=WEEKLY;BYDAY=WE;COUNT=14\r\n");
+    expect(ics).toContain("LOCATION:Teaching A\\, Room 101\\; Bldg B\r\n");
+    expect(ics).toContain("SUMMARY:ALPHA1000 Fixture Alpha (LEC 01)\r\n");
+  });
+
+  it("folds long UTF-8 CJK lines at 75 octets without splitting multi-byte characters", () => {
+    const longCourse: Course = {
+      ...ALPHA,
+      code: "LONG3001",
+      name: "人工智能与机器学习高级专题研讨课程及实践项目设计导论",
+    };
+    const blocks: Block[] = [
+      {
+        key: "LONG3001:FALL_L01:0",
+        code: "LONG3001",
+        sectionId: "FALL_L01",
+        term: "FALL",
+        label: "LEC 01",
+        day: 2,
+        start: 10 * 60 + 30,
+        end: 11 * 60 + 50,
+        location: "教学楼 A 座 101 室",
+        instructor: "张教授",
+        bg: "#2f6f5e",
+        fg: "#ffffff",
+      },
+    ];
+
+    const ics = generateIcs(blocks, [longCourse], {
+      calendarName: "我的 2026 秋季主力选课方案",
+      semesterStart: new Date(2026, 8, 1),
+      dtStamp: new Date(Date.UTC(2026, 8, 1, 0, 0, 0)),
+    });
+
+    const rawLines = ics.split("\r\n").filter((line) => line.length > 0);
+    const encoder = new TextEncoder();
+    for (const line of rawLines) {
+      expect(encoder.encode(line).length, `Line exceeds 75 octets: ${line}`).toBeLessThanOrEqual(
+        75,
+      );
+      expect(line).not.toContain("\uFFFD");
+    }
+    const unfolded = ics.replace(/\r\n /g, "");
+    expect(unfolded).toContain(
+      "SUMMARY:LONG3001 人工智能与机器学习高级专题研讨课程及实践项目设计导论 (LEC 01)",
+    );
+    expect(unfolded).toContain("学分：3 · 学院：SDS");
+  });
+});
+
+describe("PNG canvas timetable renderer", () => {
+  it("draws course blocks, titles, and conflict badges without errors", () => {
+    const drawnTexts: string[] = [];
+    const mockCtx = {
+      fillStyle: "",
+      strokeStyle: "",
+      lineWidth: 1,
+      font: "",
+      textBaseline: "alphabetic",
+      textAlign: "left",
+      globalAlpha: 1,
+      fillRect: () => undefined,
+      strokeRect: () => undefined,
+      beginPath: () => undefined,
+      moveTo: () => undefined,
+      lineTo: () => undefined,
+      arcTo: () => undefined,
+      closePath: () => undefined,
+      fill: () => undefined,
+      stroke: () => undefined,
+      save: () => undefined,
+      restore: () => undefined,
+      clip: () => undefined,
+      setLineDash: () => undefined,
+      measureText: (text: string) => ({ width: text.length * 7 }),
+      fillText: (text: string) => {
+        drawnTexts.push(text);
+      },
+    } as unknown as CanvasRenderingContext2D;
+
+    const blocks: Block[] = [
+      {
+        key: "ALPHA1000:FALL_L01:0",
+        code: "ALPHA1000",
+        sectionId: "FALL_L01",
+        term: "FALL",
+        label: "LEC 01",
+        day: 1,
+        start: 9 * 60,
+        end: 10 * 60 + 20,
+        location: "LT-1",
+        instructor: "Prof. A",
+        bg: "#2f6f5e",
+        fg: "#ffffff",
+      },
+    ];
+
+    const dims = drawTimetableCanvas(
+      mockCtx,
+      blocks,
+      new Map([["ALPHA1000:FALL_L01:0", { col: 0, cols: 1 }]]),
+      new Set(["ALPHA1000:FALL_L01:0"]),
+      { title: "秋季方案", subtitle: "已选 1 门 · 3 学分", courses: FIXTURES },
+    );
+
+    expect(dims.width).toBe(1280);
+    expect(dims.height).toBeGreaterThanOrEqual(520);
+    expect(drawnTexts).toContain("秋季方案");
+    expect(drawnTexts).toContain("ALPHA1000 LEC 01");
+    expect(drawnTexts).toContain("Fixture Alpha");
+    expect(drawnTexts).toContain("冲突");
   });
 });
