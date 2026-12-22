@@ -12,41 +12,51 @@ import { useEffect, type ReactNode } from "react";
 
 import appCss from "../styles.css?url";
 import { Toaster } from "../components/ui/sonner";
-import { reportLovableError } from "../lib/lovable-error-reporting";
+
+const GOOGLE_FONTS_URL =
+  "https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=IBM+Plex+Sans:wght@400;500;600&family=Noto+Serif+SC:wght@600;700&display=swap";
+const GOOGLE_FONTS_LINK_ID = "google-fonts-stylesheet";
 
 function NotFoundComponent() {
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background px-4">
-      <div className="max-w-md text-center">
-        <h1 className="text-7xl font-bold text-foreground">404</h1>
-        <h2 className="mt-4 text-xl font-semibold text-foreground">页面未找到</h2>
-        <p className="mt-2 text-sm text-muted-foreground">你访问的页面不存在，或已被移动。</p>
+    <main
+      id="main-content"
+      className="flex min-h-screen items-center justify-center bg-background px-4"
+    >
+      <div className="w-full max-w-md rounded-xl border border-border bg-card p-8 text-center shadow-sm">
+        <p className="font-display text-6xl font-bold tracking-tight text-primary tabular-nums">
+          404
+        </p>
+        <h1 className="mt-3 font-display text-xl font-semibold text-foreground">页面未找到</h1>
+        <p className="mt-2 text-sm text-muted-foreground">你访问的页面不存在，或分享链接已失效。</p>
         <div className="mt-6">
           <Link
             to="/"
-            className="inline-flex items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
+            className="inline-flex min-h-9 items-center justify-center rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
           >
-            返回首页
+            返回选课试排器
           </Link>
         </div>
       </div>
-    </div>
+    </main>
   );
 }
 
 function ErrorComponent({ error, reset }: ErrorComponentProps) {
   console.error(error);
   const router = useRouter();
-  useEffect(() => {
-    reportLovableError(error, { boundary: "tanstack_root_error_component" });
-  }, [error]);
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background px-4">
-      <div className="max-w-md text-center">
-        <h1 className="text-xl font-semibold tracking-tight text-foreground">页面加载出错</h1>
+    <main
+      id="main-content"
+      className="flex min-h-screen items-center justify-center bg-background px-4"
+    >
+      <div className="w-full max-w-md rounded-xl border border-border bg-card p-8 text-center shadow-sm">
+        <h1 className="font-display text-xl font-semibold tracking-tight text-foreground">
+          页面加载失败
+        </h1>
         <p className="mt-2 text-sm text-muted-foreground">
-          加载页面时发生异常，你可以重试或返回首页。
+          发生了一些异常，请尝试重新加载或返回课表首页。
         </p>
         <div className="mt-6 flex flex-wrap justify-center gap-2">
           <button
@@ -55,19 +65,19 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
               router.invalidate();
               reset();
             }}
-            className="inline-flex cursor-pointer items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
+            className="inline-flex min-h-9 cursor-pointer items-center justify-center rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
           >
-            重试
+            重新加载
           </button>
           <a
             href="/"
-            className="inline-flex items-center justify-center rounded-md border border-input bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
+            className="inline-flex min-h-9 items-center justify-center rounded-lg border border-input bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
           >
             返回首页
           </a>
         </div>
       </div>
-    </div>
+    </main>
   );
 }
 
@@ -87,12 +97,8 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { name: "twitter:card", content: "summary_large_image" },
     ],
     links: [
-      { rel: "preconnect", href: "https://fonts.googleapis.com" },
-      { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
-      {
-        rel: "stylesheet",
-        href: "https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=IBM+Plex+Sans:wght@400;500;600&family=Noto+Serif+SC:wght@600;700&display=swap",
-      },
+      { rel: "dns-prefetch", href: "https://fonts.googleapis.com" },
+      { rel: "dns-prefetch", href: "https://fonts.gstatic.com" },
       {
         rel: "stylesheet",
         href: appCss,
@@ -122,6 +128,21 @@ function RootShell({ children }: { children: ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+
+  // Load Google Fonts asynchronously after hydration using the media="print" -> "all" swap
+  // so slow or blocked networks (e.g. mainland China cold loads) never stall paints or FCP.
+  useEffect(() => {
+    if (document.getElementById(GOOGLE_FONTS_LINK_ID)) return;
+    const link = document.createElement("link");
+    link.id = GOOGLE_FONTS_LINK_ID;
+    link.rel = "stylesheet";
+    link.media = "print";
+    link.href = GOOGLE_FONTS_URL;
+    link.onload = () => {
+      link.media = "all";
+    };
+    document.head.appendChild(link);
+  }, []);
 
   return (
     <QueryClientProvider client={queryClient}>

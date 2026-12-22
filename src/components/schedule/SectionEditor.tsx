@@ -1,10 +1,11 @@
 import { Plus, RotateCcw, Trash2 } from "lucide-react";
+import { useEffect, useRef } from "react";
 
 import { DAYS, dayLabel, fromInputTime, toInputTime } from "@/lib/schedule/time";
 import type { Meeting } from "@/lib/schedule/types";
 
 const FIELD =
-  "h-8 min-w-0 rounded-md border border-input bg-background px-1.5 text-xs tabular-nums focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring";
+  "h-8 min-w-0 rounded-md border border-input bg-background px-1.5 text-xs tabular-nums focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background";
 const DEFAULT_LENGTH = 50;
 const NEW_MEETING: Meeting = { day: 1, start: 12 * 60, end: 12 * 60 + 50, location: "" };
 
@@ -24,8 +25,32 @@ export function SectionEditor({
   onChange: (meetings: Meeting[]) => void;
   onReset?: () => void;
 }) {
+  const deleteBtnRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const addBtnRef = useRef<HTMLButtonElement>(null);
+  const pendingFocusRef = useRef<number | "ADD" | null>(null);
+
+  useEffect(() => {
+    const target = pendingFocusRef.current;
+    if (target === null) return;
+    pendingFocusRef.current = null;
+    if (target === "ADD") {
+      addBtnRef.current?.focus();
+    } else {
+      deleteBtnRefs.current[target]?.focus();
+    }
+  }, [meetings]);
+
   const update = (index: number, patch: Partial<Meeting>) =>
     onChange(meetings.map((m, i) => (i === index ? { ...m, ...patch } : m)));
+
+  const handleDelete = (index: number) => {
+    if (meetings.length > 1) {
+      pendingFocusRef.current = Math.min(index, meetings.length - 2);
+    } else {
+      pendingFocusRef.current = "ADD";
+    }
+    onChange(meetings.filter((_, i) => i !== index));
+  };
 
   // A slot always keeps start before end: moving one past the other drags the other along.
   const setStart = (index: number, meeting: Meeting, value: string) => {
@@ -52,9 +77,9 @@ export function SectionEditor({
           <button
             type="button"
             onClick={onReset}
-            className="inline-flex cursor-pointer items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+            className="inline-flex min-h-7 cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
           >
-            <RotateCcw className="size-3" />
+            <RotateCcw className="size-3" aria-hidden="true" />
             恢复默认
           </button>
         )}
@@ -91,12 +116,15 @@ export function SectionEditor({
                 className={FIELD}
               />
               <button
+                ref={(node) => {
+                  deleteBtnRefs.current[index] = node;
+                }}
                 type="button"
                 aria-label={`删除 ${name} 时间段 ${index + 1}`}
-                onClick={() => onChange(meetings.filter((_, i) => i !== index))}
-                className="grid size-8 cursor-pointer place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-conflict"
+                onClick={() => handleDelete(index)}
+                className="grid size-8 cursor-pointer place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-conflict focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
               >
-                <Trash2 className="size-3.5" />
+                <Trash2 className="size-3.5" aria-hidden="true" />
               </button>
             </div>
             <input
@@ -113,12 +141,13 @@ export function SectionEditor({
       </ul>
 
       <button
+        ref={addBtnRef}
         type="button"
         onClick={() => onChange([...meetings, NEW_MEETING])}
         disabled={meetings.length >= 12}
-        className="mt-2 inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-primary hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+        className="mt-2 inline-flex min-h-7 cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-primary hover:bg-accent/60 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50"
       >
-        <Plus className="size-3" />
+        <Plus className="size-3" aria-hidden="true" />
         添加时间段
       </button>
     </div>
