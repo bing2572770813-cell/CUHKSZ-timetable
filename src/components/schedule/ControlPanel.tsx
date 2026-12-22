@@ -14,7 +14,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { buildCourseIndex } from "@/lib/schedule/catalog";
+import { buildCourseIndex, buildCourseSearchIndex } from "@/lib/schedule/catalog";
 import {
   buildExclusionIndex,
   evaluateCourseFit,
@@ -25,14 +25,16 @@ import {
   type OccupiedByDay,
 } from "@/lib/schedule/state";
 import { summarizeMeetings } from "@/lib/schedule/time";
-import type {
-  Course,
-  Meeting,
-  Overrides,
-  PlanState,
-  Section,
-  SectionType,
-  Selection,
+import {
+  TIME_SLOT_BIT,
+  type Course,
+  type CourseIndexEntry,
+  type Meeting,
+  type Overrides,
+  type PlanState,
+  type Section,
+  type SectionType,
+  type Selection,
 } from "@/lib/schedule/types";
 import { cn } from "@/lib/utils";
 
@@ -61,11 +63,33 @@ const TIME_SLOT_OPTIONS: readonly {
   hint: string;
   startMin: number;
   endMin: number;
+  bit: number;
 }[] = [
-  { id: "ALL", label: "不限时段", hint: "", startMin: 0, endMin: 24 * 60 },
-  { id: "MORNING", label: "上午", hint: "08:00-12:30", startMin: 8 * 60, endMin: 12 * 60 + 30 },
-  { id: "AFTERNOON", label: "下午", hint: "12:30-18:00", startMin: 12 * 60 + 30, endMin: 18 * 60 },
-  { id: "EVENING", label: "晚间", hint: "18:00后", startMin: 18 * 60, endMin: 24 * 60 },
+  { id: "ALL", label: "不限时段", hint: "", startMin: 0, endMin: 24 * 60, bit: 0 },
+  {
+    id: "MORNING",
+    label: "上午",
+    hint: "08:00-12:30",
+    startMin: 8 * 60,
+    endMin: 12 * 60 + 30,
+    bit: TIME_SLOT_BIT.MORNING,
+  },
+  {
+    id: "AFTERNOON",
+    label: "下午",
+    hint: "12:30-18:00",
+    startMin: 12 * 60 + 30,
+    endMin: 18 * 60,
+    bit: TIME_SLOT_BIT.AFTERNOON,
+  },
+  {
+    id: "EVENING",
+    label: "晚间",
+    hint: "18:00后",
+    startMin: 18 * 60,
+    endMin: 24 * 60,
+    bit: TIME_SLOT_BIT.EVENING,
+  },
 ];
 
 function getEffectiveMeetings(
@@ -119,6 +143,10 @@ export interface ControlPanelProps {
   allCourses: readonly Course[];
   /** Optional pre-indexed map of allCourses by code; built lazily if omitted. */
   courseByCode?: ReadonlyMap<string, Course>;
+  /** Optional precomputed search/section/bitmask index keyed by code; built lazily if omitted. */
+  courseIndexByCode?: ReadonlyMap<string, CourseIndexEntry>;
+  /** Optional precomputed symmetric exclusion index; built lazily if omitted. */
+  exclusionIndex?: ReadonlyMap<string, ReadonlySet<string>>;
   /** Optional pre-computed occupied meetings grouped by day for the active term. */
   occupiedByDay?: OccupiedByDay;
   /** Whether the async course catalog chunk is currently loading. */
@@ -150,6 +178,8 @@ export function ControlPanel({
   courses,
   allCourses,
   courseByCode,
+  courseIndexByCode,
+  exclusionIndex: providedExclusionIndex,
   occupiedByDay,
   catalogLoading = false,
   catalogError = null,
@@ -184,7 +214,14 @@ export function ControlPanel({
     () => courseByCode ?? buildCourseIndex(allCourses),
     [courseByCode, allCourses],
   );
-  const exclusionIndex = useMemo(() => buildExclusionIndex(allCourses), [allCourses]);
+  const searchIndex = useMemo(
+    () => courseIndexByCode ?? buildCourseSearchIndex(allCourses),
+    [courseIndexByCode, allCourses],
+  );
+  const exclusionIndex = useMemo(
+    () => providedExclusionIndex ?? buildExclusionIndex(allCourses),
+    [providedExclusionIndex, allCourses],
+  );
 
   const schools = useMemo(() => Array.from(new Set(courses.map((c) => c.school))), [courses]);
   // 首屏的「从学院开始」快捷入口，按课程数取前四个。
@@ -265,26 +302,52 @@ export function ControlPanel({
   ]);
 
   // 先执行低开销的学院/关键词/星期/时段过滤，未输入任何条件时直接跳过。
+  // 利用预建的 searchIndex（预小写课号/课名 + 星期/时段位掩码）避免逐键字符串分配与冗余遍历。
+  const selectedDayMask = useMemo(() => {
+    let mask = 0;
+    for (const day of selectedDays) {
+      if (day >= 1 && day <= 6) mask |= 1 << day;
+    }
+    return mask;
+  }, [selectedDays]);
+
   const preFiltered = useMemo(() => {
     if (!hasCriteria) return EMPTY_COURSES;
+    const hasDayFilter = selectedDayMask !== 0;
+    const slotBit = activeSlotConfig?.bit ?? 0;
+    const hasSlotFilter = slotBit !== 0;
     return courses.filter((c) => {
       if (school !== ALL && c.school !== school) return false;
-      if (
-        keyword !== "" &&
-        !c.code.toLowerCase().includes(keyword) &&
-        !c.name.toLowerCase().includes(keyword)
-      ) {
-        return false;
+      const entry = searchIndex.get(c.code);
+      if (keyword !== "") {
+        const codeMatch = entry
+          ? entry.codeLower.includes(keyword)
+          : c.code.toLowerCase().includes(keyword);
+        if (!codeMatch) {
+          const nameMatch = entry
+            ? entry.nameLower.includes(keyword)
+            : c.name.toLowerCase().includes(keyword);
+          if (!nameMatch) return false;
+        }
       }
 
-      if (selectedDays.length > 0 || selectedTimeSlot !== "ALL") {
+      if (hasDayFilter || hasSlotFilter) {
+        const hasOverrides = state.overrides[c.code] !== undefined;
+        if (entry && !hasOverrides) {
+          if (hasDayFilter && (entry.dayMask & selectedDayMask) === 0) return false;
+          if (hasSlotFilter && (entry.slotMask & slotBit) === 0) return false;
+          // 仅按星期或仅按时段筛选时，位掩码即为精确结果（O(1)）；同时启用两者时再校验同一时间段同时命中。
+          if (!hasDayFilter || !hasSlotFilter) return true;
+        }
+
         const hasMatchingSection = c.sections.some((sec) => {
           const meetings = getEffectiveMeetings(c.code, sec, state.overrides);
           return meetings.some((m) => {
-            const matchDay = selectedDays.length === 0 || selectedDays.includes(m.day);
+            const matchDay =
+              !hasDayFilter || (m.day >= 1 && m.day <= 6 && (selectedDayMask & (1 << m.day)) !== 0);
             const matchSlot =
+              !hasSlotFilter ||
               !activeSlotConfig ||
-              activeSlotConfig.id === "ALL" ||
               (m.start < activeSlotConfig.endMin && m.end > activeSlotConfig.startMin);
             return matchDay && matchSlot;
           });
@@ -299,9 +362,9 @@ export function ControlPanel({
     courses,
     school,
     keyword,
-    selectedDays,
-    selectedTimeSlot,
+    selectedDayMask,
     activeSlotConfig,
+    searchIndex,
     state.overrides,
   ]);
 
@@ -326,6 +389,7 @@ export function ControlPanel({
           excludedBySelection,
           effectiveOccupiedByDay,
           preferredTerm,
+          searchIndex.get(course.code),
         );
         if (result.status === "fit") {
           map.set(course.code, result);
@@ -347,6 +411,7 @@ export function ControlPanel({
           excludedBySelection,
           effectiveOccupiedByDay,
           preferredTerm,
+          searchIndex.get(course.code),
         ),
       );
     }
@@ -361,6 +426,7 @@ export function ControlPanel({
     excludedBySelection,
     effectiveOccupiedByDay,
     preferredTerm,
+    searchIndex,
   ]);
 
   return (
@@ -694,9 +760,23 @@ export function ControlPanel({
           )}
         </h2>
         {catalogLoading ? (
-          <div className="flex items-center gap-2 rounded-lg border border-dashed border-border bg-card/60 p-4 text-sm text-muted-foreground">
-            <Loader2 className="size-4 animate-spin" />
-            正在加载课程目录…
+          <div
+            role="status"
+            aria-busy="true"
+            aria-label="正在加载课程目录"
+            className="grid gap-3 rounded-lg border border-dashed border-border bg-card/60 p-4 text-sm text-muted-foreground"
+          >
+            <div className="flex items-center gap-2">
+              <Loader2 className="size-4 animate-spin" />
+              <span>正在加载课程目录…</span>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <span className="h-6 w-16 animate-pulse rounded-full bg-muted" />
+              <span className="h-6 w-14 animate-pulse rounded-full bg-muted" />
+              <span className="h-6 w-18 animate-pulse rounded-full bg-muted" />
+              <span className="h-6 w-15 animate-pulse rounded-full bg-muted" />
+            </div>
+            <div className="h-3 w-24 animate-pulse rounded bg-muted/70" />
           </div>
         ) : catalogError ? (
           <div className="rounded-lg border border-dashed border-destructive/40 bg-card/60 p-4 text-sm text-muted-foreground">
@@ -741,9 +821,13 @@ export function ControlPanel({
                 const selected = selectedCodes.has(course.code);
                 const fit = fitMap.get(course.code);
                 const fitStatus = fit?.status ?? "fit";
-                // 摘要显示点「加入」后真正会用的班别；没有可用班别时退回到第一个有时间段的班别。
+                const entry = searchIndex.get(course.code);
+                // 摘要显示点「加入」后真正会用的班别；没有可用班别时退回到预计算的默认大课班别。
                 const lecture =
-                  course.sections.find((s) => s.id === fit?.picks?.LEC) ??
+                  (fit?.picks?.LEC
+                    ? course.sections.find((s) => s.id === fit.picks?.LEC)
+                    : undefined) ??
+                  entry?.defaultLecture ??
                   course.sections.find(
                     (s) => s.type === "LEC" && s.meetings.some((m) => m.start < m.end),
                   ) ??

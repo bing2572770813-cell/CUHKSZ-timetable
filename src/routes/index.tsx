@@ -20,34 +20,59 @@ import {
   blocksForTerm,
   courseHasBlocks,
   EMPTY_STATE,
-  extractOccupiedMeetings,
   fittingPicks,
   groupMeetingsByDay,
   removeCourse,
   resetMeetings,
   resolveBlocks,
-  resolveOccupiedByDayFromSignature,
+  resolveScheduleBlocks,
   scheduleSignature,
   setColors,
   setMeetings,
   setPick,
 } from "@/lib/schedule/state";
-import type { Course, PlanState } from "@/lib/schedule/types";
+import type { Block, Course, CourseIndexEntry, PlanState } from "@/lib/schedule/types";
 import { decodeState, encodeState, type PlanSearch } from "@/lib/schedule/url-state";
 import { cn } from "@/lib/utils";
 
-const DegreeProgressPanel = lazy(() =>
-  import("@/components/DegreeProgressPanel").then((m) => ({ default: m.DegreeProgressPanel })),
-);
+const loadDegreeProgressPanel = () =>
+  import("@/components/DegreeProgressPanel").then((m) => ({ default: m.DegreeProgressPanel }));
+
+const DegreeProgressPanel = lazy(loadDegreeProgressPanel);
 
 const EMPTY_COURSES: readonly Course[] = [];
 const EMPTY_COURSE_MAP: ReadonlyMap<string, Course> = new Map();
+const EMPTY_INDEX_MAP: ReadonlyMap<string, CourseIndexEntry> = new Map();
+const EMPTY_EXCLUSION_INDEX: ReadonlyMap<string, ReadonlySet<string>> = new Map();
 
 function DegreeProgressFallback() {
   return (
-    <div className="flex min-h-[240px] items-center justify-center rounded-xl border border-border bg-card p-6 text-sm text-muted-foreground">
-      <Loader2 className="mr-2 size-4 animate-spin" />
-      正在加载专业修读进度…
+    <div
+      role="status"
+      aria-busy="true"
+      aria-label="正在加载专业修读进度"
+      className="grid gap-4 rounded-xl border border-border bg-card p-5 shadow-sm"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="grid gap-2">
+          <div className="h-5 w-44 animate-pulse rounded bg-muted" />
+          <div className="h-3.5 w-64 animate-pulse rounded bg-muted/70" />
+        </div>
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          <Loader2 className="size-3.5 animate-spin" />
+          正在加载专业修读进度…
+        </div>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="h-10 animate-pulse rounded-lg bg-muted/70" />
+        <div className="h-10 animate-pulse rounded-lg bg-muted/70" />
+      </div>
+      <div className="h-3 w-full animate-pulse rounded-full bg-muted/80" />
+      <div className="grid gap-2.5">
+        <div className="h-16 animate-pulse rounded-lg border border-border/60 bg-muted/40" />
+        <div className="h-16 animate-pulse rounded-lg border border-border/60 bg-muted/40" />
+        <div className="h-16 animate-pulse rounded-lg border border-border/60 bg-muted/40" />
+      </div>
     </div>
   );
 }
@@ -134,7 +159,13 @@ function Index() {
 
   const allCourses = catalog?.courses ?? EMPTY_COURSES;
   const courseByCode = catalog?.byCode ?? EMPTY_COURSE_MAP;
+  const courseIndexByCode = catalog?.indexByCode ?? EMPTY_INDEX_MAP;
+  const exclusionIndex = catalog?.exclusionIndex ?? EMPTY_EXCLUSION_INDEX;
   const catalogLoading = catalog === null && catalogError === null;
+
+  const prefetchDegreeProgress = useCallback(() => {
+    void loadDegreeProgressPanel();
+  }, []);
 
   // 【2 的位置】从 state.selections 提取当前已选课程代码，传给修读进度组件做“本学期拟选”双色预览
   const selectedCodesKey = state.selections.map((s) => s.code).join("\0");
@@ -144,6 +175,7 @@ function Index() {
   );
 
   const visibleCourses = useMemo(() => {
+    if (selectedTerm === "ALL" && selectedLevel === "ALL") return allCourses;
     return allCourses.filter((course) => {
       const terms = (course as { terms?: string[] }).terms;
       const matchesTerm =
@@ -168,12 +200,27 @@ function Index() {
     return () => window.clearTimeout(timer);
   }, [encoded, hydratedFromSearch, navigate]);
 
-  // 学期筛选现在也作用于周历：选「秋季」时只画秋季班别，冲突也只在这批块之间计算。
-  const allBlocks = useMemo(() => resolveBlocks(state, courseByCode), [state, courseByCode]);
-  const blocks = useMemo(() => blocksForTerm(allBlocks, selectedTerm), [allBlocks, selectedTerm]);
+  // 仅依赖选课、班别签名与时间覆盖解析课表几何结构：
+  // 修改颜色（setColors）只走 O(blocks) 的颜色映射，完全跳过冲突扫描、布局与占用区间重建。
+  const scheduleKey = scheduleSignature(state.selections);
+  const scheduleBlocks = useMemo(
+    () => resolveScheduleBlocks(scheduleKey, state.overrides, courseByCode, selectedTerm),
+    [scheduleKey, state.overrides, courseByCode, selectedTerm],
+  );
+  const blocks = useMemo<Block[]>(() => {
+    if (scheduleBlocks.length === 0) return scheduleBlocks;
+    const colorsByCode = new Map(state.selections.map((sel) => [sel.code, sel]));
+    return scheduleBlocks.map((block) => {
+      const sel = colorsByCode.get(block.code);
+      if (!sel) return block;
+      return { ...block, bg: sel.bg, fg: sel.fg };
+    });
+  }, [scheduleBlocks, state.selections]);
+
   const termLabel = selectedTerm === "ALL" ? undefined : selectedTerm === "FALL" ? "秋季" : "春季";
-  const conflicts = useMemo(() => findConflicts(blocks), [blocks]);
-  const slots = useMemo(() => layoutBlocks(blocks), [blocks]);
+  const conflicts = useMemo(() => findConflicts(scheduleBlocks), [scheduleBlocks]);
+  const slots = useMemo(() => layoutBlocks(scheduleBlocks), [scheduleBlocks]);
+  const occupiedByDay = useMemo(() => groupMeetingsByDay(scheduleBlocks), [scheduleBlocks]);
   const exclusions = useMemo(
     () => findExclusions(plannedCourseCodes, courseByCode),
     [plannedCourseCodes, courseByCode],
@@ -191,14 +238,6 @@ function Index() {
     [exclusions],
   );
 
-  // 仅依赖选课与班别签名及时间覆盖，修改颜色不会重建占用时间索引。
-  const scheduleKey = scheduleSignature(state.selections);
-  const occupiedByDay = useMemo(
-    () =>
-      resolveOccupiedByDayFromSignature(scheduleKey, state.overrides, courseByCode, selectedTerm),
-    [scheduleKey, state.overrides, courseByCode, selectedTerm],
-  );
-
   const credits = useMemo(
     () => plannedCourseCodes.reduce((sum, code) => sum + (courseByCode.get(code)?.credits ?? 0), 0),
     [plannedCourseCodes, courseByCode],
@@ -212,11 +251,15 @@ function Index() {
     const occupied =
       prev === state
         ? occupiedByDay
-        : groupMeetingsByDay(
-            extractOccupiedMeetings(blocksForTerm(resolveBlocks(prev, courseByCode), selectedTerm)),
-          );
+        : groupMeetingsByDay(blocksForTerm(resolveBlocks(prev, courseByCode), selectedTerm));
     const preferredTerm = selectedTerm === "ALL" ? undefined : selectedTerm;
-    const picks = fittingPicks(prev.overrides, course, occupied, preferredTerm);
+    const picks = fittingPicks(
+      prev.overrides,
+      course,
+      occupied,
+      preferredTerm,
+      courseIndexByCode.get(code),
+    );
     return picks ? addCourse(prev, course, picks) : addCourse(prev, course);
   };
 
@@ -230,7 +273,7 @@ function Index() {
     setState((prev) => (prev === state ? preview : addByCode(prev, code)));
     if (preview === state) return;
     // 目录里有大量没有上课时间的班别：加进去课表是空的，必须当场说清楚。
-    if (!courseHasBlocks(preview, course)) {
+    if (!courseHasBlocks(preview, course, courseIndexByCode.get(code))) {
       toast(`${code} 没有可用的上课时间`, {
         description: "课表上不会显示它；可在卡片里的「编辑时间段」补上。",
       });
@@ -325,6 +368,8 @@ function Index() {
               type="button"
               size="sm"
               variant={mainView === "progress" ? "default" : "outline"}
+              onMouseEnter={prefetchDegreeProgress}
+              onFocus={prefetchDegreeProgress}
               onClick={() => setMainView("progress")}
               className="gap-1.5"
             >
@@ -335,6 +380,8 @@ function Index() {
               type="button"
               size="sm"
               variant={mainView === "split" ? "default" : "outline"}
+              onMouseEnter={prefetchDegreeProgress}
+              onFocus={prefetchDegreeProgress}
               onClick={() => setMainView("split")}
               className="hidden gap-1.5 lg:inline-flex"
             >
@@ -397,6 +444,8 @@ function Index() {
                 courses={visibleCourses}
                 allCourses={allCourses}
                 courseByCode={courseByCode}
+                courseIndexByCode={courseIndexByCode}
+                exclusionIndex={exclusionIndex}
                 occupiedByDay={occupiedByDay}
                 catalogLoading={catalogLoading}
                 catalogError={catalogError}

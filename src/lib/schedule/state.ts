@@ -1,4 +1,3 @@
-import { overlaps } from "./conflicts";
 import { PRESETS, presetAt } from "./palette";
 import {
   CUSTOM_SECTION_ID,
@@ -6,6 +5,7 @@ import {
   SECTION_TYPES,
   type Block,
   type Course,
+  type CourseIndexEntry,
   type CourseLookup,
   type Meeting,
   type Overrides,
@@ -15,13 +15,19 @@ import {
   type Selection,
   type Term,
   type TermFilter,
+  type TimeInterval,
 } from "./types";
 
 export const EMPTY_STATE: PlanState = { selections: [], overrides: {} };
 
-/** Pre-bucketed occupied meetings indexed by day (1..6) for fast overlap checks. */
+/**
+ * Pre-indexed occupied intervals grouped by day (1..6).
+ * Each day's intervals are sorted and merged into disjoint half-open [start, end) spans,
+ * and `dayMask` records which days have any busy spans for O(1) miss bailouts.
+ */
 export interface OccupiedByDay {
-  readonly byDay: readonly (readonly Meeting[])[];
+  readonly byDay: readonly (readonly TimeInterval[])[];
+  readonly dayMask: number;
 }
 
 /** Why a course can or cannot join the current timetable; drives both the badge and the filter. */
@@ -85,15 +91,69 @@ export function extractOccupiedMeetings(blocks: readonly Block[]): Meeting[] {
   }));
 }
 
-/** Groups meetings into day buckets (indices 1..6) to avoid checking unrelated days. */
-export function groupMeetingsByDay(meetings: readonly Meeting[]): OccupiedByDay {
-  const byDay: Meeting[][] = [[], [], [], [], [], [], []];
+/**
+ * Groups meetings into day buckets (indices 1..6), sorting and merging overlapping or adjacent
+ * intervals so subsequent overlap queries run in O(1) on empty days and O(log k) on busy days.
+ */
+export function groupMeetingsByDay(
+  meetings: readonly (Pick<Meeting, "day" | "start" | "end"> & { location?: string })[],
+): OccupiedByDay {
+  const rawByDay: { start: number; end: number }[][] = [[], [], [], [], [], [], []];
   for (const meeting of meetings) {
-    if (meeting.day >= 1 && meeting.day <= 6) {
-      byDay[meeting.day]!.push(meeting);
+    if (meeting.day >= 1 && meeting.day <= 6 && meeting.start < meeting.end) {
+      rawByDay[meeting.day]!.push({ start: meeting.start, end: meeting.end });
     }
   }
-  return { byDay };
+
+  let dayMask = 0;
+  const byDay: TimeInterval[][] = [[], [], [], [], [], [], []];
+  for (let day = 1; day <= 6; day += 1) {
+    const raw = rawByDay[day]!;
+    if (raw.length === 0) continue;
+    dayMask |= 1 << day;
+    raw.sort((a, b) => a.start - b.start || a.end - b.end);
+    const merged: { start: number; end: number }[] = [raw[0]!];
+    for (let i = 1; i < raw.length; i += 1) {
+      const current = raw[i]!;
+      const last = merged[merged.length - 1]!;
+      if (current.start <= last.end) {
+        if (current.end > last.end) last.end = current.end;
+      } else {
+        merged.push(current);
+      }
+    }
+    byDay[day] = merged;
+  }
+  return { byDay, dayMask };
+}
+
+/**
+ * Checks whether [start, end) on `day` overlaps any merged occupied interval.
+ * Uses an O(1) dayMask bailout and binary search over the day's disjoint sorted intervals.
+ */
+export function hasIntervalOverlap(
+  occupied: OccupiedByDay,
+  day: number,
+  start: number,
+  end: number,
+): boolean {
+  if (day < 1 || day > 6 || start >= end) return false;
+  if ((occupied.dayMask & (1 << day)) === 0) return false;
+  const intervals = occupied.byDay[day]!;
+  let lo = 0;
+  let hi = intervals.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    const interval = intervals[mid]!;
+    if (end <= interval.start) {
+      hi = mid - 1;
+    } else if (start >= interval.end) {
+      lo = mid + 1;
+    } else {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -107,16 +167,17 @@ export function scheduleSignature(selections: readonly Selection[]): string {
 }
 
 /**
- * Resolves occupied meetings grouped by day directly from a `scheduleSignature` and `overrides`.
- * Because the signature omits colors, memoizing on it ensures color edits never re-resolve blocks.
+ * Resolves color-independent calendar blocks directly from a `scheduleSignature` and `overrides`.
+ * Keying conflicts, layout slots, and occupied intervals off this result ensures color edits
+ * (`setColors`) skip block resolution, conflict detection, and layout recomputation completely.
  */
-export function resolveOccupiedByDayFromSignature(
+export function resolveScheduleBlocks(
   signature: string,
   overrides: Overrides,
   courses: CourseLookup,
-  term: TermFilter,
-): OccupiedByDay {
-  if (!signature) return groupMeetingsByDay([]);
+  term: TermFilter = "ALL",
+): Block[] {
+  if (!signature) return [];
   const selections: Selection[] = signature.split("|").map((entry) => {
     const colon = entry.indexOf(":");
     const code = colon === -1 ? entry : entry.slice(0, colon);
@@ -128,13 +189,31 @@ export function resolveOccupiedByDayFromSignature(
     });
     return { code, picks, bg: "", fg: "" };
   });
-  const blocks = blocksForTerm(resolveBlocks({ selections, overrides }, courses), term);
-  return groupMeetingsByDay(extractOccupiedMeetings(blocks));
+  return blocksForTerm(resolveBlocks({ selections, overrides }, courses), term);
+}
+
+/**
+ * Resolves occupied meetings grouped by day directly from a `scheduleSignature` and `overrides`.
+ * Because the signature omits colors, memoizing on it ensures color edits never re-resolve blocks.
+ */
+export function resolveOccupiedByDayFromSignature(
+  signature: string,
+  overrides: Overrides,
+  courses: CourseLookup,
+  term: TermFilter,
+): OccupiedByDay {
+  if (!signature) return groupMeetingsByDay([]);
+  return groupMeetingsByDay(resolveScheduleBlocks(signature, overrides, courses, term));
 }
 
 /** Without a single section that has real times there is nothing to check against the timetable. */
-export function hasUsableTime(course: Course, overrides?: Overrides): boolean {
+export function hasUsableTime(
+  course: Course,
+  overrides?: Overrides,
+  indexEntry?: CourseIndexEntry,
+): boolean {
   const courseOverrides = overrides?.[course.code];
+  if (!courseOverrides && indexEntry) return indexEntry.hasDefaultUsableTime;
   return course.sections.some((section) => {
     const meetings = courseOverrides?.[section.id] ?? section.meetings;
     return meetings.some((meeting) => meeting.start < meeting.end);
@@ -165,40 +244,46 @@ export function fittingPicks(
   course: Course,
   occupied: readonly Meeting[] | OccupiedByDay,
   preferredTerm?: Term,
+  indexEntry?: CourseIndexEntry,
 ): Partial<Record<SectionType, string>> | null {
   const overrides: Overrides = isPlanState(stateOrOverrides)
     ? stateOrOverrides.overrides
     : stateOrOverrides;
   const courseOverrides = overrides[course.code];
 
-  const groups: Section[][] = [];
+  const groups: (readonly Section[])[] = [];
   for (const type of SECTION_TYPES) {
-    const sections = course.sections.filter((section) => section.type === type);
-    if (sections.length === 0) continue;
-    if (preferredTerm && sections.length >= 2) {
-      sections.sort((a, b) => Number(b.term === preferredTerm) - Number(a.term === preferredTerm));
+    const baseSections = indexEntry
+      ? indexEntry.sectionsByType[type]
+      : course.sections.filter((section) => section.type === type);
+    if (baseSections.length === 0) continue;
+    if (preferredTerm && baseSections.length >= 2) {
+      const sorted = [...baseSections].sort(
+        (a, b) => Number(b.term === preferredTerm) - Number(a.term === preferredTerm),
+      );
+      groups.push(sorted);
+    } else {
+      groups.push(baseSections);
     }
-    groups.push(sections);
   }
   if (groups.length === 0) return null;
 
-  const occupiedByDay = Array.isArray(occupied)
-    ? groupMeetingsByDay(occupied).byDay
-    : (occupied as OccupiedByDay).byDay;
+  const occupiedIndex: OccupiedByDay = Array.isArray(occupied)
+    ? groupMeetingsByDay(occupied)
+    : (occupied as OccupiedByDay);
 
   const chosen: Section[] = [];
   const chosenMeetings: Meeting[] = [];
 
   const fits = (meetings: readonly Meeting[]) => {
     for (const meeting of meetings) {
-      const dayBucket = occupiedByDay[meeting.day];
-      if (dayBucket) {
-        for (const other of dayBucket) {
-          if (overlaps(meeting, other)) return false;
-        }
+      if (hasIntervalOverlap(occupiedIndex, meeting.day, meeting.start, meeting.end)) {
+        return false;
       }
       for (const other of chosenMeetings) {
-        if (overlaps(meeting, other)) return false;
+        if (meeting.day === other.day && meeting.start < other.end && other.start < meeting.end) {
+          return false;
+        }
       }
     }
     return true;
@@ -208,8 +293,16 @@ export function fittingPicks(
     if (index === groups.length) return true;
     for (const section of groups[index] ?? []) {
       const rawMeetings = courseOverrides?.[section.id] ?? section.meetings;
-      const meetings = rawMeetings.filter((meeting) => meeting.start < meeting.end);
-      if (meetings.length === 0 || !fits(meetings)) continue;
+      let usableCount = 0;
+      for (const m of rawMeetings) {
+        if (m.start < m.end) usableCount += 1;
+      }
+      if (usableCount === 0) continue;
+      const meetings =
+        usableCount === rawMeetings.length
+          ? rawMeetings
+          : rawMeetings.filter((meeting) => meeting.start < meeting.end);
+      if (!fits(meetings)) continue;
       chosen.push(section);
       const prevLen = chosenMeetings.length;
       for (const meeting of meetings) chosenMeetings.push(meeting);
@@ -234,6 +327,7 @@ export function evaluateCourseFit(
   excludedCodes: ReadonlySet<string>,
   occupied: readonly Meeting[] | OccupiedByDay,
   preferredTerm?: Term,
+  indexEntry?: CourseIndexEntry,
 ): CourseFitResult {
   if (selectedCodes.has(course.code)) {
     return { status: "selected", picks: null };
@@ -241,21 +335,27 @@ export function evaluateCourseFit(
   if (excludedCodes.has(course.code)) {
     return { status: "excluded", picks: null };
   }
-  if (!hasUsableTime(course, overrides)) {
+  if (!hasUsableTime(course, overrides, indexEntry)) {
     return { status: "no-time", picks: null };
   }
-  const picks = fittingPicks(overrides, course, occupied, preferredTerm);
+  const picks = fittingPicks(overrides, course, occupied, preferredTerm, indexEntry);
   return { status: picks ? "fit" : "clash", picks };
 }
 
 /** Checks whether a single selected course produces at least one drawable block. */
-export function courseHasBlocks(state: PlanState, course: Course): boolean {
+export function courseHasBlocks(
+  state: PlanState,
+  course: Course,
+  indexEntry?: CourseIndexEntry,
+): boolean {
   const selection = state.selections.find((s) => s.code === course.code);
   if (!selection) return false;
   const isDrawable = (meeting: Meeting) =>
     meeting.end > meeting.start && meeting.day >= 1 && meeting.day <= 6;
   for (const type of SECTION_TYPES) {
-    const ofType = course.sections.filter((s) => s.type === type);
+    const ofType = indexEntry
+      ? indexEntry.sectionsByType[type]
+      : course.sections.filter((s) => s.type === type);
     const section = ofType.find((s) => s.id === selection.picks[type]) ?? ofType[0];
     if (!section) continue;
     const meetings = state.overrides[course.code]?.[section.id] ?? section.meetings;

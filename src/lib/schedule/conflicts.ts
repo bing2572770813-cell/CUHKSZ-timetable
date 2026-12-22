@@ -19,20 +19,33 @@ export interface Conflict {
   end: number;
 }
 
-export function findConflicts(blocks: Block[]): Conflict[] {
-  const conflicts: Conflict[] = [];
-  blocks.forEach((a, i) => {
-    for (const b of blocks.slice(i + 1)) {
-      if (!overlaps(a, b)) continue;
-      conflicts.push({
-        a,
-        b,
-        day: a.day,
-        start: Math.max(a.start, b.start),
-        end: Math.min(a.end, b.end),
-      });
+export function findConflicts(blocks: readonly Block[]): Conflict[] {
+  const byDay: Block[][] = [[], [], [], [], [], [], []];
+  for (const block of blocks) {
+    if (block.day >= 1 && block.day <= 6) {
+      byDay[block.day]!.push(block);
     }
-  });
+  }
+  const conflicts: Conflict[] = [];
+  for (let day = 1; day <= 6; day += 1) {
+    const dayBlocks = byDay[day]!;
+    if (dayBlocks.length < 2) continue;
+    dayBlocks.sort((a, b) => a.start - b.start || a.end - b.end);
+    for (let i = 0; i < dayBlocks.length; i += 1) {
+      const a = dayBlocks[i]!;
+      for (let j = i + 1; j < dayBlocks.length; j += 1) {
+        const b = dayBlocks[j]!;
+        if (b.start >= a.end) break;
+        conflicts.push({
+          a,
+          b,
+          day,
+          start: b.start,
+          end: Math.min(a.end, b.end),
+        });
+      }
+    }
+  }
   return conflicts.sort((x, y) => x.day - y.day || x.start - y.start);
 }
 

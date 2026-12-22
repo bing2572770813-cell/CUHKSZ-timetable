@@ -128,13 +128,18 @@ function RootShell({ children }: { children: ReactNode }) {
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
 
-  // Load Google Fonts asynchronously after hydration so slow/blocked networks never stall FCP.
+  // Load Google Fonts asynchronously after hydration using the media="print" -> "all" swap
+  // so slow or blocked networks (e.g. mainland China cold loads) never stall paints or FCP.
   useEffect(() => {
     if (document.getElementById(GOOGLE_FONTS_LINK_ID)) return;
     const link = document.createElement("link");
     link.id = GOOGLE_FONTS_LINK_ID;
     link.rel = "stylesheet";
+    link.media = "print";
     link.href = GOOGLE_FONTS_URL;
+    link.onload = () => {
+      link.media = "all";
+    };
     document.head.appendChild(link);
   }, []);
 

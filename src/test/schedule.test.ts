@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  buildCourseCatalog,
   buildCourseIndex,
+  buildCourseSearchIndex,
   getLoadedCourseCatalog,
   loadCourseCatalog,
   resetCourseCatalogCache,
@@ -19,8 +21,10 @@ import {
   fittingPicks,
   getExcludedCodes,
   groupMeetingsByDay,
+  hasIntervalOverlap,
   resolveBlocks,
   resolveOccupiedByDayFromSignature,
+  resolveScheduleBlocks,
   scheduleSignature,
   setColors,
   setMeetings,
@@ -28,6 +32,7 @@ import {
 } from "@/lib/schedule/state";
 import {
   CUSTOM_SECTION_ID,
+  TIME_SLOT_BIT,
   type Block,
   type Course,
   type PlanState,
@@ -409,7 +414,90 @@ describe("optimized fit checking & color-change invariance", () => {
       code: "EMPTY1000",
       sections: [{ ...section("FALL_L01", "LEC", 1), meetings: [] }],
     };
-    expect(courseHasBlocks(addCourse(EMPTY_STATE, ALPHA), ALPHA)).toBe(true);
-    expect(courseHasBlocks(addCourse(EMPTY_STATE, noTime), noTime)).toBe(false);
+    const searchIndex = buildCourseSearchIndex([ALPHA, noTime]);
+    expect(
+      courseHasBlocks(addCourse(EMPTY_STATE, ALPHA), ALPHA, searchIndex.get("ALPHA1000")),
+    ).toBe(true);
+    expect(
+      courseHasBlocks(addCourse(EMPTY_STATE, noTime), noTime, searchIndex.get("EMPTY1000")),
+    ).toBe(false);
+  });
+
+  it("merges overlapping and adjacent intervals and answers overlap queries via binary search", () => {
+    const occupied = groupMeetingsByDay([
+      { day: 1, start: 600, end: 680 },
+      { day: 1, start: 680, end: 740 }, // adjacent -> merges into [600, 740)
+      { day: 1, start: 540, end: 620 }, // overlaps -> merges into [540, 740)
+      { day: 1, start: 900, end: 980 }, // separate interval
+      { day: 3, start: 500, end: 560 },
+    ]);
+
+    expect(occupied.byDay[1]).toEqual([
+      { start: 540, end: 740 },
+      { start: 900, end: 980 },
+    ]);
+    expect(occupied.byDay[3]).toEqual([{ start: 500, end: 560 }]);
+    expect((occupied.dayMask & (1 << 1)) !== 0).toBe(true);
+    expect((occupied.dayMask & (1 << 2)) !== 0).toBe(false);
+
+    // Touching boundaries do not overlap.
+    expect(hasIntervalOverlap(occupied, 1, 480, 540)).toBe(false);
+    expect(hasIntervalOverlap(occupied, 1, 740, 900)).toBe(false);
+    expect(hasIntervalOverlap(occupied, 1, 980, 1040)).toBe(false);
+    // Unoccupied day bails out in O(1).
+    expect(hasIntervalOverlap(occupied, 2, 540, 740)).toBe(false);
+    // Interior and partial overlaps are detected.
+    expect(hasIntervalOverlap(occupied, 1, 500, 541)).toBe(true);
+    expect(hasIntervalOverlap(occupied, 1, 739, 760)).toBe(true);
+    expect(hasIntervalOverlap(occupied, 1, 920, 950)).toBe(true);
+    expect(hasIntervalOverlap(occupied, 3, 520, 580)).toBe(true);
+  });
+
+  it("pre-indexes search strings, section groups, bitmasks, and exclusions in buildCourseCatalog", () => {
+    const catalog = buildCourseCatalog([{ ...ALPHA, exclusions: ["BETA2000"] }, BETA]);
+    const alphaEntry = catalog.indexByCode.get("ALPHA1000");
+    expect(alphaEntry).toBeDefined();
+    expect(alphaEntry?.codeLower).toBe("alpha1000");
+    expect(alphaEntry?.nameLower).toBe("fixture alpha");
+    expect(alphaEntry?.sectionsByType.LEC).toHaveLength(2);
+    expect(alphaEntry?.sectionsByType.TUT).toHaveLength(1);
+    expect(alphaEntry?.hasDefaultUsableTime).toBe(true);
+    expect(alphaEntry?.defaultLecture?.id).toBe("FALL_L01");
+    expect((alphaEntry!.dayMask & (1 << 1)) !== 0).toBe(true);
+    expect((alphaEntry!.dayMask & (1 << 2)) !== 0).toBe(true);
+    expect((alphaEntry!.dayMask & (1 << 3)) !== 0).toBe(false);
+    expect((alphaEntry!.slotMask & TIME_SLOT_BIT.MORNING) !== 0).toBe(true);
+    expect((alphaEntry!.slotMask & TIME_SLOT_BIT.AFTERNOON) !== 0).toBe(true);
+    expect(catalog.exclusionIndex.get("BETA2000")?.has("ALPHA1000")).toBe(true);
+  });
+
+  it("resolves color-independent schedule geometry and detects multi-way sweep-line conflicts", () => {
+    const base = addCourse(addCourse(EMPTY_STATE, ALPHA), BETA);
+    const recolored = setColors(base, "ALPHA1000", { bg: "#abcdef", fg: "#111111" });
+    const byCode = buildCourseIndex(FIXTURES);
+
+    const geomA = resolveScheduleBlocks(
+      scheduleSignature(base.selections),
+      base.overrides,
+      byCode,
+      "ALL",
+    );
+    const geomB = resolveScheduleBlocks(
+      scheduleSignature(recolored.selections),
+      recolored.overrides,
+      byCode,
+      "ALL",
+    );
+    expect(geomB).toEqual(geomA);
+    expect(geomA.every((b) => b.bg === "" && b.fg === "")).toBe(true);
+
+    const threeWay = findConflicts([
+      block("C", 1, 650, 720),
+      block("A", 1, 630, 710),
+      block("B", 1, 640, 700),
+      block("TOUCH", 1, 720, 780),
+    ]);
+    expect(threeWay).toHaveLength(3);
+    expect(threeWay.map((c) => `${c.a.code}-${c.b.code}`)).toEqual(["A-B", "A-C", "B-C"]);
   });
 });
