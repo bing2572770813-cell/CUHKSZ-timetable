@@ -87,7 +87,7 @@ export function SelectedCourseCard({
               </span>
             )}
             {hasExclusion && (
-              <span className="rounded bg-caution px-1.5 py-0.5 text-[10px] font-semibold text-caution-foreground">
+              <span className="rounded bg-caution px-1.5 py-0.5 text-[10px] font-semibold text-background">
                 互斥
               </span>
             )}
@@ -101,16 +101,18 @@ export function SelectedCourseCard({
           type="button"
           aria-label={`移除 ${course.code}`}
           onClick={onRemove}
-          className="grid size-7 cursor-pointer place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+          className="grid size-8 cursor-pointer place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
         >
-          <X className="size-4" />
+          <X className="size-4" aria-hidden="true" />
         </button>
       </div>
 
       <div className="mt-2.5 grid gap-1.5">
         {picked.map(({ type, ofType, current }) => (
           <label key={type} className="grid grid-cols-[2.25rem_minmax(0,1fr)] items-center gap-2">
-            <span className="text-xs font-semibold text-muted-foreground">{type}</span>
+            <span lang="en" className="text-xs font-semibold text-muted-foreground">
+              {type}
+            </span>
             <select
               aria-label={`${course.code} ${type} 班别`}
               value={current.id}
@@ -166,7 +168,7 @@ export function SelectedCourseCard({
           onClick={() => setShowColors((open) => !open)}
           className="inline-flex min-h-7 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-primary hover:bg-accent/60 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
         >
-          <Palette className="size-3.5" />
+          <Palette className="size-3.5" aria-hidden="true" />
           {showColors ? "收起配色" : "配色"}
           <span
             aria-hidden
@@ -180,7 +182,7 @@ export function SelectedCourseCard({
           onClick={() => setEditing((open) => !open)}
           className="inline-flex min-h-7 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-primary hover:bg-accent/60 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
         >
-          <CalendarClock className="size-3.5" />
+          <CalendarClock className="size-3.5" aria-hidden="true" />
           {editing ? "收起时间段编辑" : "编辑时间段"}
         </button>
       </div>

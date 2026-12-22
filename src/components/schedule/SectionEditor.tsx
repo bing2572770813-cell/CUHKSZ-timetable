@@ -79,7 +79,7 @@ export function SectionEditor({
             onClick={onReset}
             className="inline-flex min-h-7 cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
           >
-            <RotateCcw className="size-3" />
+            <RotateCcw className="size-3" aria-hidden="true" />
             恢复默认
           </button>
         )}
@@ -124,7 +124,7 @@ export function SectionEditor({
                 onClick={() => handleDelete(index)}
                 className="grid size-8 cursor-pointer place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-conflict focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
               >
-                <Trash2 className="size-3.5" />
+                <Trash2 className="size-3.5" aria-hidden="true" />
               </button>
             </div>
             <input
@@ -147,7 +147,7 @@ export function SectionEditor({
         disabled={meetings.length >= 12}
         className="mt-2 inline-flex min-h-7 cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-primary hover:bg-accent/60 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50"
       >
-        <Plus className="size-3" />
+        <Plus className="size-3" aria-hidden="true" />
         添加时间段
       </button>
     </div>

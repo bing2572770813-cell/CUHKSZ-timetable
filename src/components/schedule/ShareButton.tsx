@@ -45,7 +45,7 @@ export function ShareButton({ search }: { search: PlanSearch }) {
   return (
     <>
       <Button onClick={() => void copy()} size="sm">
-        {status === "copied" ? <Check /> : <Link2 />}
+        {status === "copied" ? <Check aria-hidden="true" /> : <Link2 aria-hidden="true" />}
         {status === "copied"
           ? "已复制"
           : status === "failed"

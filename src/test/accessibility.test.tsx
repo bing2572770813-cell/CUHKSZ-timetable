@@ -40,9 +40,12 @@ describe("Skip link, landmarks, lang tags, and error views", () => {
     expect(main.id).toBe("main-content");
     expect(main.getAttribute("tabindex")).toBe("-1");
 
-    const englishFooter = container.querySelector('footer [lang="en"]');
-    expect(englishFooter).not.toBeNull();
-    expect(englishFooter?.textContent).toContain("2026 AI Vibe Coding Competition");
+    const englishFooterNodes = Array.from(container.querySelectorAll('footer [lang="en"]'));
+    expect(englishFooterNodes.length).toBeGreaterThanOrEqual(2);
+    expect(
+      englishFooterNodes.some((el) => el.textContent?.includes("2026 AI Vibe Coding Competition")),
+    ).toBe(true);
+    expect(englishFooterNodes.some((el) => el.textContent === "AI Vibe Coding")).toBe(true);
   });
 
   it("renders a <main> landmark with lang='en' in the 404 not-found view", async () => {
@@ -306,6 +309,66 @@ describe("Non-color conflict indicator on WeekCalendar", () => {
     const badge = within(conflicting).getByTestId("conflict-badge");
     expect(badge.textContent).toContain("冲突");
     expect(badge.querySelector("svg")).not.toBeNull();
+    expect(badge.className).toContain("ring-1");
     expect(within(nonConflicting).queryByTestId("conflict-badge")).toBeNull();
+  });
+});
+
+describe("Navigation landmarks, heading sequence, progressbars, and target/focus polish", () => {
+  function assertNoSkippedHeadingLevels(container: HTMLElement) {
+    const headings = Array.from(container.querySelectorAll("h1, h2, h3, h4, h5, h6"));
+    expect(headings.length).toBeGreaterThan(0);
+    let prevLevel = 0;
+    for (const heading of headings) {
+      const level = Number(heading.tagName[1]);
+      if (prevLevel > 0) {
+        expect(level).toBeLessThanOrEqual(prevLevel + 1);
+      } else {
+        expect(level).toBe(1);
+      }
+      prevLevel = level;
+    }
+  }
+
+  it("exposes a main-view <nav> landmark with aria-pressed and zero skipped heading levels across all views", async () => {
+    const { container } = await renderAppAt("/");
+    const nav = screen.getByRole("navigation", { name: "主视图切换" });
+    const scheduleBtn = within(nav).getByRole("button", { name: "排课表" });
+    const progressBtn = within(nav).getByRole("button", { name: "专业修读进度" });
+    const splitBtn = within(nav).getByRole("button", { name: "课表 + 进度对照" });
+
+    expect(scheduleBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(progressBtn.getAttribute("aria-pressed")).toBe("false");
+    assertNoSkippedHeadingLevels(container);
+
+    fireEvent.click(progressBtn);
+    expect(progressBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(scheduleBtn.getAttribute("aria-pressed")).toBe("false");
+    assertNoSkippedHeadingLevels(container);
+
+    fireEvent.click(splitBtn);
+    expect(splitBtn.getAttribute("aria-pressed")).toBe("true");
+    assertNoSkippedHeadingLevels(container);
+  });
+
+  it("exposes accessible role='progressbar' semantics and >=3:1 interactive button borders in DegreeProgressPanel", () => {
+    render(<DegreeProgressPanel plannedCourseCodes={["CSC3050"]} />);
+    const progressbars = screen.getAllByRole("progressbar");
+    expect(progressbars.length).toBeGreaterThanOrEqual(2);
+    for (const bar of progressbars) {
+      expect(bar.getAttribute("aria-valuemin")).toBe("0");
+      expect(Number(bar.getAttribute("aria-valuemax"))).toBeGreaterThan(0);
+      expect(bar.getAttribute("aria-valuenow")).not.toBeNull();
+      expect(bar.getAttribute("aria-valuetext")).toContain("已修");
+    }
+
+    const toggleButtons = screen
+      .getAllByRole("button")
+      .filter((btn) => btn.hasAttribute("aria-pressed"));
+    expect(toggleButtons.length).toBeGreaterThan(0);
+    for (const btn of toggleButtons) {
+      expect(btn.className).toContain("focus-visible:ring-2");
+      expect(btn.className).toMatch(/border-(slate-500|indigo-600|amber-700)/);
+    }
   });
 });

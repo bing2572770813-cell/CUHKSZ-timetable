@@ -282,7 +282,15 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
           </span>
         </div>
 
-        <div className="flex h-3.5 w-full overflow-hidden rounded-full bg-slate-200">
+        <div
+          role="progressbar"
+          aria-label="方案總修讀進度"
+          aria-valuemin={0}
+          aria-valuemax={summary.totalTarget}
+          aria-valuenow={summary.completedCredits}
+          aria-valuetext={`已修 ${summary.completedCredits} / ${summary.totalTarget} 學分${summary.plannedCredits > 0 ? `，擬選 ${summary.plannedCredits} 學分` : ""}`}
+          className="flex h-3.5 w-full overflow-hidden rounded-full bg-slate-200"
+        >
           <div
             className="bg-indigo-600 transition-all duration-300"
             style={{ width: `${summary.completedPct}%` }}
@@ -351,14 +359,26 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
                     aria-expanded={open}
                     aria-label={`${open ? "收起" : "展開"}${mod.label}`}
                     onClick={() => setModuleOpen((prev) => ({ ...prev, [mod.id]: !open }))}
-                    className="grid size-7 cursor-pointer place-items-center rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-white"
+                    className="grid size-8 cursor-pointer place-items-center rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-white"
                   >
-                    {open ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
+                    {open ? (
+                      <ChevronUp className="size-4" aria-hidden="true" />
+                    ) : (
+                      <ChevronDown className="size-4" aria-hidden="true" />
+                    )}
                   </button>
                 </div>
               </div>
 
-              <div className="mb-3 flex h-2 w-full overflow-hidden rounded-full bg-slate-100">
+              <div
+                role="progressbar"
+                aria-label={`${mod.label}修讀進度`}
+                aria-valuemin={0}
+                aria-valuemax={mod.requiredCredits}
+                aria-valuenow={mod.doneCredits}
+                aria-valuetext={`已修 ${mod.doneCredits} / ${mod.requiredCredits} 學分${mod.planCredits > 0 ? `，擬選 ${mod.planCredits} 學分` : ""}`}
+                className="mb-3 flex h-2 w-full overflow-hidden rounded-full bg-slate-100"
+              >
                 <div
                   className="bg-indigo-600 transition-all duration-300"
                   style={{ width: `${mod.donePct}%` }}
@@ -384,10 +404,10 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
                         onClick={() => toggleCourseCompleted(course.code)}
                         className={`flex cursor-pointer items-center justify-between rounded-lg border px-3 py-2 text-left text-xs transition focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-white ${
                           isDone
-                            ? "border-indigo-300 bg-indigo-50/70 text-indigo-950"
+                            ? "border-indigo-600 bg-indigo-50/70 text-indigo-950"
                             : isPlanned
-                              ? "border-amber-400 bg-amber-50/70 text-amber-950"
-                              : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                              ? "border-amber-700 bg-amber-50/70 text-amber-950"
+                              : "border-slate-500 bg-white text-slate-700 hover:bg-slate-50"
                         }`}
                       >
                         <div className="min-w-0 pr-2">

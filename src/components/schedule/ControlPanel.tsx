@@ -346,7 +346,10 @@ export function ControlPanel({
       <section className="grid gap-2.5 rounded-xl border border-border bg-card p-3 shadow-sm">
         {/* 第一层：搜索框 */}
         <div className="relative">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Search
+            className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+            aria-hidden="true"
+          />
           <Input
             type="search"
             aria-label="搜索课程"
@@ -371,7 +374,7 @@ export function ControlPanel({
                 : "border-input bg-background text-foreground hover:bg-accent",
             )}
           >
-            <CheckCircle2 className="size-3.5" />
+            <CheckCircle2 className="size-3.5" aria-hidden="true" />
             仅看无冲突可选课
           </button>
 
@@ -386,7 +389,7 @@ export function ControlPanel({
                   FOCUS_RING,
                 )}
               >
-                <RotateCcw className="size-3" />
+                <RotateCcw className="size-3" aria-hidden="true" />
                 重置
               </button>
             )}
@@ -398,11 +401,11 @@ export function ControlPanel({
                 "inline-flex min-h-7 cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors",
                 FOCUS_RING,
                 showAdvancedFilters || activeAdvancedCount > 0
-                  ? "border-primary/40 bg-primary/10 text-primary"
+                  ? "border-primary bg-primary/10 text-primary"
                   : "border-input bg-background text-muted-foreground hover:text-foreground",
               )}
             >
-              <SlidersHorizontal className="size-3.5" />
+              <SlidersHorizontal className="size-3.5" aria-hidden="true" />
               筛选
               {activeAdvancedCount > 0 && (
                 <span className="ml-0.5 rounded-full bg-primary px-1.5 py-0.2 text-[10px] font-semibold text-primary-foreground">
@@ -410,9 +413,9 @@ export function ControlPanel({
                 </span>
               )}
               {showAdvancedFilters ? (
-                <ChevronUp className="size-3.5" />
+                <ChevronUp className="size-3.5" aria-hidden="true" />
               ) : (
-                <ChevronDown className="size-3.5" />
+                <ChevronDown className="size-3.5" aria-hidden="true" />
               )}
             </button>
           </div>
@@ -584,9 +587,9 @@ export function ControlPanel({
               >
                 {(
                   [
-                    { value: "ALL", label: "全部" },
-                    { value: "UG", label: "本科 (UG)" },
-                    { value: "PG", label: "研究生 (PG)" },
+                    { value: "ALL", label: "全部", en: null },
+                    { value: "UG", label: "本科", en: "UG" },
+                    { value: "PG", label: "研究生", en: "PG" },
                   ] as const
                 ).map((item) => {
                   const active = selectedLevel === item.value;
@@ -605,6 +608,12 @@ export function ControlPanel({
                       )}
                     >
                       {item.label}
+                      {item.en ? (
+                        <>
+                          {" "}
+                          (<span lang="en">{item.en}</span>)
+                        </>
+                      ) : null}
                     </button>
                   );
                 })}
@@ -631,7 +640,7 @@ export function ControlPanel({
                 FOCUS_RING,
               )}
             >
-              <CalendarDays className="size-3.5" />
+              <CalendarDays className="size-3.5" aria-hidden="true" />
               查看课表
             </button>
           )}
@@ -645,7 +654,7 @@ export function ControlPanel({
           >
             <p>还没有选课。从下方列表加入课程，或先看一份示例。</p>
             <Button variant="outline" size="sm" className="mt-3" onClick={onLoadExample}>
-              <Sparkles />
+              <Sparkles aria-hidden="true" />
               载入示例课表
             </Button>
           </div>
@@ -769,10 +778,10 @@ export function ControlPanel({
                             className={cn(
                               "rounded px-1.5 py-0.5 text-[10px] font-medium",
                               fitStatus === "fit"
-                                ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                                ? "bg-emerald-500/10 text-emerald-800 dark:text-emerald-400"
                                 : fitStatus === "no-time"
                                   ? "bg-muted text-muted-foreground"
-                                  : "bg-amber-500/10 text-amber-700 dark:text-amber-400",
+                                  : "bg-amber-500/10 text-amber-800 dark:text-amber-400",
                             )}
                           >
                             {fitStatus === "fit"
@@ -805,7 +814,7 @@ export function ControlPanel({
                         "已选"
                       ) : (
                         <>
-                          <Plus />
+                          <Plus aria-hidden="true" />
                           加入
                         </>
                       )}

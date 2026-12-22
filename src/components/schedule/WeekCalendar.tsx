@@ -65,7 +65,13 @@ export function WeekCalendar({
   const hidden = blocks.filter((b) => b.end <= DAY_START || b.start >= DAY_END).length;
 
   return (
-    <section aria-label="周历课程表" className="rounded-xl border border-border bg-card shadow-sm">
+    <section
+      aria-labelledby="calendar-heading"
+      className="rounded-xl border border-border bg-card shadow-sm"
+    >
+      <h2 id="calendar-heading" className="sr-only">
+        周历课程表
+      </h2>
       <div className="flex items-center justify-between gap-2 px-3 pt-2.5">
         <p className="text-xs tabular-nums text-muted-foreground">
           {formatTime(rangeStart)}–{formatTime(rangeEnd)}
@@ -81,12 +87,12 @@ export function WeekCalendar({
           >
             {fullDay ? (
               <>
-                <ChevronUp className="size-3.5" />
+                <ChevronUp className="size-3.5" aria-hidden="true" />
                 收起到有课时间
               </>
             ) : (
               <>
-                <ChevronDown className="size-3.5" />
+                <ChevronDown className="size-3.5" aria-hidden="true" />
                 显示全天
               </>
             )}
@@ -171,7 +177,7 @@ export function WeekCalendar({
                         role="group"
                         tabIndex={0}
                         aria-label={details.join("，")}
-                        className="absolute p-px focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+                        className="absolute rounded-md p-px focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
                         style={{
                           top: percent(start),
                           height: `${(minutes / span) * 100}%`,
@@ -192,9 +198,9 @@ export function WeekCalendar({
                             <span
                               data-testid="conflict-badge"
                               aria-hidden="true"
-                              className="mb-0.5 inline-flex items-center gap-0.5 rounded bg-conflict px-1 py-0.5 text-[10px] font-semibold leading-none text-background"
+                              className="mb-0.5 inline-flex items-center gap-0.5 rounded bg-conflict px-1 py-0.5 text-[10px] font-semibold leading-none text-background ring-1 ring-background/85 shadow-xs"
                             >
-                              <AlertTriangle className="size-2.5 shrink-0" />
+                              <AlertTriangle className="size-2.5 shrink-0" aria-hidden="true" />
                               冲突
                             </span>
                           )}
