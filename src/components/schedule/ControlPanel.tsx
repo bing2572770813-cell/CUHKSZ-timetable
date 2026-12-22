@@ -13,6 +13,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useListFocusRestore } from "@/lib/a11y/useListFocusRestore";
 import { blocksForTerm, fittingPicks, resolveBlocks } from "@/lib/schedule/state";
 import { summarizeMeetings } from "@/lib/schedule/time";
 import type {
@@ -162,6 +163,23 @@ export function ControlPanel({
   }, [courses]);
   const selectedCodeList = useMemo(() => state.selections.map((s) => s.code), [state.selections]);
   const selectedCodes = useMemo(() => new Set(selectedCodeList), [selectedCodeList]);
+  const selectedItems = useMemo(
+    () =>
+      state.selections.flatMap((selection) => {
+        const course = allCourses.find((c) => c.code === selection.code);
+        return course ? [{ selection, course }] : [];
+      }),
+    [state.selections, allCourses],
+  );
+  const renderedSelectedCodes = useMemo(
+    () => selectedItems.map(({ course }) => course.code),
+    [selectedItems],
+  );
+  const {
+    getItemRef: getSelectedCourseRef,
+    fallbackRef: emptyExampleButtonRef,
+    markRemoving: markRemovingCourse,
+  } = useListFocusRestore(renderedSelectedCodes);
 
   // 已选课表占用的时间块。只算当前学期视图里的块：切到秋季后，春季班别不该挡住新增课程。
   const occupiedMeetings = useMemo<Meeting[]>(() => {
@@ -569,45 +587,53 @@ export function ControlPanel({
             </span>
           </h2>
           {onOpenMobileCalendar && state.selections.length > 0 && (
-            <button
+            <Button
               type="button"
+              variant="link"
+              size="xs"
               onClick={onOpenMobileCalendar}
-              className="inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-primary hover:underline lg:hidden"
+              className="gap-1 lg:hidden"
             >
-              <CalendarDays className="size-3.5" />
+              <CalendarDays />
               查看课表
-            </button>
+            </Button>
           )}
         </div>
         {state.selections.length === 0 ? (
           <div className="rounded-lg border border-dashed border-border bg-card/60 p-4 text-sm text-muted-foreground">
             <p>还没有选课。从下方列表加入课程，或先看一份示例。</p>
-            <Button variant="outline" size="sm" className="mt-3" onClick={onLoadExample}>
+            <Button
+              ref={emptyExampleButtonRef}
+              variant="outline"
+              size="sm"
+              className="mt-3"
+              onClick={onLoadExample}
+            >
               <Sparkles />
               载入示例课表
             </Button>
           </div>
         ) : (
           <ul className="grid gap-2">
-            {state.selections.map((selection) => {
-              const course = allCourses.find((c) => c.code === selection.code);
-              if (!course) return null;
-              return (
-                <SelectedCourseCard
-                  key={course.code}
-                  course={course}
-                  selection={selection}
-                  state={state}
-                  hasConflict={conflictCodes.has(course.code)}
-                  hasExclusion={exclusionCodes.has(course.code)}
-                  onPick={(type, sectionId) => onPick(course.code, type, sectionId)}
-                  onColors={(colors) => onColors(course.code, colors)}
-                  onMeetings={(sectionId, meetings) => onMeetings(course.code, sectionId, meetings)}
-                  onResetMeetings={(sectionId) => onResetMeetings(course.code, sectionId)}
-                  onRemove={() => onRemove(course.code)}
-                />
-              );
-            })}
+            {selectedItems.map(({ selection, course }, index) => (
+              <SelectedCourseCard
+                key={course.code}
+                course={course}
+                selection={selection}
+                state={state}
+                hasConflict={conflictCodes.has(course.code)}
+                hasExclusion={exclusionCodes.has(course.code)}
+                onPick={(type, sectionId) => onPick(course.code, type, sectionId)}
+                onColors={(colors) => onColors(course.code, colors)}
+                onMeetings={(sectionId, meetings) => onMeetings(course.code, sectionId, meetings)}
+                onResetMeetings={(sectionId) => onResetMeetings(course.code, sectionId)}
+                onRemove={() => {
+                  markRemovingCourse(index);
+                  onRemove(course.code);
+                }}
+                removeButtonRef={getSelectedCourseRef(course.code)}
+              />
+            ))}
           </ul>
         )}
       </section>

@@ -1,6 +1,7 @@
 import { CalendarClock, Palette, X } from "lucide-react";
-import { useState } from "react";
+import { type Ref, useState } from "react";
 
+import { Button } from "@/components/ui/button";
 import { getMeetings, isOverridden } from "@/lib/schedule/state";
 import { summarizeMeetings } from "@/lib/schedule/time";
 import {
@@ -28,6 +29,7 @@ export interface SelectedCourseCardProps {
   onMeetings: (sectionId: string, meetings: Meeting[]) => void;
   onResetMeetings: (sectionId: string) => void;
   onRemove: () => void;
+  removeButtonRef?: Ref<HTMLButtonElement>;
 }
 
 export function SelectedCourseCard({
@@ -41,6 +43,7 @@ export function SelectedCourseCard({
   onMeetings,
   onResetMeetings,
   onRemove,
+  removeButtonRef,
 }: SelectedCourseCardProps) {
   const [editing, setEditing] = useState(false);
   const [showColors, setShowColors] = useState(false);
@@ -94,14 +97,17 @@ export function SelectedCourseCard({
             {course.name}
           </p>
         </div>
-        <button
+        <Button
+          ref={removeButtonRef}
           type="button"
+          variant="ghost"
+          size="xs"
           aria-label={`移除 ${course.code}`}
           onClick={onRemove}
-          className="grid size-7 cursor-pointer place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+          className="size-7 p-0 text-muted-foreground hover:bg-accent hover:text-foreground [&_svg]:size-4"
         >
-          <X className="size-4" />
-        </button>
+          <X />
+        </Button>
       </div>
 
       <div className="mt-2.5 grid gap-1.5">
@@ -112,7 +118,7 @@ export function SelectedCourseCard({
               aria-label={`${course.code} ${type} 班别`}
               value={current.id}
               onChange={(e) => onPick(type, e.target.value)}
-              className="h-8 w-full min-w-0 cursor-pointer rounded-md border border-input bg-background px-2 text-xs focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
+              className="h-8 w-full min-w-0 cursor-pointer rounded-md border border-input bg-background px-2 text-xs"
             >
               {ofType.map((section) => (
                 <option key={section.id} value={section.id}>
@@ -156,30 +162,33 @@ export function SelectedCourseCard({
         </p>
       )}
 
-      <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border pt-2.5">
-        <button
+      <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-border pt-2">
+        <Button
           type="button"
+          variant="link"
+          size="xs"
           aria-expanded={showColors}
           onClick={() => setShowColors((open) => !open)}
-          className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-primary hover:underline"
+          className="-ml-1.5"
         >
-          <Palette className="size-3.5" />
+          <Palette />
           {showColors ? "收起配色" : "配色"}
           <span
-            aria-hidden
+            aria-hidden="true"
             className="size-3 rounded-sm border border-foreground/20"
             style={{ backgroundColor: selection.bg }}
           />
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
+          variant="link"
+          size="xs"
           aria-expanded={editing}
           onClick={() => setEditing((open) => !open)}
-          className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-primary hover:underline"
         >
-          <CalendarClock className="size-3.5" />
+          <CalendarClock />
           {editing ? "收起时间段编辑" : "编辑时间段"}
-        </button>
+        </Button>
       </div>
 
       {showColors && (

@@ -1,10 +1,13 @@
 import { Plus, RotateCcw, Trash2 } from "lucide-react";
+import { useMemo } from "react";
 
+import { Button } from "@/components/ui/button";
+import { useListFocusRestore } from "@/lib/a11y/useListFocusRestore";
 import { DAYS, dayLabel, fromInputTime, toInputTime } from "@/lib/schedule/time";
 import type { Meeting } from "@/lib/schedule/types";
 
 const FIELD =
-  "h-8 min-w-0 rounded-md border border-input bg-background px-1.5 text-xs tabular-nums focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring";
+  "h-8 min-w-0 rounded-md border border-input bg-background px-1.5 text-xs tabular-nums";
 const DEFAULT_LENGTH = 50;
 const NEW_MEETING: Meeting = { day: 1, start: 12 * 60, end: 12 * 60 + 50, location: "" };
 
@@ -24,6 +27,9 @@ export function SectionEditor({
   onChange: (meetings: Meeting[]) => void;
   onReset?: () => void;
 }) {
+  const meetingKeys = useMemo(() => meetings.map((_, index) => index), [meetings]);
+  const { getItemRef, fallbackRef, markRemoving } = useListFocusRestore(meetingKeys);
+
   const update = (index: number, patch: Partial<Meeting>) =>
     onChange(meetings.map((m, i) => (i === index ? { ...m, ...patch } : m)));
 
@@ -49,14 +55,16 @@ export function SectionEditor({
           {overridden && <span className="ml-1.5 font-normal text-primary">已修改</span>}
         </p>
         {overridden && onReset && (
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="xs"
             onClick={onReset}
-            className="inline-flex cursor-pointer items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+            className="-mr-1.5 gap-1 text-muted-foreground hover:text-foreground [&_svg]:size-3"
           >
-            <RotateCcw className="size-3" />
+            <RotateCcw />
             恢复默认
-          </button>
+          </Button>
         )}
       </div>
 
@@ -90,14 +98,20 @@ export function SectionEditor({
                 onChange={(e) => setEnd(index, meeting, e.target.value)}
                 className={FIELD}
               />
-              <button
+              <Button
+                ref={getItemRef(index)}
                 type="button"
+                variant="ghost"
+                size="xs"
                 aria-label={`删除 ${name} 时间段 ${index + 1}`}
-                onClick={() => onChange(meetings.filter((_, i) => i !== index))}
-                className="grid size-8 cursor-pointer place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-conflict"
+                onClick={() => {
+                  markRemoving(index);
+                  onChange(meetings.filter((_, i) => i !== index));
+                }}
+                className="size-8 p-0 text-muted-foreground hover:bg-accent hover:text-conflict"
               >
-                <Trash2 className="size-3.5" />
-              </button>
+                <Trash2 />
+              </Button>
             </div>
             <input
               type="text"
@@ -112,15 +126,18 @@ export function SectionEditor({
         ))}
       </ul>
 
-      <button
+      <Button
+        ref={fallbackRef}
         type="button"
+        variant="link"
+        size="xs"
         onClick={() => onChange([...meetings, NEW_MEETING])}
         disabled={meetings.length >= 12}
-        className="mt-2 inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-primary hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+        className="mt-1.5 -ml-1.5 gap-1 [&_svg]:size-3"
       >
-        <Plus className="size-3" />
+        <Plus />
         添加时间段
-      </button>
+      </Button>
     </div>
   );
 }

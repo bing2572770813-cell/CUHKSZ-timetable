@@ -1,5 +1,7 @@
 import { ChevronDown, ChevronUp } from "lucide-react";
 import React, { useEffect, useMemo, useState } from "react";
+
+import { Button } from "@/components/ui/button";
 import {
   DEMO_PROGRESS_PRESET,
   MAJOR_PLANS,
@@ -230,20 +232,23 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
         </div>
 
         <div className="flex flex-wrap gap-2">
-          <button
+          <Button
             type="button"
+            size="sm"
             onClick={() => setState({ ...DEMO_PROGRESS_PRESET })}
-            className="rounded-lg bg-indigo-600 px-3 py-2 text-xs font-medium text-white hover:bg-indigo-700"
+            className="rounded-lg bg-indigo-600 text-white hover:bg-indigo-700"
           >
             一鍵載入示例檔案
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
+            variant="outline"
+            size="sm"
             onClick={() => setState((prev) => ({ ...prev, completedCodes: [] }))}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            className="rounded-lg border-slate-300 bg-white text-slate-700 hover:bg-slate-50 hover:text-slate-700"
           >
             清空已修記錄
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -330,15 +335,17 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = ({
                       ? "已達學分要求"
                       : `還差 ${mod.needCredits} 學分（約 ${mod.needCourses} 門課）`}
                   </span>
-                  <button
+                  <Button
                     type="button"
+                    variant="ghost"
+                    size="xs"
                     aria-expanded={open}
                     aria-label={`${open ? "收起" : "展開"}${mod.label}`}
                     onClick={() => setModuleOpen((prev) => ({ ...prev, [mod.id]: !open }))}
-                    className="grid size-6 cursor-pointer place-items-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                    className="size-6 p-0 text-slate-400 hover:bg-slate-100 hover:text-slate-700 [&_svg]:size-4"
                   >
-                    {open ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
-                  </button>
+                    {open ? <ChevronUp /> : <ChevronDown />}
+                  </Button>
                 </div>
               </div>
 

@@ -278,7 +278,7 @@ function Index() {
                 aria-selected={mobileTab === "panel"}
                 onClick={() => setMobileTab("panel")}
                 className={cn(
-                  "flex cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-medium transition-colors",
+                  "flex cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring-offset-background",
                   mobileTab === "panel"
                     ? "bg-background text-foreground shadow-xs"
                     : "text-muted-foreground hover:text-foreground",
@@ -293,7 +293,7 @@ function Index() {
                 aria-selected={mobileTab === "calendar"}
                 onClick={() => setMobileTab("calendar")}
                 className={cn(
-                  "flex cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-medium transition-colors",
+                  "flex cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring-offset-background",
                   mobileTab === "calendar"
                     ? "bg-background text-foreground shadow-xs"
                     : "text-muted-foreground hover:text-foreground",
