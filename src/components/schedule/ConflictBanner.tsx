@@ -56,7 +56,7 @@ export function ConflictBanner({
   if (conflicts.length === 0 && exclusions.length === 0) return null;
   const groups = groupConflicts(conflicts);
   return (
-    <div className="mx-auto grid w-full max-w-[1500px] gap-2 px-4 pt-4 print:hidden">
+    <div className="mb-4 grid w-full gap-2 print:hidden">
       {conflicts.length > 0 && (
         <div
           role="alert"
@@ -64,7 +64,7 @@ export function ConflictBanner({
           className="animate-in fade-in slide-in-from-top-2 rounded-lg border-2 border-conflict bg-conflict-soft px-4 py-3 text-conflict-foreground"
         >
           <p className="flex items-center gap-2 font-semibold">
-            <AlertTriangle className="size-4 shrink-0" />
+            <AlertTriangle className="size-4 shrink-0" aria-hidden="true" />
             发现 {conflicts.length} 处时间冲突
           </p>
           <ul className="mt-1.5 grid gap-1 text-sm">
@@ -86,7 +86,7 @@ export function ConflictBanner({
           className="animate-in fade-in slide-in-from-top-2 rounded-lg border border-caution bg-caution-soft px-4 py-3 text-caution-foreground"
         >
           <p className="flex items-center gap-2 font-semibold">
-            <Info className="size-4 shrink-0" />
+            <Info className="size-4 shrink-0" aria-hidden="true" />
             互斥课提示
           </p>
           <ul className="mt-1.5 grid gap-1 text-sm">

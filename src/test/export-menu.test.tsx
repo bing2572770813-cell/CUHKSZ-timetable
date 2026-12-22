@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ExportMenu } from "@/components/schedule/ExportMenu";
 import type { Slot } from "@/lib/schedule/conflicts";
-import type { Block } from "@/lib/schedule/types";
+import type { Block, Course } from "@/lib/schedule/types";
 
 const toastSuccess = vi.fn();
 const toastError = vi.fn();
@@ -14,6 +14,21 @@ vi.mock("sonner", () => ({
     error: (...args: unknown[]) => toastError(...args),
   },
 }));
+
+const sampleCourse: Course = {
+  code: "CSC3050",
+  name: "Computer Architecture",
+  credits: 3,
+  language: "English",
+  quota: 100,
+  school: "SDS",
+  level: "UG",
+  terms: ["FALL"],
+  prerequisites: [],
+  exclusions: [],
+  note: "",
+  sections: [],
+};
 
 const sampleBlock: Block = {
   key: "CSC3050:FALL_L01:0",
@@ -34,7 +49,7 @@ const sampleSlots = new Map<string, Slot>([[sampleBlock.key, { col: 0, cols: 1 }
 
 function openMenu() {
   const trigger = screen.getByTestId("export-menu-trigger");
-  fireEvent.keyDown(trigger, { key: "Enter" });
+  fireEvent.click(trigger);
 }
 
 describe("ExportMenu", () => {
@@ -43,23 +58,25 @@ describe("ExportMenu", () => {
     toastError.mockReset();
   });
 
-  it("shows iCal, PNG, and Print/PDF options and disables them when blocks is empty", async () => {
+  it("disables the export trigger when blocks is empty", () => {
     render(
-      <ExportMenu blocks={[]} slots={new Map()} conflictKeys={new Set()} selectedTerm="ALL" />,
+      <ExportMenu
+        scheduleName="默认方案"
+        blocks={[]}
+        slots={new Map()}
+        conflictKeys={new Set()}
+        courses={[]}
+        selectedTerm="ALL"
+        credits={0}
+        courseCount={0}
+      />,
     );
 
-    openMenu();
-
-    const icalItem = await screen.findByRole("menuitem", { name: /导出日历/ });
-    const pngItem = screen.getByRole("menuitem", { name: /导出课表图片/ });
-    const printItem = screen.getByRole("menuitem", { name: /打印 \/ 导出 PDF/ });
-
-    expect(icalItem.getAttribute("aria-disabled")).toBe("true");
-    expect(pngItem.getAttribute("aria-disabled")).toBe("true");
-    expect(printItem.getAttribute("aria-disabled")).toBe("true");
+    const trigger = screen.getByTestId("export-menu-trigger");
+    expect(trigger).toBeDisabled();
   });
 
-  it("downloads an .ics file and shows a success toast when blocks are present", async () => {
+  it("shows iCal, PNG, and Print/PDF options and downloads an .ics file when clicked", async () => {
     const createObjectURL = vi.fn(() => "blob:mock-ics-url");
     const revokeObjectURL = vi.fn();
     Object.defineProperty(URL, "createObjectURL", { value: createObjectURL, writable: true });
@@ -67,26 +84,31 @@ describe("ExportMenu", () => {
 
     render(
       <ExportMenu
+        scheduleName="秋季方案"
         blocks={[sampleBlock]}
         slots={sampleSlots}
         conflictKeys={new Set()}
+        courses={[sampleCourse]}
         selectedTerm="FALL"
-        termLabel="秋季"
+        credits={3}
+        courseCount={1}
       />,
     );
 
     openMenu();
 
     const icalItem = await screen.findByRole("menuitem", { name: /导出日历/ });
-    expect(icalItem.getAttribute("aria-disabled")).not.toBe("true");
+    expect(screen.getByRole("menuitem", { name: /导出图片/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /打印 \/ 导出 PDF/ })).toBeInTheDocument();
+
     fireEvent.click(icalItem);
 
     await waitFor(() => {
       expect(createObjectURL).toHaveBeenCalledTimes(1);
       expect(toastSuccess).toHaveBeenCalledWith(
-        "已导出日历文件 (.ics)",
+        "已导出 iCalendar (.ics)",
         expect.objectContaining({
-          description: expect.stringContaining("cuhksz-timetable-fall.ics"),
+          description: expect.stringContaining("Apple"),
         }),
       );
     });
@@ -94,13 +116,19 @@ describe("ExportMenu", () => {
 
   it("invokes window.print() when Print / PDF is selected", async () => {
     const printSpy = vi.spyOn(window, "print").mockImplementation(() => undefined);
+    const onBeforePrint = vi.fn(() => false);
 
     render(
       <ExportMenu
+        scheduleName="默认方案"
         blocks={[sampleBlock]}
         slots={sampleSlots}
         conflictKeys={new Set()}
+        courses={[sampleCourse]}
         selectedTerm="ALL"
+        credits={3}
+        courseCount={1}
+        onBeforePrint={onBeforePrint}
       />,
     );
 
@@ -110,6 +138,7 @@ describe("ExportMenu", () => {
     fireEvent.click(printItem);
 
     await waitFor(() => {
+      expect(onBeforePrint).toHaveBeenCalledTimes(1);
       expect(printSpy).toHaveBeenCalledTimes(1);
     });
     printSpy.mockRestore();
