@@ -31,6 +31,9 @@ const CREDIT = "2026 AI Vibe Coding 大赛";
 const TITLE = "选课试排器｜课表试排与冲突检测";
 const DESCRIPTION =
   "基于真实课程数据试排课表、检测冲突、用链接分享，实际开课与时间请以教务系统为准。";
+const AVAILABLE_COURSE_CODES: ReadonlySet<string> = new Set(
+  COURSES.map((course) => course.code.trim().toUpperCase()),
+);
 
 type MainView = "schedule" | "progress" | "split";
 
@@ -352,7 +355,14 @@ function Index() {
           </div>
         )}
 
-        {mainView === "progress" && <DegreeProgressPanel plannedCourseCodes={plannedCourseCodes} />}
+        {mainView === "progress" && (
+          <DegreeProgressPanel
+            plannedCourseCodes={plannedCourseCodes}
+            availableCourseCodes={AVAILABLE_COURSE_CODES}
+            onAddCourse={handleAdd}
+            onRemoveCourse={removeByCode}
+          />
+        )}
 
         {mainView === "split" && (
           <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
@@ -362,8 +372,14 @@ function Index() {
               conflictKeys={conflictKeys}
               termLabel={termLabel}
               hasSelections={state.selections.length > 0}
+              compact
             />
-            <DegreeProgressPanel plannedCourseCodes={plannedCourseCodes} />
+            <DegreeProgressPanel
+              plannedCourseCodes={plannedCourseCodes}
+              availableCourseCodes={AVAILABLE_COURSE_CODES}
+              onAddCourse={handleAdd}
+              onRemoveCourse={removeByCode}
+            />
           </div>
         )}
       </main>

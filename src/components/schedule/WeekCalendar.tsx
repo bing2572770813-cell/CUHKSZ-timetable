@@ -7,6 +7,7 @@ import type { Block } from "@/lib/schedule/types";
 import { cn } from "@/lib/utils";
 
 const COLUMNS = "grid grid-cols-[3.25rem_repeat(6,minmax(0,1fr))]";
+const COMPACT_COLUMNS = "grid grid-cols-[2.5rem_repeat(6,minmax(0,1fr))]";
 /** Grid lines and the auto-fitted window both snap to half hours. */
 const SNAP = 30;
 /** One pixel per minute is too cramped for a short day, so the grid keeps a minimum height. */
@@ -19,6 +20,7 @@ export function WeekCalendar({
   conflictKeys,
   termLabel,
   hasSelections = false,
+  compact = false,
 }: {
   blocks: Block[];
   slots: Map<string, Slot>;
@@ -27,6 +29,8 @@ export function WeekCalendar({
   termLabel?: string | undefined;
   /** 已选课程不为空时，空周历的原因和「还没选课」是两回事。 */
   hasSelections?: boolean;
+  /** 桌面对照分栏模式：收窄时间轴并放宽桌面端最小宽度，避免 1280px 裁切周六。 */
+  compact?: boolean;
 }) {
   const [fullDay, setFullDay] = useState(false);
 
@@ -64,8 +68,13 @@ export function WeekCalendar({
   const percent = (minutes: number) => `${((minutes - rangeStart) / span) * 100}%`;
   const hidden = blocks.filter((b) => b.end <= DAY_START || b.start >= DAY_END).length;
 
+  const columnsClass = compact ? COMPACT_COLUMNS : COLUMNS;
+
   return (
-    <section aria-label="周历课程表" className="rounded-xl border border-border bg-card shadow-sm">
+    <section
+      aria-label="周历课程表"
+      className="min-w-0 rounded-xl border border-border bg-card shadow-sm"
+    >
       <div className="flex items-center justify-between gap-2 px-3 pt-2.5">
         <p className="text-xs tabular-nums text-muted-foreground">
           {formatTime(rangeStart)}–{formatTime(rangeEnd)}
@@ -94,23 +103,32 @@ export function WeekCalendar({
         )}
       </div>
 
-      <div className="overflow-x-auto">
-        <div className="min-w-[680px] px-2 pb-4 pt-2">
-          <div className={cn(COLUMNS, "border-b border-border pb-2")}>
+      <div className="overflow-x-auto" data-testid="calendar-scroll-container">
+        <div className={cn("min-w-[680px] pb-4 pt-2", compact ? "px-1.5 xl:min-w-0" : "px-2")}>
+          <div className={cn(columnsClass, "border-b border-border pb-2")}>
             <div />
             {DAYS.map((day) => (
-              <div key={day} className="text-center font-display text-sm font-semibold">
+              <div
+                key={day}
+                className={cn(
+                  "text-center font-display font-semibold",
+                  compact ? "text-xs sm:text-sm" : "text-sm",
+                )}
+              >
                 {dayLabel(day)}
               </div>
             ))}
           </div>
 
-          <div className={cn(COLUMNS, "relative mt-3")} style={{ height }}>
+          <div className={cn(columnsClass, "relative mt-3")} style={{ height }}>
             <div className="relative col-start-1 row-start-1">
               {hourMarks.map((mark) => (
                 <span
                   key={mark}
-                  className="absolute right-2 -translate-y-1/2 text-[11px] tabular-nums text-muted-foreground"
+                  className={cn(
+                    "absolute -translate-y-1/2 tabular-nums text-muted-foreground",
+                    compact ? "right-1.5 text-[10px]" : "right-2 text-[11px]",
+                  )}
                   style={{ top: percent(mark) }}
                 >
                   {formatTime(mark)}
@@ -206,9 +224,11 @@ export function WeekCalendar({
             ))}
 
             {blocks.length === 0 && (
-              <p className="pointer-events-none col-[2/8] row-start-1 self-center text-center text-sm text-muted-foreground">
+              <p className="pointer-events-none col-[2/8] row-start-1 self-center px-3 text-center text-sm text-muted-foreground">
                 {!hasSelections
-                  ? "从左侧加入课程，课表会显示在这里"
+                  ? compact
+                    ? "点击右侧修读清单中的「加入课表」，课表会显示在这里"
+                    : "从左侧加入课程，课表会显示在这里"
                   : termLabel
                     ? `已选课程没有${termLabel}班别，换一个学期或改选班别后显示`
                     : "已选课程没有可显示的班别，先确认所选班别是否有上课时间"}
