@@ -1,3 +1,4 @@
+import { getCourseIndex } from "./state";
 import type { Block, Course } from "./types";
 
 interface TimeSpan {
@@ -43,14 +44,17 @@ export interface ExclusionPair {
 
 /** Pairs of selected courses where either one lists the other as an exclusion. */
 export function findExclusions(codes: string[], courses: readonly Course[]): ExclusionPair[] {
+  const courseIndex = getCourseIndex(courses);
   const excludes = (from: string, to: string) =>
-    courses.find((c) => c.code === from)?.exclusions.includes(to) ?? false;
+    courseIndex.get(from)?.exclusions.includes(to) ?? false;
   const pairs: ExclusionPair[] = [];
-  codes.forEach((a, i) => {
-    for (const b of codes.slice(i + 1)) {
+  for (let i = 0; i < codes.length; i += 1) {
+    const a = codes[i]!;
+    for (let j = i + 1; j < codes.length; j += 1) {
+      const b = codes[j]!;
       if (excludes(a, b) || excludes(b, a)) pairs.push({ a, b });
     }
-  });
+  }
   return pairs;
 }
 

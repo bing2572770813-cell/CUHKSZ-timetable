@@ -7,6 +7,8 @@ import {
   addCourse,
   blocksForTerm,
   EMPTY_STATE,
+  fittingPicks,
+  getCourseIndex,
   resolveBlocks,
   setColors,
   setMeetings,
@@ -272,5 +274,67 @@ describe("resolved blocks", () => {
     expect(blocksForTerm(blocks, "FALL").map((block) => block.key)).toEqual(["fall", "custom"]);
     expect(blocksForTerm(blocks, "SPRING").map((block) => block.key)).toEqual(["spring", "custom"]);
     expect(blocksForTerm(blocks, "ALL")).toHaveLength(3);
+  });
+});
+
+describe("indexed lookups and fittingPicks", () => {
+  it("caches a code -> Course Map per array reference and preserves first-match semantics", () => {
+    const first = getCourseIndex(COURSES);
+    const second = getCourseIndex(COURSES);
+    expect(first).toBe(second);
+    expect(first.get("CSC3050")).toBe(COURSES.find((c) => c.code === "CSC3050"));
+
+    const dup: Course[] = [ALPHA, { ...ALPHA, name: "Duplicate Alpha" }];
+    expect(getCourseIndex(dup).get("ALPHA1000")?.name).toBe("Fixture Alpha");
+  });
+
+  it("returns identical exclusion pairs with indexed lookups across multi-course sets", () => {
+    const codes = ["STA2001", "ECO2121", "CSC3050", "MAT3007"];
+    const linearPairs = [];
+    for (let i = 0; i < codes.length; i += 1) {
+      for (let j = i + 1; j < codes.length; j += 1) {
+        const a = codes[i]!;
+        const b = codes[j]!;
+        const aExcludesB = COURSES.find((c) => c.code === a)?.exclusions.includes(b) ?? false;
+        const bExcludesA = COURSES.find((c) => c.code === b)?.exclusions.includes(a) ?? false;
+        if (aExcludesB || bExcludesA) linearPairs.push({ a, b });
+      }
+    }
+    expect(findExclusions(codes, COURSES)).toEqual(linearPairs);
+  });
+
+  it("respects preferredTerm, overrides, backtracking, and day-bucketed occupied slots in fittingPicks", () => {
+    const multiTerm: Course = {
+      ...ALPHA,
+      code: "MULTI1000",
+      sections: [
+        { ...section("FALL_L01", "LEC", 1, 540), term: "FALL" },
+        { ...section("SPRING_L01", "LEC", 1, 700), term: "SPRING" },
+        { ...section("FALL_T01", "TUT", 1, 540), term: "FALL" },
+        { ...section("SPRING_T01", "TUT", 2, 540), term: "SPRING" },
+      ],
+    };
+
+    // With SPRING preferred, SPRING_L01 + SPRING_T01 are chosen first without conflict.
+    expect(fittingPicks(EMPTY_STATE, multiTerm, [], "SPRING")).toEqual({
+      LEC: "SPRING_L01",
+      TUT: "SPRING_T01",
+    });
+
+    // When FALL_L01 is occupied on day 1 540-620, backtracking skips FALL_L01 and picks SPRING_L01 + FALL_T01.
+    const occupied = [{ day: 1, start: 540, end: 620, location: "" }];
+    expect(fittingPicks(EMPTY_STATE, multiTerm, occupied, "FALL")).toEqual({
+      LEC: "SPRING_L01",
+      TUT: "SPRING_T01",
+    });
+
+    // Overriding FALL_L01 to day 3 avoids the day 1 clash so FALL_L01 is picked.
+    const overridden = setMeetings(EMPTY_STATE, "MULTI1000", "FALL_L01", [
+      { day: 3, start: 540, end: 620, location: "Room 301" },
+    ]);
+    expect(fittingPicks(overridden, multiTerm, occupied, "FALL")).toEqual({
+      LEC: "FALL_L01",
+      TUT: "SPRING_T01",
+    });
   });
 });

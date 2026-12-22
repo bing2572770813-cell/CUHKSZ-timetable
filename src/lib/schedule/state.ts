@@ -16,6 +16,23 @@ import {
 
 export const EMPTY_STATE: PlanState = { selections: [], overrides: {} };
 
+const courseIndexCache = new WeakMap<readonly Course[], Map<string, Course>>();
+
+/** Lazily builds and caches a code -> Course lookup map per catalog array reference. */
+export function getCourseIndex(courses: readonly Course[]): Map<string, Course> {
+  let index = courseIndexCache.get(courses);
+  if (!index) {
+    index = new Map<string, Course>();
+    for (const course of courses) {
+      if (!index.has(course.code)) {
+        index.set(course.code, course);
+      }
+    }
+    courseIndexCache.set(courses, index);
+  }
+  return index;
+}
+
 export function defaultPicks(course: Course): Partial<Record<SectionType, string>> {
   const picks: Partial<Record<SectionType, string>> = {};
   for (const type of SECTION_TYPES) {
@@ -46,28 +63,49 @@ export function fittingPicks(
   }).filter((sections) => sections.length > 0);
   if (groups.length === 0) return null;
 
-  const chosen: Section[] = [];
-  let chosenMeetings: Meeting[] = [];
+  const courseOverrides = state.overrides[course.code];
+  const occupiedByDay: Meeting[][] = [[], [], [], [], [], [], []];
+  const otherOccupied: Meeting[] = [];
+  for (const meeting of occupied) {
+    if (meeting.day >= 1 && meeting.day <= 6) {
+      occupiedByDay[meeting.day]!.push(meeting);
+    } else {
+      otherOccupied.push(meeting);
+    }
+  }
 
-  const fits = (meetings: readonly Meeting[]) =>
-    !meetings.some(
-      (meeting) =>
-        occupied.some((other) => overlaps(meeting, other)) ||
-        chosenMeetings.some((other) => overlaps(meeting, other)),
-    );
+  const chosen: Section[] = [];
+  const chosenMeetings: Meeting[] = [];
+
+  const fits = (meetings: readonly Meeting[]) => {
+    for (const meeting of meetings) {
+      const dayOccupied =
+        meeting.day >= 1 && meeting.day <= 6 ? occupiedByDay[meeting.day]! : otherOccupied;
+      for (const other of dayOccupied) {
+        if (overlaps(meeting, other)) return false;
+      }
+      for (const other of chosenMeetings) {
+        if (overlaps(meeting, other)) return false;
+      }
+    }
+    return true;
+  };
 
   const search = (index: number): boolean => {
     if (index === groups.length) return true;
     for (const section of groups[index] ?? []) {
-      const meetings = getMeetings(state, course, section.id).filter(
-        (meeting) => meeting.start < meeting.end,
-      );
+      const rawMeetings = courseOverrides?.[section.id] ?? section.meetings;
+      const meetings: Meeting[] = [];
+      for (const meeting of rawMeetings) {
+        if (meeting.start < meeting.end) meetings.push(meeting);
+      }
       if (meetings.length === 0 || !fits(meetings)) continue;
+      const prevLength = chosenMeetings.length;
       chosen.push(section);
-      chosenMeetings = [...chosenMeetings, ...meetings];
+      chosenMeetings.push(...meetings);
       if (search(index + 1)) return true;
       chosen.pop();
-      chosenMeetings = chosenMeetings.slice(0, chosenMeetings.length - meetings.length);
+      chosenMeetings.length = prevLength;
     }
     return false;
   };
@@ -173,9 +211,11 @@ export function getMeetings(state: PlanState, course: Course, sectionId: string)
 /** Every time block the current plan puts on the calendar. */
 export function resolveBlocks(state: PlanState, courses: readonly Course[]): Block[] {
   const blocks: Block[] = [];
+  const courseIndex = getCourseIndex(courses);
   for (const selection of state.selections) {
-    const course = courses.find((c) => c.code === selection.code);
+    const course = courseIndex.get(selection.code);
     if (!course) continue;
+    const courseOverrides = state.overrides[course.code];
     const push = (
       sectionId: string,
       label: string,
@@ -210,11 +250,11 @@ export function resolveBlocks(state: PlanState, courses: readonly Course[]): Blo
         section.id,
         section.label,
         section.instructor,
-        getMeetings(state, course, section.id),
+        courseOverrides?.[section.id] ?? section.meetings,
         section.term,
       );
     }
-    push(CUSTOM_SECTION_ID, "自定义", "", state.overrides[course.code]?.[CUSTOM_SECTION_ID] ?? []);
+    push(CUSTOM_SECTION_ID, "自定义", "", courseOverrides?.[CUSTOM_SECTION_ID] ?? []);
   }
   return blocks;
 }

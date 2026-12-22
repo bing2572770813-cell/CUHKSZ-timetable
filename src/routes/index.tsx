@@ -16,6 +16,7 @@ import {
   blocksForTerm,
   EMPTY_STATE,
   fittingPicks,
+  getCourseIndex,
   removeCourse,
   resetMeetings,
   resolveBlocks,
@@ -23,7 +24,7 @@ import {
   setMeetings,
   setPick,
 } from "@/lib/schedule/state";
-import type { PlanState } from "@/lib/schedule/types";
+import type { Course, Meeting, PlanState } from "@/lib/schedule/types";
 import { decodeState, encodeState, type PlanSearch } from "@/lib/schedule/url-state";
 import { cn } from "@/lib/utils";
 
@@ -33,6 +34,23 @@ const DESCRIPTION =
   "基于真实课程数据试排课表、检测冲突、用链接分享，实际开课与时间请以教务系统为准。";
 
 type MainView = "schedule" | "progress" | "split";
+
+function hasUsableMeeting(meetings: readonly Meeting[]): boolean {
+  return meetings.some((m) => m.day >= 1 && m.day <= 6 && m.start < m.end);
+}
+
+function courseHasUsableTime(course: Course, state: PlanState): boolean {
+  const courseOverrides = state.overrides[course.code];
+  if (courseOverrides) {
+    for (const meetings of Object.values(courseOverrides)) {
+      if (hasUsableMeeting(meetings)) return true;
+    }
+  }
+  return course.sections.some((section) => {
+    const meetings = courseOverrides?.[section.id] ?? section.meetings;
+    return hasUsableMeeting(meetings);
+  });
+}
 
 export const Route = createFileRoute("/")({
   validateSearch: (search: Record<string, unknown>): PlanSearch => {
@@ -121,13 +139,16 @@ function Index() {
     [exclusions],
   );
 
-  const credits = state.selections.reduce(
-    (sum, sel) => sum + (COURSES.find((c) => c.code === sel.code)?.credits ?? 0),
-    0,
-  );
+  const credits = useMemo(() => {
+    const courseIndex = getCourseIndex(COURSES);
+    return state.selections.reduce(
+      (sum, sel) => sum + (courseIndex.get(sel.code)?.credits ?? 0),
+      0,
+    );
+  }, [state.selections]);
 
   const addByCode = (prev: PlanState, code: string) => {
-    const course = COURSES.find((c) => c.code === code);
+    const course = getCourseIndex(COURSES).get(code);
     if (!course) return prev;
     // 优先挑一组不撞当前课表的班别；若正在按学期筛选，先试该学期的班别。
     // 只按当前学期视图里看得见的时间来避让，否则切到秋季视图后仍会被春季班别挡住。
@@ -144,13 +165,12 @@ function Index() {
 
   // 加入课程是用户操作，可能产生提示；保持 addByCode 纯函数给批量载入示例用。
   const handleAdd = (code: string) => {
+    const course = getCourseIndex(COURSES).get(code);
+    if (!course || state.selections.some((s) => s.code === code)) return;
     // 状态更新仍走函数式，连续点击不会互相覆盖。
     setState((prev) => addByCode(prev, code));
-    // 用当前状态预判结果：只是用来决定要不要提示，不参与写入。
-    const preview = addByCode(state, code);
-    if (preview === state) return;
     // 目录里有大量没有上课时间的班别：加进去课表是空的，必须当场说清楚。
-    if (!resolveBlocks(preview, COURSES).some((block) => block.code === code)) {
+    if (!courseHasUsableTime(course, state)) {
       toast(`${code} 没有可用的上课时间`, {
         description: "课表上不会显示它；可在卡片里的「编辑时间段」补上。",
       });
@@ -316,6 +336,7 @@ function Index() {
               <ControlPanel
                 courses={visibleCourses}
                 allCourses={COURSES}
+                blocks={blocks}
                 selectedTerm={selectedTerm}
                 onSelectTerm={setSelectedTerm}
                 selectedLevel={selectedLevel}

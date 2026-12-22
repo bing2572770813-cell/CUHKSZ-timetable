@@ -13,9 +13,10 @@ import { useEffect, useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { blocksForTerm, fittingPicks, resolveBlocks } from "@/lib/schedule/state";
+import { blocksForTerm, fittingPicks, getCourseIndex, resolveBlocks } from "@/lib/schedule/state";
 import { summarizeMeetings } from "@/lib/schedule/time";
 import type {
+  Block,
   Course,
   Meeting,
   PlanState,
@@ -67,6 +68,65 @@ function hasUsableTime(course: Course): boolean {
 /** Why a course can or cannot join the current timetable; drives both the badge and the filter. */
 type FitStatus = "selected" | "no-time" | "excluded" | "clash" | "fit";
 
+interface FitResult {
+  status: FitStatus;
+  picks: Partial<Record<SectionType, string>> | null;
+}
+
+function sameMeetingTimes(a: readonly Meeting[], b: readonly Meeting[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i]!.day !== b[i]!.day || a[i]!.start !== b[i]!.start || a[i]!.end !== b[i]!.end) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function serializeTimeState(state: PlanState, courseIndex: ReadonlyMap<string, Course>): string {
+  const normalizedOverrides: Record<
+    string,
+    Record<string, { day: number; start: number; end: number }[]>
+  > = {};
+  for (const [code, sections] of Object.entries(state.overrides)) {
+    const course = courseIndex.get(code);
+    const normalizedSections: Record<string, { day: number; start: number; end: number }[]> = {};
+    for (const [sectionId, meetings] of Object.entries(sections)) {
+      const baseMeetings = course?.sections.find((s) => s.id === sectionId)?.meetings ?? [];
+      if (sameMeetingTimes(meetings, baseMeetings)) continue;
+      normalizedSections[sectionId] = meetings.map(({ day, start, end }) => ({ day, start, end }));
+    }
+    if (Object.keys(normalizedSections).length > 0) {
+      normalizedOverrides[code] = normalizedSections;
+    }
+  }
+  return JSON.stringify({
+    selections: state.selections.map((s) => ({ code: s.code, picks: s.picks })),
+    overrides: normalizedOverrides,
+  });
+}
+
+function deserializeTimeState(serialized: string): PlanState {
+  const parsed = JSON.parse(serialized) as {
+    selections: { code: string; picks: Selection["picks"] }[];
+    overrides: Record<string, Record<string, { day: number; start: number; end: number }[]>>;
+  };
+  return {
+    selections: parsed.selections.map((s) => ({ code: s.code, picks: s.picks, bg: "", fg: "" })),
+    overrides: Object.fromEntries(
+      Object.entries(parsed.overrides).map(([code, sections]) => [
+        code,
+        Object.fromEntries(
+          Object.entries(sections).map(([sectionId, meetings]) => [
+            sectionId,
+            meetings.map((m) => ({ ...m, location: "" })),
+          ]),
+        ),
+      ]),
+    ),
+  };
+}
+
 function Chips({
   label,
   options,
@@ -108,6 +168,8 @@ export interface ControlPanelProps {
   courses: readonly Course[];
   /** Every course in the catalogue; lookups, occupancy and exclusions must not use the filtered list. */
   allCourses: readonly Course[];
+  /** Optional precomputed blocks for the current term; falls back to resolveBlocks when omitted. */
+  blocks?: readonly Block[];
   selectedTerm: "ALL" | "FALL" | "SPRING";
   onSelectTerm: (term: "ALL" | "FALL" | "SPRING") => void;
   selectedLevel: "ALL" | "UG" | "PG";
@@ -128,6 +190,7 @@ export interface ControlPanelProps {
 export function ControlPanel({
   courses,
   allCourses,
+  blocks,
   selectedTerm,
   onSelectTerm,
   selectedLevel,
@@ -160,56 +223,80 @@ export function ControlPanel({
     for (const course of courses) counts.set(course.school, (counts.get(course.school) ?? 0) + 1);
     return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4);
   }, [courses]);
-  const selectedCodeList = useMemo(() => state.selections.map((s) => s.code), [state.selections]);
+  const allCourseIndex = useMemo(() => getCourseIndex(allCourses), [allCourses]);
+
+  const selectedCodesKey = state.selections.map((s) => s.code).join("\0");
+  const selectedCodeList = useMemo(
+    () => (selectedCodesKey === "" ? [] : selectedCodesKey.split("\0")),
+    [selectedCodesKey],
+  );
   const selectedCodes = useMemo(() => new Set(selectedCodeList), [selectedCodeList]);
 
-  // 已选课表占用的时间块。只算当前学期视图里的块：切到秋季后，春季班别不该挡住新增课程。
+  // 仅包含影响时间的排课数据（课号、班别选择与覆盖时间段的 day/start/end），
+  // 从而让改配色（setColors）和仅改教室地点保持稳定引用，不触发冲突重算。
+  const timeStateKey = serializeTimeState(state, allCourseIndex);
+  const timeState = useMemo(() => deserializeTimeState(timeStateKey), [timeStateKey]);
+
+  const blocksTimeKey = useMemo(
+    () => (blocks ? blocks.map((b) => `${b.day}:${b.start}-${b.end}`).join("|") : null),
+    [blocks],
+  );
+
+  // 已选课表占用的时间块。优先复用父组件已算好的 blocks，仅在独立调用未传入时兜底计算。
   const occupiedMeetings = useMemo<Meeting[]>(() => {
-    const blocks = blocksForTerm(resolveBlocks(state, allCourses), selectedTerm);
-    return blocks.map((b) => ({
+    if (blocksTimeKey !== null) {
+      if (blocksTimeKey === "") return [];
+      return blocksTimeKey.split("|").map((entry) => {
+        const [day, range] = entry.split(":");
+        const [start, end] = (range ?? "").split("-");
+        return { day: Number(day), start: Number(start), end: Number(end), location: "" };
+      });
+    }
+    return blocksForTerm(resolveBlocks(timeState, allCourses), selectedTerm).map((b) => ({
       day: b.day,
       start: b.start,
       end: b.end,
-      location: b.location,
+      location: "",
     }));
-  }, [state, allCourses, selectedTerm]);
+  }, [blocksTimeKey, timeState, allCourses, selectedTerm]);
 
   // 与已选课程互为互斥的课程代码（任一方列出即算）。
   const excludedBySelection = useMemo(() => {
     const blocked = new Set<string>();
     if (selectedCodeList.length === 0) return blocked;
-    const selected = new Set(selectedCodeList);
     for (const course of allCourses) {
-      if (course.exclusions.some((code) => selected.has(code))) blocked.add(course.code);
+      if (course.exclusions.some((code) => selectedCodes.has(code))) blocked.add(course.code);
     }
     for (const code of selectedCodeList) {
-      const course = allCourses.find((c) => c.code === code);
+      const course = allCourseIndex.get(code);
       for (const other of course?.exclusions ?? []) blocked.add(other);
     }
     return blocked;
-  }, [allCourses, selectedCodeList]);
+  }, [allCourses, allCourseIndex, selectedCodeList, selectedCodes]);
 
-  // 每门课的加入判定：既有真实的“能否排出无冲突班别组合”，也对时间未知的课诚实。
-  // picks 就是点「加入」时真正会用的班别，列表摘要因此可以显示真实时间而不是默认班别。
-  const fitMap = useMemo(() => {
-    const map = new Map<
-      string,
-      { status: FitStatus; picks: Partial<Record<SectionType, string>> | null }
-    >();
-    for (const course of courses) {
+  // 按需计算每门课的加入判定，并在同一时间排课态下缓存结果：
+  // 无筛选条件时不跑 fittingPicks；关闭「仅看无冲突」时只算当前可见切片（最多 60 行）。
+  const getFit = useMemo(() => {
+    const cache = new Map<string, FitResult>();
+    return (course: Course): FitResult => {
+      const cached = cache.get(course.code);
+      if (cached) return cached;
+
+      let result: FitResult;
       if (selectedCodes.has(course.code)) {
-        map.set(course.code, { status: "selected", picks: null });
+        result = { status: "selected", picks: null };
       } else if (excludedBySelection.has(course.code)) {
-        map.set(course.code, { status: "excluded", picks: null });
+        result = { status: "excluded", picks: null };
       } else if (!hasUsableTime(course)) {
-        map.set(course.code, { status: "no-time", picks: null });
+        result = { status: "no-time", picks: null };
       } else {
-        const picks = fittingPicks(state, course, occupiedMeetings);
-        map.set(course.code, { status: picks ? "fit" : "clash", picks });
+        const picks = fittingPicks(timeState, course, occupiedMeetings);
+        result = { status: picks ? "fit" : "clash", picks };
       }
-    }
-    return map;
-  }, [courses, selectedCodes, excludedBySelection, state, occupiedMeetings]);
+      cache.set(course.code, result);
+      return result;
+    };
+  }, [selectedCodes, excludedBySelection, timeState, occupiedMeetings]);
 
   // 统计高级筛选抽屉里当前激活的条件数量（用于在折叠态展示角标）
   const activeAdvancedCount = useMemo(() => {
@@ -242,7 +329,12 @@ export function ControlPanel({
   const activeSlotConfig =
     TIME_SLOT_OPTIONS.find((t) => t.id === selectedTimeSlot) ?? TIME_SLOT_OPTIONS[0];
 
-  const filtered = useMemo(() => {
+  const hasAnyFilterActive = keyword !== "" || onlyAvailableNoConflict || activeAdvancedCount > 0;
+  // 没有任何检索条件时只展示引导，不渲染上千行课程。
+  const hasCriteria = hasAnyFilterActive || school !== ALL;
+
+  const baseFiltered = useMemo(() => {
+    if (!hasCriteria) return [];
     return courses.filter((c) => {
       // 1. 关键词与学院
       if (school !== ALL && c.school !== school) return false;
@@ -254,15 +346,10 @@ export function ControlPanel({
         return false;
       }
 
-      // 2. 仅看能真正无冲突加入的课程（时间未知的课也会被过滤掉）
-      if (onlyAvailableNoConflict && fitMap.get(c.code)?.status !== "fit") {
-        return false;
-      }
-
-      // 3. 周几与上课时段精细筛选（只要该课存在任意班别在所选周几/时段上课即命中）
+      // 2. 周几与上课时段精细筛选（只要该课存在任意班别在所选周几/时段上课即命中）
       if (selectedDays.length > 0 || selectedTimeSlot !== "ALL") {
         const hasMatchingSection = c.sections.some((sec) => {
-          const meetings = getEffectiveMeetings(c.code, sec, state);
+          const meetings = getEffectiveMeetings(c.code, sec, timeState);
           return meetings.some((m) => {
             const matchDay = selectedDays.length === 0 || selectedDays.includes(m.day);
             const matchSlot =
@@ -278,20 +365,21 @@ export function ControlPanel({
       return true;
     });
   }, [
+    hasCriteria,
     courses,
     school,
     keyword,
-    onlyAvailableNoConflict,
-    fitMap,
     selectedDays,
     selectedTimeSlot,
     activeSlotConfig,
-    state,
+    timeState,
   ]);
 
-  const hasAnyFilterActive = keyword !== "" || onlyAvailableNoConflict || activeAdvancedCount > 0;
-  // 没有任何检索条件时只展示引导，不渲染上千行课程。
-  const hasCriteria = hasAnyFilterActive || school !== ALL;
+  const filtered = useMemo(() => {
+    // 仅看能真正无冲突加入的课程（时间未知的课也会被过滤掉）
+    if (!onlyAvailableNoConflict) return baseFiltered;
+    return baseFiltered.filter((course) => getFit(course).status === "fit");
+  }, [baseFiltered, onlyAvailableNoConflict, getFit]);
 
   const [visibleLimit, setVisibleLimit] = useState(LIST_STEP);
   useEffect(() => {
@@ -590,7 +678,7 @@ export function ControlPanel({
         ) : (
           <ul className="grid gap-2">
             {state.selections.map((selection) => {
-              const course = allCourses.find((c) => c.code === selection.code);
+              const course = allCourseIndex.get(selection.code);
               if (!course) return null;
               return (
                 <SelectedCourseCard
@@ -653,8 +741,8 @@ export function ControlPanel({
             <ul className="grid gap-2">
               {filtered.slice(0, visibleLimit).map((course) => {
                 const selected = selectedCodes.has(course.code);
-                const fit = fitMap.get(course.code);
-                const fitStatus = fit?.status ?? "fit";
+                const fit = getFit(course);
+                const fitStatus = fit.status;
                 // 摘要显示点「加入」后真正会用的班别；没有可用班别时退回到第一个有时间段的班别。
                 const lecture =
                   course.sections.find((s) => s.id === fit?.picks?.LEC) ??
