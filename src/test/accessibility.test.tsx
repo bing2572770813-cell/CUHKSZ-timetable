@@ -371,4 +371,10 @@ describe("Navigation landmarks, heading sequence, progressbars, and target/focus
       expect(btn.className).toMatch(/border-(slate-500|indigo-600|amber-700)/);
     }
   });
+
+  it("makes the horizontally scrollable WeekCalendar grid keyboard-focusable", () => {
+    render(<WeekCalendar blocks={[]} slots={new Map()} conflictKeys={new Set()} />);
+    const scrollRegion = screen.getByRole("region", { name: "周历课程表横向滚动区域" });
+    expect(scrollRegion.getAttribute("tabindex")).toBe("0");
+  });
 });

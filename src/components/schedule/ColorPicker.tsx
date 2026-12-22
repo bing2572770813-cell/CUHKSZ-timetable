@@ -28,7 +28,7 @@ export function ColorPicker({
               onClick={() => onChange({ bg: preset.bg, fg: preset.fg })}
               className={cn(
                 "grid size-7 cursor-pointer place-items-center rounded-md border text-[11px] font-semibold transition-transform hover:scale-110 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
-                active ? "border-foreground ring-2 ring-ring" : "border-foreground/25",
+                active ? "border-foreground ring-2 ring-ring" : "border-input",
               )}
               style={{ backgroundColor: preset.bg, color: preset.fg }}
             >

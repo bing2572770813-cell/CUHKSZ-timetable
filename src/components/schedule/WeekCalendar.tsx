@@ -100,7 +100,12 @@ export function WeekCalendar({
         )}
       </div>
 
-      <div className="overflow-x-auto">
+      <div
+        tabIndex={0}
+        role="region"
+        aria-label="周历课程表横向滚动区域"
+        className="overflow-x-auto rounded-b-xl focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      >
         <div className="min-w-[680px] px-2 pb-4 pt-2">
           <div className={cn(COLUMNS, "border-b border-border pb-2")}>
             <div />

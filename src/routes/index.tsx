@@ -353,13 +353,13 @@ function Index() {
         )}
       </header>
 
-      <ConflictBanner conflicts={conflicts} exclusions={exclusions} />
-
       <main
         id="main-content"
         tabIndex={-1}
         className="mx-auto w-full max-w-[1500px] flex-1 px-3.5 py-3.5 focus:outline-hidden sm:px-4 sm:py-4"
       >
+        <ConflictBanner conflicts={conflicts} exclusions={exclusions} />
+
         {mainView === "schedule" && (
           <div className="grid items-start gap-4 sm:gap-5 lg:grid-cols-[380px_minmax(0,1fr)]">
             <div className={cn(mobileTab !== "panel" && "hidden lg:block")}>

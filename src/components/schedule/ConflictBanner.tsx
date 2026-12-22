@@ -56,7 +56,7 @@ export function ConflictBanner({
   if (conflicts.length === 0 && exclusions.length === 0) return null;
   const groups = groupConflicts(conflicts);
   return (
-    <div className="mx-auto grid w-full max-w-[1500px] gap-2 px-4 pt-4">
+    <div className="mb-4 grid w-full gap-2">
       {conflicts.length > 0 && (
         <div
           role="alert"
