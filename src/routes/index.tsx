@@ -431,6 +431,64 @@ function Index() {
     });
   };
 
+  const focusCourseInPanel = (code: string) => {
+    setMobileTab("panel");
+    window.requestAnimationFrame(() => {
+      const card = document.querySelector<HTMLElement>(`[data-testid="selected-${code}"]`);
+      card?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    });
+  };
+
+  const controlPanel = (
+    <ControlPanel
+      courses={visibleCourses}
+      allCourses={allCourses}
+      courseByCode={courseByCode}
+      courseIndexByCode={courseIndexByCode}
+      exclusionIndex={exclusionIndex}
+      occupiedByDay={occupiedByDay}
+      catalogLoading={catalogLoading}
+      catalogError={catalogError}
+      onRetryCatalog={retryCatalog}
+      hasPendingSharedLink={Boolean(initialSearchRef.current.s)}
+      selectedTerm={selectedTerm}
+      onSelectTerm={setSelectedTerm}
+      selectedLevel={selectedLevel}
+      onSelectLevel={setSelectedLevel}
+      state={state}
+      conflictCodes={conflictCodes}
+      exclusionCodes={exclusionCodes}
+      onAdd={handleAdd}
+      onRemove={removeByCode}
+      onPick={(code, type, sectionId) => setState((prev) => setPick(prev, code, type, sectionId))}
+      onColors={(code, colors) => setState((prev) => setColors(prev, code, colors))}
+      onMeetings={(code, sectionId, meetings) =>
+        setState((prev) => setMeetings(prev, code, sectionId, meetings))
+      }
+      onResetMeetings={(code, sectionId) =>
+        setState((prev) => resetMeetings(prev, code, sectionId))
+      }
+      onLoadExample={() => setState(EXAMPLE_CODES.reduce(addByCode, EMPTY_STATE))}
+      onOpenMobileCalendar={() => setMobileTab("calendar")}
+    />
+  );
+
+  const weekCalendar = (
+    <WeekCalendar
+      blocks={blocks}
+      slots={slots}
+      conflictKeys={conflictKeys}
+      termLabel={termLabel}
+      hasSelections={state.selections.length > 0}
+      courses={allCourses}
+      state={state}
+      onPick={(code, type, sectionId) => setState((prev) => setPick(prev, code, type, sectionId))}
+      onColors={(code, colors) => setState((prev) => setColors(prev, code, colors))}
+      onRemove={removeByCode}
+      onFocusCourse={focusCourseInPanel}
+    />
+  );
+
   return (
     <div className="flex min-h-screen flex-col bg-background" data-ready={ready}>
       <header className="border-b border-border bg-card/70">
@@ -600,50 +658,12 @@ function Index() {
       <main className="mx-auto w-full max-w-[1500px] flex-1 px-3.5 py-3.5 sm:px-4 sm:py-4">
         {mainView === "schedule" && (
           <div className="grid items-start gap-4 sm:gap-5 lg:grid-cols-[380px_minmax(0,1fr)]">
-            <div className={cn(mobileTab !== "panel" && "hidden lg:block")}>
-              <ControlPanel
-                courses={visibleCourses}
-                allCourses={allCourses}
-                courseByCode={courseByCode}
-                courseIndexByCode={courseIndexByCode}
-                exclusionIndex={exclusionIndex}
-                occupiedByDay={occupiedByDay}
-                catalogLoading={catalogLoading}
-                catalogError={catalogError}
-                onRetryCatalog={retryCatalog}
-                hasPendingSharedLink={Boolean(initialSearchRef.current.s)}
-                selectedTerm={selectedTerm}
-                onSelectTerm={setSelectedTerm}
-                selectedLevel={selectedLevel}
-                onSelectLevel={setSelectedLevel}
-                state={state}
-                conflictCodes={conflictCodes}
-                exclusionCodes={exclusionCodes}
-                onAdd={handleAdd}
-                onRemove={removeByCode}
-                onPick={(code, type, sectionId) =>
-                  setState((prev) => setPick(prev, code, type, sectionId))
-                }
-                onColors={(code, colors) => setState((prev) => setColors(prev, code, colors))}
-                onMeetings={(code, sectionId, meetings) =>
-                  setState((prev) => setMeetings(prev, code, sectionId, meetings))
-                }
-                onResetMeetings={(code, sectionId) =>
-                  setState((prev) => resetMeetings(prev, code, sectionId))
-                }
-                onLoadExample={() => setState(EXAMPLE_CODES.reduce(addByCode, EMPTY_STATE))}
-                onOpenMobileCalendar={() => setMobileTab("calendar")}
-              />
+            <div className={cn("min-w-0", mobileTab !== "panel" && "hidden lg:block")}>
+              {controlPanel}
             </div>
 
             <div className={cn("min-w-0", mobileTab !== "calendar" && "hidden lg:block")}>
-              <WeekCalendar
-                blocks={blocks}
-                slots={slots}
-                conflictKeys={conflictKeys}
-                termLabel={termLabel}
-                hasSelections={state.selections.length > 0}
-              />
+              {weekCalendar}
             </div>
           </div>
         )}
@@ -655,17 +675,17 @@ function Index() {
         )}
 
         {mainView === "split" && (
-          <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
-            <WeekCalendar
-              blocks={blocks}
-              slots={slots}
-              conflictKeys={conflictKeys}
-              termLabel={termLabel}
-              hasSelections={state.selections.length > 0}
-            />
-            <Suspense fallback={<DegreeProgressFallback />}>
-              <DegreeProgressPanel plannedCourseCodes={plannedCourseCodes} />
-            </Suspense>
+          <div
+            data-testid="split-view"
+            className="grid items-start gap-4 lg:grid-cols-[300px_minmax(0,1fr)] xl:grid-cols-[290px_minmax(0,1.25fr)_minmax(0,1fr)] 2xl:grid-cols-[340px_minmax(0,1.25fr)_minmax(0,1fr)]"
+          >
+            <div className="min-w-0">{controlPanel}</div>
+            <div className="min-w-0 xl:sticky xl:top-4">{weekCalendar}</div>
+            <div className="min-w-0 lg:col-start-2 xl:col-start-auto">
+              <Suspense fallback={<DegreeProgressFallback />}>
+                <DegreeProgressPanel plannedCourseCodes={plannedCourseCodes} />
+              </Suspense>
+            </div>
           </div>
         )}
       </main>

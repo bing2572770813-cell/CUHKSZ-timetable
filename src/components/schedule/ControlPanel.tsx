@@ -128,8 +128,8 @@ function Chips({
             className={cn(
               "cursor-pointer rounded-full border px-2.5 py-1 text-xs transition-colors",
               value === option
-                ? "border-primary bg-primary text-primary-foreground"
-                : "border-border bg-background hover:bg-accent",
+                ? "border-primary bg-primary font-medium text-primary-foreground shadow-2xs"
+                : "border-border bg-background text-foreground hover:bg-accent",
             )}
           >
             {option}
@@ -467,7 +467,7 @@ export function ControlPanel({
             className={cn(
               "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
               onlyAvailableNoConflict
-                ? "border-emerald-600 bg-emerald-600 text-white"
+                ? "border-primary bg-primary text-primary-foreground shadow-2xs"
                 : "border-border bg-background text-foreground hover:bg-accent",
             )}
           >
@@ -548,10 +548,13 @@ export function ControlPanel({
 
         {/* 第二层：渐进式展开的精细筛选抽屉 */}
         {showAdvancedFilters && (
-          <div className="grid gap-3 border-t border-border/70 pt-2.5">
+          <div
+            data-testid="advanced-filters"
+            className="grid gap-3 rounded-lg border border-border/70 bg-muted/30 p-2.5"
+          >
             {/* 周几筛选（支持多选） */}
             <div className="grid grid-cols-[2.75rem_minmax(0,1fr)] items-start gap-2">
-              <span className="pt-1 text-xs text-muted-foreground">周几</span>
+              <span className="pt-1 text-xs font-medium text-muted-foreground">周几</span>
               <div className="flex flex-wrap gap-1.5" role="group" aria-label="上课星期筛选">
                 <button
                   type="button"
@@ -560,8 +563,8 @@ export function ControlPanel({
                   className={cn(
                     "cursor-pointer rounded-full border px-2.5 py-1 text-xs transition-colors",
                     selectedDays.length === 0
-                      ? "border-primary bg-primary text-primary-foreground"
-                      : "border-border bg-background hover:bg-accent",
+                      ? "border-primary bg-primary font-medium text-primary-foreground shadow-2xs"
+                      : "border-border bg-background text-foreground hover:bg-accent",
                   )}
                 >
                   不限
@@ -577,8 +580,8 @@ export function ControlPanel({
                       className={cn(
                         "cursor-pointer rounded-full border px-2.5 py-1 text-xs transition-colors",
                         active
-                          ? "border-primary bg-primary text-primary-foreground"
-                          : "border-border bg-background hover:bg-accent",
+                          ? "border-primary bg-primary font-medium text-primary-foreground shadow-2xs"
+                          : "border-border bg-background text-foreground hover:bg-accent",
                       )}
                     >
                       {dayLabel(day)}
@@ -590,7 +593,7 @@ export function ControlPanel({
 
             {/* 上课时段筛选 */}
             <div className="grid grid-cols-[2.75rem_minmax(0,1fr)] items-start gap-2">
-              <span className="pt-1 text-xs text-muted-foreground">时段</span>
+              <span className="pt-1 text-xs font-medium text-muted-foreground">时段</span>
               <div className="flex flex-wrap gap-1.5" role="group" aria-label="上课时段筛选">
                 {TIME_SLOT_OPTIONS.map((slot) => {
                   const active = selectedTimeSlot === slot.id;
@@ -603,15 +606,15 @@ export function ControlPanel({
                       className={cn(
                         "cursor-pointer rounded-full border px-2.5 py-1 text-xs transition-colors",
                         active
-                          ? "border-primary bg-primary text-primary-foreground"
-                          : "border-border bg-background hover:bg-accent",
+                          ? "border-primary bg-primary font-medium text-primary-foreground shadow-2xs"
+                          : "border-border bg-background text-foreground hover:bg-accent",
                       )}
                     >
                       {slot.label}
                       {slot.hint ? (
                         <span
                           className={cn(
-                            "ml-1 text-[10px]",
+                            "ml-1 text-[10px] tabular-nums",
                             active ? "text-primary-foreground/85" : "text-muted-foreground",
                           )}
                         >
@@ -626,9 +629,13 @@ export function ControlPanel({
 
             <Chips label="学院" options={schools} value={school} onChange={setSchool} />
 
-            <div className="grid grid-cols-[2.75rem_minmax(0,1fr)] items-center gap-2">
-              <span className="text-xs text-muted-foreground">学期</span>
-              <div className="flex flex-wrap items-center gap-1.5">
+            <div className="grid grid-cols-[2.75rem_minmax(0,1fr)] items-start gap-x-2 gap-y-1.5">
+              <span className="pt-1 text-xs font-medium text-muted-foreground">学期</span>
+              <div
+                className="flex flex-wrap items-center gap-1.5"
+                role="group"
+                aria-label="学期筛选"
+              >
                 {(
                   [
                     { value: "ALL", label: ALL_FILTER },
@@ -641,27 +648,32 @@ export function ControlPanel({
                     <button
                       key={item.value}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => onSelectTerm(item.value)}
-                      className={
+                      className={cn(
+                        "cursor-pointer rounded-full border px-2.5 py-1 text-xs transition-colors",
                         active
-                          ? "cursor-pointer rounded-full bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground"
-                          : "cursor-pointer rounded-full border border-border bg-background px-2.5 py-1 text-xs text-foreground hover:bg-muted"
-                      }
+                          ? "border-primary bg-primary font-medium text-primary-foreground shadow-2xs"
+                          : "border-border bg-background text-foreground hover:bg-accent",
+                      )}
                     >
                       {item.label}
                     </button>
                   );
                 })}
               </div>
+              <p className="col-start-2 text-[11px] leading-relaxed text-muted-foreground">
+                周历只画该学期的班别；课程列表也按开课学期过滤，加入时会优先选该学期的班别。
+              </p>
             </div>
 
-            <p className="col-start-2 text-[11px] text-muted-foreground">
-              周历只画该学期的班别；课程列表也按开课学期过滤，加入时会优先选该学期的班别。
-            </p>
-
             <div className="grid grid-cols-[2.75rem_minmax(0,1fr)] items-center gap-2">
-              <span className="text-xs text-muted-foreground">层次</span>
-              <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs font-medium text-muted-foreground">层次</span>
+              <div
+                className="flex flex-wrap items-center gap-1.5"
+                role="group"
+                aria-label="层次筛选"
+              >
                 {(
                   [
                     { value: "ALL", label: "全部" },
@@ -674,18 +686,38 @@ export function ControlPanel({
                     <button
                       key={item.value}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => onSelectLevel(item.value)}
-                      className={
+                      className={cn(
+                        "cursor-pointer rounded-full border px-2.5 py-1 text-xs transition-colors",
                         active
-                          ? "cursor-pointer rounded-full bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground"
-                          : "cursor-pointer rounded-full border border-border bg-background px-2.5 py-1 text-xs text-foreground hover:bg-muted"
-                      }
+                          ? "border-primary bg-primary font-medium text-primary-foreground shadow-2xs"
+                          : "border-border bg-background text-foreground hover:bg-accent",
+                      )}
                     >
                       {item.label}
                     </button>
                   );
                 })}
               </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 border-t border-border/60 pt-2 text-[11px] text-muted-foreground">
+              <span className="tabular-nums">
+                当前匹配{" "}
+                <strong className="font-semibold text-foreground">{filtered.length}</strong> /{" "}
+                {courses.length} 门课程
+              </span>
+              {hasAnyFilterActive && (
+                <button
+                  type="button"
+                  onClick={resetAllFilters}
+                  className="inline-flex cursor-pointer items-center gap-1 font-medium text-primary hover:underline"
+                >
+                  <RotateCcw className="size-3" />
+                  清空筛选
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -870,10 +902,10 @@ export function ControlPanel({
                             className={cn(
                               "rounded px-1.5 py-0.5 text-[10px] font-medium",
                               fitStatus === "fit"
-                                ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                                ? "bg-primary/10 text-primary"
                                 : fitStatus === "no-time"
                                   ? "bg-muted text-muted-foreground"
-                                  : "bg-amber-500/10 text-amber-700 dark:text-amber-400",
+                                  : "bg-caution-soft text-caution-foreground",
                             )}
                           >
                             {fitStatus === "fit"
