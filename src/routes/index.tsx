@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { CalendarDays, Columns2, GraduationCap, ListChecks, Loader2 } from "lucide-react";
+import { CalendarDays, Columns2, GraduationCap, ListChecks, Loader2, Sparkles } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
@@ -78,6 +78,13 @@ const loadDegreeProgressPanel = () =>
 
 const DegreeProgressPanel = lazy(loadDegreeProgressPanel);
 
+const loadCampusDaydreamPanel = () =>
+  import("@/components/schedule/CampusDaydreamPanel").then((m) => ({
+    default: m.CampusDaydreamPanel,
+  }));
+
+const CampusDaydreamPanel = lazy(loadCampusDaydreamPanel);
+
 const EMPTY_COURSES: readonly Course[] = [];
 const EMPTY_COURSE_MAP: ReadonlyMap<string, Course> = new Map();
 const EMPTY_INDEX_MAP: ReadonlyMap<string, CourseIndexEntry> = new Map();
@@ -115,12 +122,33 @@ function DegreeProgressFallback() {
   );
 }
 
+function DaydreamFallback() {
+  return (
+    <div
+      role="status"
+      aria-busy="true"
+      aria-label="正在进入白日梦境"
+      className="grid gap-4 rounded-2xl border border-daydream/30 bg-card p-6 shadow-sm"
+    >
+      <div className="flex items-center gap-2 text-xs text-daydream-foreground">
+        <Loader2 className="size-3.5 animate-spin" />
+        正在展开平行学期…
+      </div>
+      <div className="h-24 animate-pulse rounded-xl bg-daydream-soft/60" />
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="h-40 animate-pulse rounded-xl bg-muted/60" />
+        <div className="h-40 animate-pulse rounded-xl bg-muted/60" />
+      </div>
+    </div>
+  );
+}
+
 const CREDIT = "2026 AI Vibe Coding 大赛";
 const TITLE = "选课试排器｜课表试排与冲突检测";
 const DESCRIPTION =
   "基于真实课程数据试排课表、检测冲突、用链接分享，实际开课与时间请以教务系统为准。";
 
-type MainView = "schedule" | "progress" | "split";
+type MainView = "schedule" | "progress" | "split" | "daydream";
 
 interface IndexSearch extends PlanSearch {
   plan?: string;
@@ -351,6 +379,10 @@ function Index() {
 
   const prefetchDegreeProgress = useCallback(() => {
     void loadDegreeProgressPanel();
+  }, []);
+
+  const prefetchDaydream = useCallback(() => {
+    void loadCampusDaydreamPanel();
   }, []);
 
   // 【2 的位置】从 state.selections 提取当前已选课程代码，传给修读进度组件做“本学期拟选”双色预览
@@ -587,9 +619,9 @@ function Index() {
     setMobileTab("panel");
   }, []);
 
-  // When viewing Degree Progress alone, `/` or `Cmd/Ctrl+K` switches back to schedule and focuses search.
+  // When viewing Degree Progress or Daydream Mode alone, `/` or `Cmd/Ctrl+K` switches back to schedule and focuses search.
   useEffect(() => {
-    if (mainView !== "progress") return;
+    if (mainView !== "progress" && mainView !== "daydream") return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (!isSearchShortcut(event)) return;
       event.preventDefault();
@@ -771,6 +803,24 @@ function Index() {
                 <Columns2 className="size-3.5" aria-hidden="true" />
                 课表 + 进度对照
               </Button>
+              <Button
+                type="button"
+                size="sm"
+                aria-pressed={mainView === "daydream"}
+                variant={mainView === "daydream" ? "default" : "outline"}
+                onMouseEnter={prefetchDaydream}
+                onFocus={prefetchDaydream}
+                onClick={() => setMainView("daydream")}
+                className={cn(
+                  "gap-1.5",
+                  mainView === "daydream"
+                    ? "bg-daydream text-primary-foreground hover:bg-daydream/90"
+                    : "border-daydream/40 text-daydream-foreground hover:bg-daydream-soft",
+                )}
+              >
+                <Sparkles className="size-3.5" aria-hidden="true" />
+                白日梦境
+              </Button>
             </div>
 
             {mainView !== "progress" && (
@@ -878,7 +928,9 @@ function Index() {
           />
         )}
         <ConflictBanner conflicts={conflicts} exclusions={exclusions} />
-        {mainView !== "progress" && <LoadInsightsStrip insights={insights} />}
+        {(mainView === "schedule" || mainView === "split") && (
+          <LoadInsightsStrip insights={insights} />
+        )}
 
         {mainView === "schedule" && (
           <div className="grid items-start gap-4 sm:gap-5 lg:grid-cols-[380px_minmax(0,1fr)]">
@@ -911,6 +963,27 @@ function Index() {
               </Suspense>
             </div>
           </div>
+        )}
+
+        {mainView === "daydream" && (
+          <Suspense fallback={<DaydreamFallback />}>
+            <CampusDaydreamPanel
+              blocks={blocks}
+              courseByCode={courseByCode}
+              credits={displayedCredits}
+              conflictCount={conflicts.length}
+              scheduleId={activePlan.id}
+              scheduleName={activePlan.name}
+              selectedTerm={selectedTerm}
+              termLabel={termLabel}
+              onLoadExample={() => {
+                const next = EXAMPLE_CODES.reduce(addByCode, EMPTY_STATE);
+                setState(next);
+                setLiveAnnouncement(`已载入示例课表，共 ${next.selections.length} 门课程`);
+              }}
+              onReturnToSchedule={() => setMainView("schedule")}
+            />
+          </Suspense>
         )}
       </main>
 

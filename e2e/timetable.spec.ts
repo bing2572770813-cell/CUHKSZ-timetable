@@ -211,6 +211,46 @@ test.describe("CUHKSZ Timetable E2E & WCAG 2.2 Accessibility", () => {
     await expect(page.getByRole("progressbar", { name: "方案总修读进度" })).toBeVisible();
     await assertZeroAxeViolations(page, `${testInfo.project.name} degree progress view`);
 
+    // Audit Campus Daydream Mode in light mode and dark mode.
+    const daydreamBtn = page.getByRole("button", { name: "白日梦境" });
+    await daydreamBtn.click();
+    await expect(daydreamBtn).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("daydream-panel")).toBeVisible();
+    await assertNoHorizontalOverflow(page, `${testInfo.project.name} daydream light view`);
+    await assertZeroAxeViolations(page, `${testInfo.project.name} daydream light view`);
+
+    // Toggle dark mode and verify zero WCAG 2.2 AA violations and zero overflow in dark mode.
+    await page.getByRole("button", { name: /深色模式/ }).click();
+    await expect(page.locator("html")).toHaveClass(/dark/);
+    await assertNoHorizontalOverflow(page, `${testInfo.project.name} daydream dark view`);
+    await assertZeroAxeViolations(page, `${testInfo.project.name} daydream dark view`);
+
     expect(errors.pageErrors, "Expected 0 uncaught page errors").toEqual([]);
+  });
+
+  test("persists Campus Daydream RPG quest XP without affecting multi-plan timetable state", async ({
+    page,
+  }, testInfo) => {
+    const errors = trackPageErrors(page);
+
+    await gotoAndWaitForCatalog(page);
+    await page.getByRole("button", { name: "载入示例课表" }).click();
+    await expect(page.getByRole("banner")).toContainText("已选 4 门");
+
+    await page.getByRole("button", { name: "白日梦境" }).click();
+    await expect(page.getByTestId("daydream-panel")).toBeVisible();
+
+    const firstQuestBtn = page.getByRole("button", { name: "完成打卡" }).first();
+    await firstQuestBtn.click();
+    await expect(page.getByRole("button", { name: "已打卡" }).first()).toBeVisible();
+    await assertNoHorizontalOverflow(page, `${testInfo.project.name} daydream quest checked`);
+
+    // Reload and verify both timetable courses and Daydream RPG XP persisted independently.
+    await page.reload();
+    await expect(page.getByRole("banner")).toContainText("已选 4 门");
+    await page.getByRole("button", { name: "白日梦境" }).click();
+    await expect(page.getByRole("button", { name: "已打卡" }).first()).toBeVisible();
+
+    errors.assertNoErrors();
   });
 });
