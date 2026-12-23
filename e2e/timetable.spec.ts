@@ -339,4 +339,73 @@ test.describe("CUHKSZ Timetable E2E & WCAG 2.2 Accessibility", () => {
 
     expect(errors.pageErrors, "Expected 0 uncaught page errors").toEqual([]);
   });
+
+  test("supports direct on-grid section switching with grouped hover, clash-free toggle, keyboard cancel, and WCAG 2.2 AA", async ({
+    page,
+  }, testInfo) => {
+    const errors = trackPageErrors(page);
+    const isMobile = testInfo.project.name === "mobile";
+
+    await gotoAndWaitForCatalog(page);
+    await searchAndAddCourse(page, "ACT2111");
+
+    if (isMobile) {
+      await page.getByRole("tab", { name: /周课表/ }).click();
+    }
+
+    // Open ACT2111 block popover and enter on-grid switching mode
+    const actBlock = page.locator('[data-testid="cal-block"][data-code="ACT2111"]').first();
+    await expect(actBlock).toBeVisible();
+    await actBlock.click();
+    await expect(page.getByTestId("cal-block-popover")).toBeVisible();
+
+    const gridSwitchBtn = page.getByTestId("switch-on-grid-ACT2111-LEC");
+    await expect(gridSwitchBtn).toBeVisible();
+    await gridSwitchBtn.click();
+
+    const banner = page.getByTestId("section-switch-banner");
+    await expect(banner).toBeVisible();
+    await expect(banner).toContainText("ACT2111 · LEC");
+
+    // Verify zero horizontal overflow and zero WCAG 2.2 AA violations in switching mode (light)
+    await assertNoHorizontalOverflow(page, `${testInfo.project.name} section switching light`);
+    await assertZeroAxeViolations(page, `${testInfo.project.name} section switching light`);
+
+    // Hover a paired multi-day alternative (FALL_L07 has Tue & Thu meetings) and verify both highlight
+    const l07Options = page.locator(
+      '[data-testid="switch-option-block"][data-section-id="FALL_L07"]',
+    );
+    await expect(l07Options).toHaveCount(2);
+    if (!isMobile) {
+      await l07Options.first().hover();
+      await expect(l07Options.nth(0)).toHaveAttribute("data-group-hovered", "true");
+      await expect(l07Options.nth(1)).toHaveAttribute("data-group-hovered", "true");
+    }
+
+    // Toggle clash-free filter on and off
+    const filterToggle = page.getByTestId("switch-clash-free-toggle");
+    await filterToggle.click();
+    await expect(filterToggle).toHaveAttribute("aria-checked", "true");
+    await filterToggle.click();
+    await expect(filterToggle).toHaveAttribute("aria-checked", "false");
+
+    // Press Escape to cancel without mutating state
+    await page.keyboard.press("Escape");
+    await expect(banner).toBeHidden();
+
+    // Re-enter switching mode, switch to FALL_L07 in one click, and verify sidebar stays synced
+    await actBlock.click();
+    await page.getByTestId("switch-on-grid-ACT2111-LEC").click();
+    await expect(banner).toBeVisible();
+    await l07Options.first().click();
+    await expect(banner).toBeHidden();
+
+    if (isMobile) {
+      await page.getByRole("tab", { name: /选课与已选/ }).click();
+    }
+    const sidebarSelect = page.getByLabel("ACT2111 LEC 班别");
+    await expect(sidebarSelect).toHaveValue("FALL_L07");
+
+    expect(errors.pageErrors, "Expected 0 uncaught page errors").toEqual([]);
+  });
 });

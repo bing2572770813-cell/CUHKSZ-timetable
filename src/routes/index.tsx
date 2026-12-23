@@ -849,6 +849,7 @@ function Index() {
       conflictKeys={conflictKeys}
       conflicts={conflicts}
       termLabel={termLabel}
+      selectedTerm={selectedTerm}
       hasSelections={state.selections.length > 0}
       courses={allCourses}
       courseByCode={courseByCode}
@@ -859,6 +860,7 @@ function Index() {
       onFocusCourse={focusCourseInPanel}
       highlightedCode={highlightedCode}
       onHighlightCourse={setHighlightedCode}
+      onAnnounce={setLiveAnnouncement}
     />
   );
 

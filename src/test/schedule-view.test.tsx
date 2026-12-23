@@ -401,3 +401,336 @@ describe("keyboard-first course search shortcuts", () => {
     externalInput.remove();
   });
 });
+
+describe("on-grid section switching mode in WeekCalendar", () => {
+  const multiSectionCourse: Course = {
+    code: "ACT2111",
+    name: "财务会计导论",
+    credits: 3,
+    language: "English",
+    quota: 80,
+    school: "SME",
+    level: "UG",
+    terms: ["FALL", "SPRING"],
+    prerequisites: [],
+    exclusions: [],
+    note: "",
+    sections: [
+      {
+        id: "FALL_L04",
+        term: "FALL",
+        type: "LEC",
+        label: "LEC 04",
+        instructor: "Xinyi HUANG",
+        meetings: [
+          { day: 1, start: 630, end: 710, location: "B206" },
+          { day: 3, start: 630, end: 710, location: "B206" },
+        ],
+      },
+      {
+        id: "FALL_L05",
+        term: "FALL",
+        type: "LEC",
+        label: "LEC 05",
+        instructor: "Prof. Zhang",
+        meetings: [
+          { day: 2, start: 630, end: 710, location: "A102" },
+          { day: 4, start: 630, end: 710, location: "A102" },
+        ],
+      },
+      {
+        id: "FALL_L06",
+        term: "FALL",
+        type: "LEC",
+        label: "LEC 06",
+        instructor: "Prof. Li",
+        meetings: [
+          { day: 1, start: 810, end: 890, location: "A103" },
+          { day: 3, start: 810, end: 890, location: "A103" },
+        ],
+      },
+      {
+        id: "SPRING_L01",
+        term: "SPRING",
+        type: "LEC",
+        label: "LEC 01",
+        instructor: "Spring Prof",
+        meetings: [{ day: 5, start: 630, end: 710, location: "C101" }],
+      },
+      {
+        id: "FALL_T01",
+        term: "FALL",
+        type: "TUT",
+        label: "TUT 01",
+        instructor: "TA One",
+        meetings: [{ day: 5, start: 810, end: 860, location: "D101" }],
+      },
+    ],
+  };
+
+  const staCourse: Course = {
+    code: "STA2001",
+    name: "概率论与数理统计",
+    credits: 3,
+    language: "English",
+    quota: 60,
+    school: "SDS",
+    level: "UG",
+    terms: ["FALL"],
+    prerequisites: [],
+    exclusions: [],
+    note: "",
+    sections: [
+      {
+        id: "FALL_L01",
+        term: "FALL",
+        type: "LEC",
+        label: "LEC 01",
+        instructor: "Prof. Wang",
+        meetings: [{ day: 1, start: 810, end: 890, location: "B101" }],
+      },
+    ],
+  };
+
+  const baseBlocks: Block[] = [
+    {
+      key: "ACT2111:FALL_L04:0",
+      code: "ACT2111",
+      sectionId: "FALL_L04",
+      term: "FALL",
+      label: "LEC 04",
+      day: 1,
+      start: 630,
+      end: 710,
+      location: "B206",
+      instructor: "Xinyi HUANG",
+      bg: "#1e5c45",
+      fg: "#ffffff",
+    },
+    {
+      key: "ACT2111:FALL_L04:1",
+      code: "ACT2111",
+      sectionId: "FALL_L04",
+      term: "FALL",
+      label: "LEC 04",
+      day: 3,
+      start: 630,
+      end: 710,
+      location: "B206",
+      instructor: "Xinyi HUANG",
+      bg: "#1e5c45",
+      fg: "#ffffff",
+    },
+    {
+      key: "ACT2111:FALL_T01:0",
+      code: "ACT2111",
+      sectionId: "FALL_T01",
+      term: "FALL",
+      label: "TUT 01",
+      day: 5,
+      start: 810,
+      end: 860,
+      location: "D101",
+      instructor: "TA One",
+      bg: "#1e5c45",
+      fg: "#ffffff",
+    },
+    {
+      key: "STA2001:FALL_L01:0",
+      code: "STA2001",
+      sectionId: "FALL_L01",
+      term: "FALL",
+      label: "LEC 01",
+      day: 1,
+      start: 810,
+      end: 890,
+      location: "B101",
+      instructor: "Prof. Wang",
+      bg: "#475569",
+      fg: "#ffffff",
+    },
+  ];
+
+  const baseSlots = new Map<string, Slot>(baseBlocks.map((b) => [b.key, { col: 0, cols: 1 }]));
+  const baseState: PlanState = {
+    selections: [
+      {
+        code: "ACT2111",
+        picks: { LEC: "FALL_L04", TUT: "FALL_T01" },
+        bg: "#1e5c45",
+        fg: "#ffffff",
+      },
+      { code: "STA2001", picks: { LEC: "FALL_L01" }, bg: "#475569", fg: "#ffffff" },
+    ],
+    overrides: {},
+  };
+
+  it("enters switching mode from popover, highlights paired meetings on hover/focus, filters clashes, and switches in one click", () => {
+    const onPick = vi.fn();
+    const onAnnounce = vi.fn();
+
+    render(
+      <WeekCalendar
+        blocks={baseBlocks}
+        slots={baseSlots}
+        conflictKeys={new Set()}
+        termLabel="秋季"
+        selectedTerm="FALL"
+        hasSelections
+        courses={[multiSectionCourse, staCourse]}
+        state={baseState}
+        onPick={onPick}
+        onAnnounce={onAnnounce}
+      />,
+    );
+
+    // Open ACT2111 popover
+    const monBlock = screen.getByRole("group", { name: /ACT2111 LEC 04，周一/ });
+    fireEvent.click(monBlock);
+
+    // Multi-section LEC shows grid switch trigger; single-section TUT does not
+    const switchTrigger = screen.getByTestId("switch-on-grid-ACT2111-LEC");
+    expect(switchTrigger.textContent).toContain("3 个班别");
+    expect(screen.queryByTestId("switch-on-grid-ACT2111-TUT")).toBeNull();
+
+    // Enter switching mode
+    fireEvent.click(switchTrigger);
+    expect(screen.getByTestId("section-switch-banner").textContent).toContain("ACT2111 · LEC");
+    expect(onAnnounce).toHaveBeenCalledWith(
+      expect.stringContaining("已进入 ACT2111 LEC 课表切换模式"),
+    );
+
+    // Out-of-term SPRING_L01 must not appear when selectedTerm="FALL"
+    const options = screen.getAllByTestId("switch-option-block");
+    expect(options.some((el) => el.getAttribute("data-section-id") === "SPRING_L01")).toBe(false);
+
+    // Paired Tue/Thu FALL_L05 blocks are clash-free; FALL_L06 clashes with STA2001
+    const l05Buttons = options.filter((el) => el.getAttribute("data-section-id") === "FALL_L05");
+    const l06Buttons = options.filter((el) => el.getAttribute("data-section-id") === "FALL_L06");
+    expect(l05Buttons).toHaveLength(2);
+    expect(l06Buttons).toHaveLength(2);
+    expect(l05Buttons[0]!.getAttribute("data-conflict")).toBe("false");
+    expect(l06Buttons[0]!.getAttribute("data-conflict")).toBe("true");
+    expect(l05Buttons[0]!.getAttribute("aria-label")).toContain("Prof. Zhang");
+    expect(l05Buttons[0]!.getAttribute("aria-label")).toContain("无冲突");
+    expect(l06Buttons[0]!.getAttribute("aria-label")).toContain("STA2001");
+
+    // Hovering Tuesday FALL_L05 highlights both Tuesday and Thursday meetings
+    fireEvent.mouseEnter(l05Buttons[0]!);
+    expect(l05Buttons[0]!.getAttribute("data-group-hovered")).toBe("true");
+    expect(l05Buttons[1]!.getAttribute("data-group-hovered")).toBe("true");
+    fireEvent.mouseLeave(l05Buttons[0]!);
+
+    // Focusing Thursday FALL_L05 also highlights both meetings
+    fireEvent.focus(l05Buttons[1]!);
+    expect(l05Buttons[0]!.getAttribute("data-group-hovered")).toBe("true");
+    expect(l05Buttons[1]!.getAttribute("data-group-hovered")).toBe("true");
+
+    // Toggling clash-free filter hides clashing FALL_L06 immediately
+    const filterToggle = screen.getByTestId("switch-clash-free-toggle");
+    expect(filterToggle.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(filterToggle);
+    expect(filterToggle.getAttribute("aria-checked")).toBe("true");
+    const remaining = screen.getAllByTestId("switch-option-block");
+    expect(remaining.every((el) => el.getAttribute("data-section-id") === "FALL_L05")).toBe(true);
+
+    // One-click switches section, calls onPick once, announces, and exits switching mode
+    fireEvent.click(remaining[0]!);
+    expect(onPick).toHaveBeenCalledTimes(1);
+    expect(onPick).toHaveBeenCalledWith("ACT2111", "LEC", "FALL_L05");
+    expect(screen.queryByTestId("section-switch-banner")).toBeNull();
+    expect(onAnnounce).toHaveBeenCalledWith(expect.stringContaining("切换为 LEC 05"));
+  });
+
+  it("cancels switching mode without mutating state on Escape, current-section click, cancel button, and empty grid click", () => {
+    const onPick = vi.fn();
+    const onAnnounce = vi.fn();
+
+    render(
+      <WeekCalendar
+        blocks={baseBlocks}
+        slots={baseSlots}
+        conflictKeys={new Set()}
+        selectedTerm="FALL"
+        hasSelections
+        courses={[multiSectionCourse, staCourse]}
+        state={baseState}
+        onPick={onPick}
+        onAnnounce={onAnnounce}
+      />,
+    );
+
+    const enterMode = () => {
+      fireEvent.click(screen.getByRole("group", { name: /ACT2111 LEC 04，周一/ }));
+      fireEvent.click(screen.getByTestId("switch-on-grid-ACT2111-LEC"));
+      expect(screen.getByTestId("section-switch-banner")).toBeTruthy();
+    };
+
+    // 1. Escape key cancels
+    enterMode();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("section-switch-banner")).toBeNull();
+
+    // 2. Clicking current section exits without mutating
+    enterMode();
+    fireEvent.click(screen.getAllByTestId("switch-current-block")[0]!);
+    expect(screen.queryByTestId("section-switch-banner")).toBeNull();
+
+    // 3. Clicking banner cancel button exits without mutating
+    enterMode();
+    fireEvent.click(screen.getByTestId("switch-cancel-btn"));
+    expect(screen.queryByTestId("section-switch-banner")).toBeNull();
+
+    // 4. Clicking empty calendar column space exits without mutating
+    enterMode();
+    fireEvent.click(screen.getByTestId("day-6"));
+    expect(screen.queryByTestId("section-switch-banner")).toBeNull();
+
+    expect(onPick).not.toHaveBeenCalled();
+    expect(onAnnounce).toHaveBeenCalledWith("已取消 ACT2111 LEC 班别切换");
+  });
+
+  it("auto-enables clash-free filter when a course exceeds 12 alternative sections", () => {
+    const eng = COURSES.find((c) => c.code === "ENG1001")!;
+    const fallLecs = eng.sections.filter((s) => s.term === "FALL" && s.type === "LEC");
+    const first = fallLecs[0]!;
+    const firstMeeting = first.meetings[0]!;
+    const engBlock: Block = {
+      key: `ENG1001:${first.id}:0`,
+      code: "ENG1001",
+      sectionId: first.id,
+      term: "FALL",
+      label: first.label,
+      day: firstMeeting.day,
+      start: firstMeeting.start,
+      end: firstMeeting.end,
+      location: firstMeeting.location,
+      instructor: first.instructor,
+      bg: "#d97706",
+      fg: "#ffffff",
+    };
+    const engState: PlanState = {
+      selections: [{ code: "ENG1001", picks: { LEC: first.id }, bg: "#d97706", fg: "#ffffff" }],
+      overrides: {},
+    };
+
+    render(
+      <WeekCalendar
+        blocks={[engBlock]}
+        slots={new Map([[engBlock.key, { col: 0, cols: 1 }]])}
+        conflictKeys={new Set()}
+        selectedTerm="FALL"
+        hasSelections
+        courses={[eng]}
+        state={engState}
+        onPick={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId("cal-block"));
+    fireEvent.click(screen.getByTestId("switch-on-grid-ENG1001-LEC"));
+
+    const toggle = screen.getByTestId("switch-clash-free-toggle");
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+  });
+});
