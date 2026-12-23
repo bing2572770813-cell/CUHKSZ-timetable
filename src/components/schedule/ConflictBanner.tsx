@@ -1,4 +1,5 @@
 import { AlertTriangle, Info } from "lucide-react";
+import { memo } from "react";
 
 import type { Conflict, ExclusionPair } from "@/lib/schedule/conflicts";
 import { dayLabel, formatRange } from "@/lib/schedule/time";
@@ -46,7 +47,7 @@ function groupConflicts(conflicts: Conflict[]): ConflictGroup[] {
   return [...groups.values()];
 }
 
-export function ConflictBanner({
+export const ConflictBanner = memo(function ConflictBanner({
   conflicts,
   exclusions,
 }: {
@@ -100,4 +101,4 @@ export function ConflictBanner({
       )}
     </div>
   );
-}
+});

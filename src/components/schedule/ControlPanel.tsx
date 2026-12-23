@@ -11,7 +11,15 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import {
+  memo,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -182,7 +190,7 @@ export interface ControlPanelProps {
   onHighlightCourse?: (code: string | null) => void;
 }
 
-export function ControlPanel({
+export const ControlPanel = memo(function ControlPanel({
   courses,
   allCourses,
   courseByCode,
@@ -327,13 +335,17 @@ export function ControlPanel({
     setOnlyAvailableNoConflict(false);
   };
 
-  const keyword = query.trim().toLowerCase();
+  const deferredQuery = useDeferredValue(query);
+  const keyword = deferredQuery.trim().toLowerCase();
   const activeSlotConfig =
     TIME_SLOT_OPTIONS.find((t) => t.id === selectedTimeSlot) ?? TIME_SLOT_OPTIONS[0];
 
-  const hasAnyFilterActive = keyword !== "" || onlyAvailableNoConflict || activeAdvancedCount > 0;
+  const hasAnyFilterActive =
+    query.trim() !== "" || keyword !== "" || onlyAvailableNoConflict || activeAdvancedCount > 0;
   // 没有任何检索条件时只展示引导，不渲染上千行课程，也不提前扫描全量课程冲突。
-  const hasCriteria = hasAnyFilterActive || school !== ALL_FILTER;
+  // 使用 deferred keyword 触发列表与冲突计算，避免紧急输入帧对旧空关键词重复扫描 60 行。
+  const hasCriteria =
+    keyword !== "" || onlyAvailableNoConflict || activeAdvancedCount > 0 || school !== ALL_FILTER;
 
   const removeBtnRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const emptySelectedRef = useRef<HTMLDivElement>(null);
@@ -408,26 +420,30 @@ export function ControlPanel({
 
       if (hasDayFilter || hasSlotFilter) {
         const hasOverrides = state.overrides[c.code] !== undefined;
-        if (entry && !hasOverrides && selectedTerm === "ALL") {
-          if (hasDayFilter && (entry.dayMask & selectedDayMask) === 0) return false;
-          if (hasSlotFilter && (entry.slotMask & slotBit) === 0) return false;
+        if (entry && !hasOverrides) {
+          const courseDayMask =
+            selectedTerm === "ALL" ? entry.dayMask : entry.dayMaskByTerm[selectedTerm];
+          const courseSlotMask =
+            selectedTerm === "ALL" ? entry.slotMask : entry.slotMaskByTerm[selectedTerm];
+          if (hasDayFilter && (courseDayMask & selectedDayMask) === 0) return false;
+          if (hasSlotFilter && (courseSlotMask & slotBit) === 0) return false;
           // 仅按星期或仅按时段筛选时，位掩码即为精确结果（O(1)）；同时启用两者时再校验同一时间段同时命中。
           if (!hasDayFilter || !hasSlotFilter) return true;
         }
 
         const hasMatchingSection = sectionsForTerm(c, selectedTerm).some((sec) => {
-          const meetings = getEffectiveMeetings(c.code, sec, state.overrides).filter(
-            isUsableMeeting,
-          );
-          return meetings.some((m) => {
+          const meetings = getEffectiveMeetings(c.code, sec, state.overrides);
+          for (const m of meetings) {
+            if (!isUsableMeeting(m)) continue;
             const matchDay =
               !hasDayFilter || (m.day >= 1 && m.day <= 6 && (selectedDayMask & (1 << m.day)) !== 0);
             const matchSlot =
               !hasSlotFilter ||
               !activeSlotConfig ||
               (m.start < activeSlotConfig.endMin && m.end > activeSlotConfig.startMin);
-            return matchDay && matchSlot;
-          });
+            if (matchDay && matchSlot) return true;
+          }
+          return false;
         });
         if (!hasMatchingSection) return false;
       }
@@ -916,6 +932,7 @@ export function ControlPanel({
                 <SelectedCourseCard
                   key={course.code}
                   course={course}
+                  indexEntry={searchIndex.get(course.code)}
                   selection={selection}
                   state={state}
                   selectedTerm={selectedTerm}
@@ -1036,7 +1053,9 @@ export function ControlPanel({
                   (fit?.picks?.LEC
                     ? termSections.find((s) => s.id === fit.picks?.LEC)
                     : undefined) ??
-                  (selectedTerm === "ALL" ? entry?.defaultLecture : undefined) ??
+                  (selectedTerm === "ALL"
+                    ? entry?.defaultLecture
+                    : entry?.defaultLectureByTerm[selectedTerm]) ??
                   termSections.find(
                     (s) =>
                       s.type === "LEC" &&
@@ -1128,4 +1147,4 @@ export function ControlPanel({
       </section>
     </aside>
   );
-}
+});

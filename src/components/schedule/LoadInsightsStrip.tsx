@@ -1,4 +1,5 @@
 import { AlertCircle, BarChart3, CalendarCheck, Clock, Sunrise } from "lucide-react";
+import { memo } from "react";
 
 import type { ScheduleInsights } from "@/lib/schedule/analytics";
 import { dayLabel, formatRange, formatTime } from "@/lib/schedule/time";
@@ -7,7 +8,9 @@ export interface LoadInsightsStripProps {
   insights: ScheduleInsights;
 }
 
-export function LoadInsightsStrip({ insights }: LoadInsightsStripProps) {
+export const LoadInsightsStrip = memo(function LoadInsightsStrip({
+  insights,
+}: LoadInsightsStripProps) {
   if (insights.totalMinutes === 0) return null;
 
   const freeDaysText =
@@ -81,4 +84,4 @@ export function LoadInsightsStrip({ insights }: LoadInsightsStripProps) {
       </div>
     </section>
   );
-}
+});

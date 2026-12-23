@@ -1,5 +1,5 @@
 import { Check, Link2 } from "lucide-react";
-import { useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { buildShareUrl } from "@/lib/schedule/shareLink";
@@ -30,8 +30,21 @@ export interface ShareButtonProps {
   planName?: string;
 }
 
-export function ShareButton({ search, state, planName }: ShareButtonProps) {
+export const ShareButton = memo(function ShareButton({
+  search,
+  state,
+  planName,
+}: ShareButtonProps) {
   const [status, setStatus] = useState<"idle" | "copied" | "failed">("idle");
+  const resetTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (resetTimerRef.current !== null) {
+        window.clearTimeout(resetTimerRef.current);
+      }
+    };
+  }, []);
 
   const copy = async () => {
     let url: string;
@@ -45,7 +58,13 @@ export function ShareButton({ search, state, planName }: ShareButtonProps) {
       url = `${window.location.origin}${window.location.pathname}${query ? `?${query}` : ""}`;
     }
     setStatus((await copyText(url)) ? "copied" : "failed");
-    window.setTimeout(() => setStatus("idle"), 2000);
+    if (resetTimerRef.current !== null) {
+      window.clearTimeout(resetTimerRef.current);
+    }
+    resetTimerRef.current = window.setTimeout(() => {
+      resetTimerRef.current = null;
+      setStatus("idle");
+    }, 2000);
   };
 
   const statusAnnouncement =
@@ -81,4 +100,4 @@ export function ShareButton({ search, state, planName }: ShareButtonProps) {
       </span>
     </>
   );
-}
+});

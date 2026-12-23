@@ -27,34 +27,49 @@ export interface BlockConflictDetail {
 }
 
 /**
- * Indexes all pairwise conflicts by each participating block's unique key,
- * preserving the exact overlapping time window [start, end] for fast tooltip & popover rendering.
+ * Indexes an already-computed list of pairwise conflicts by each participating block's unique key,
+ * avoiding redundant `findConflicts` scans when callers already hold the conflict list.
  */
-export function indexConflictsByBlockKey(
-  blocks: readonly Block[],
+export function indexConflictsFromList(
+  conflicts: readonly Conflict[],
 ): Map<string, BlockConflictDetail[]> {
   const byKey = new Map<string, BlockConflictDetail[]>();
-  const conflicts = findConflicts(blocks);
   for (const conflict of conflicts) {
-    const forA = byKey.get(conflict.a.key) ?? [];
+    let forA = byKey.get(conflict.a.key);
+    if (!forA) {
+      forA = [];
+      byKey.set(conflict.a.key, forA);
+    }
     forA.push({
       other: conflict.b,
       day: conflict.day,
       start: conflict.start,
       end: conflict.end,
     });
-    byKey.set(conflict.a.key, forA);
 
-    const forB = byKey.get(conflict.b.key) ?? [];
+    let forB = byKey.get(conflict.b.key);
+    if (!forB) {
+      forB = [];
+      byKey.set(conflict.b.key, forB);
+    }
     forB.push({
       other: conflict.a,
       day: conflict.day,
       start: conflict.start,
       end: conflict.end,
     });
-    byKey.set(conflict.b.key, forB);
   }
   return byKey;
+}
+
+/**
+ * Indexes all pairwise conflicts by each participating block's unique key,
+ * preserving the exact overlapping time window [start, end] for fast tooltip & popover rendering.
+ */
+export function indexConflictsByBlockKey(
+  blocks: readonly Block[],
+): Map<string, BlockConflictDetail[]> {
+  return indexConflictsFromList(findConflicts(blocks));
 }
 
 export function findConflicts(blocks: readonly Block[]): Conflict[] {
@@ -93,12 +108,32 @@ export interface ExclusionPair {
 }
 
 /** Pairs of selected courses where either one lists the other as an exclusion. */
-export function findExclusions(codes: string[], courses: CourseLookup): ExclusionPair[] {
+export function findExclusions(
+  codes: readonly string[],
+  courses: CourseLookup,
+  exclusionIndex?: ReadonlyMap<string, ReadonlySet<string>>,
+): ExclusionPair[] {
+  if (codes.length < 2) return [];
+  const pairs: ExclusionPair[] = [];
+  if (exclusionIndex) {
+    for (let i = 0; i < codes.length; i += 1) {
+      const a = codes[i]!;
+      const related = exclusionIndex.get(a);
+      if (!related) continue;
+      for (let j = i + 1; j < codes.length; j += 1) {
+        const b = codes[j]!;
+        if (related.has(b)) {
+          pairs.push({ a, b });
+        }
+      }
+    }
+    return pairs;
+  }
+
   const byCode: ReadonlyMap<string, Course> = isCourseMap(courses)
     ? courses
     : new Map(courses.map((course) => [course.code, course]));
   const selected = codes.map((code) => byCode.get(code));
-  const pairs: ExclusionPair[] = [];
   for (let i = 0; i < codes.length; i += 1) {
     const a = codes[i]!;
     const courseA = selected[i];
@@ -123,28 +158,48 @@ export interface Slot {
  * every block in a cluster gets an equal share of the day column, so two clashing blocks
  * take half each.
  */
-export function layoutBlocks(blocks: Block[]): Map<string, Slot> {
+export function layoutBlocks(blocks: readonly Block[]): Map<string, Slot> {
   const slots = new Map<string, Slot>();
-  const days = new Set(blocks.map((b) => b.day));
-  for (const day of days) {
-    const sorted = blocks
-      .filter((b) => b.day === day)
-      .sort((a, b) => a.start - b.start || a.end - b.end);
+  if (blocks.length === 0) return slots;
+  const byDay: Block[][] = [[], [], [], [], [], [], []];
+  for (const block of blocks) {
+    if (block.day >= 1 && block.day <= 6) {
+      byDay[block.day]!.push(block);
+    }
+  }
+  for (let day = 1; day <= 6; day += 1) {
+    const sorted = byDay[day]!;
+    if (sorted.length === 0) continue;
+    if (sorted.length === 1) {
+      slots.set(sorted[0]!.key, { col: 0, cols: 1 });
+      continue;
+    }
+    sorted.sort((a, b) => a.start - b.start || a.end - b.end);
     let cluster: { key: string; col: number }[] = [];
     let columnEnds: number[] = [];
     let clusterEnd = -1;
     const flush = () => {
-      for (const item of cluster) slots.set(item.key, { col: item.col, cols: columnEnds.length });
+      const cols = columnEnds.length;
+      for (let i = 0; i < cluster.length; i += 1) {
+        const item = cluster[i]!;
+        slots.set(item.key, { col: item.col, cols });
+      }
       cluster = [];
       columnEnds = [];
     };
     for (const block of sorted) {
       if (block.start >= clusterEnd) flush();
-      let col = columnEnds.findIndex((end) => end <= block.start);
+      let col = -1;
+      for (let c = 0; c < columnEnds.length; c += 1) {
+        if (columnEnds[c]! <= block.start) {
+          col = c;
+          break;
+        }
+      }
       if (col === -1) col = columnEnds.length;
       columnEnds[col] = block.end;
       cluster.push({ key: block.key, col });
-      clusterEnd = Math.max(clusterEnd, block.end);
+      if (block.end > clusterEnd) clusterEnd = block.end;
     }
     flush();
   }

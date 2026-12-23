@@ -1,4 +1,10 @@
-import { blocksForTerm, fittingPicks, getMeetings, resolveBlocks } from "./state";
+import {
+  blocksForTerm,
+  fittingPicks,
+  getMeetings,
+  groupMeetingsByDay,
+  resolveBlocks,
+} from "./state";
 import { isUsableMeeting } from "./time";
 import type { Course, Meeting, PlanState, Section, SectionType, Term, TermFilter } from "./types";
 
@@ -126,7 +132,7 @@ export function evaluateCourseFits(
 ): Map<string, CourseFit> {
   const selectedCodeList = state.selections.map((s) => s.code);
   const selectedCodes = new Set(selectedCodeList);
-  const occupiedMeetings = occupiedMeetingsForTerm(state, allCourses, term);
+  const occupiedIndex = groupMeetingsByDay(occupiedMeetingsForTerm(state, allCourses, term));
   const excludedBySelection = excludedCodesForSelection(selectedCodeList, allCourses);
   const preferredTerm = term === "ALL" ? undefined : term;
 
@@ -139,7 +145,7 @@ export function evaluateCourseFits(
     } else if (!hasUsableTime(course)) {
       map.set(course.code, { status: "no-time", picks: null });
     } else {
-      const picks = fittingPicks(state, course, occupiedMeetings, preferredTerm);
+      const picks = fittingPicks(state, course, occupiedIndex, preferredTerm);
       map.set(course.code, { status: picks ? "fit" : "clash", picks });
     }
   }

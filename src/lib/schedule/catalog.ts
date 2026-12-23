@@ -50,11 +50,28 @@ export function buildCourseSearchIndex(courses: readonly Course[]): Map<string, 
     let usableLecture: Section | undefined;
     let firstLecture: Section | undefined;
 
+    let fallDayMask = 0;
+    let springDayMask = 0;
+    let fallSlotMask = 0;
+    let springSlotMask = 0;
+    let hasFallUsableTime = false;
+    let hasSpringUsableTime = false;
+    let fallUsableLecture: Section | undefined;
+    let fallFirstLecture: Section | undefined;
+    let springUsableLecture: Section | undefined;
+    let springFirstLecture: Section | undefined;
+
     for (const section of course.sections) {
+      const isFall = section.term === "FALL";
       switch (section.type) {
         case "LEC":
           lec.push(section);
           if (!firstLecture) firstLecture = section;
+          if (isFall) {
+            if (!fallFirstLecture) fallFirstLecture = section;
+          } else if (!springFirstLecture) {
+            springFirstLecture = section;
+          }
           break;
         case "TUT":
           tut.push(section);
@@ -72,25 +89,46 @@ export function buildCourseSearchIndex(courses: readonly Course[]): Map<string, 
 
       let sectionHasUsable = false;
       for (const meeting of section.meetings) {
-        if (meeting.day >= 1 && meeting.day <= 6) {
-          dayMask |= 1 << meeting.day;
-        }
-        if (meeting.start < meeting.end) {
+        const usable = meeting.start < meeting.end;
+        if (usable) {
           sectionHasUsable = true;
           hasDefaultUsableTime = true;
+          if (isFall) hasFallUsableTime = true;
+          else hasSpringUsableTime = true;
         }
+        if (meeting.day >= 1 && meeting.day <= 6) {
+          const dBit = 1 << meeting.day;
+          dayMask |= dBit;
+          if (usable) {
+            if (isFall) fallDayMask |= dBit;
+            else springDayMask |= dBit;
+          }
+        }
+        let mSlot = 0;
         if (meeting.start < MORNING_END && meeting.end > MORNING_START) {
-          slotMask |= TIME_SLOT_BIT.MORNING;
+          mSlot |= TIME_SLOT_BIT.MORNING;
         }
         if (meeting.start < AFTERNOON_END && meeting.end > MORNING_END) {
-          slotMask |= TIME_SLOT_BIT.AFTERNOON;
+          mSlot |= TIME_SLOT_BIT.AFTERNOON;
         }
         if (meeting.start < EVENING_END && meeting.end > AFTERNOON_END) {
-          slotMask |= TIME_SLOT_BIT.EVENING;
+          mSlot |= TIME_SLOT_BIT.EVENING;
+        }
+        if (mSlot !== 0) {
+          slotMask |= mSlot;
+          if (usable) {
+            if (isFall) fallSlotMask |= mSlot;
+            else springSlotMask |= mSlot;
+          }
         }
       }
-      if (section.type === "LEC" && sectionHasUsable && !usableLecture) {
-        usableLecture = section;
+      if (section.type === "LEC" && sectionHasUsable) {
+        if (!usableLecture) usableLecture = section;
+        if (isFall) {
+          if (!fallUsableLecture) fallUsableLecture = section;
+        } else if (!springUsableLecture) {
+          springUsableLecture = section;
+        }
       }
     }
 
@@ -110,6 +148,13 @@ export function buildCourseSearchIndex(courses: readonly Course[]): Map<string, 
       slotMask,
       hasDefaultUsableTime,
       defaultLecture: usableLecture ?? firstLecture,
+      dayMaskByTerm: { FALL: fallDayMask, SPRING: springDayMask },
+      slotMaskByTerm: { FALL: fallSlotMask, SPRING: springSlotMask },
+      hasUsableTimeByTerm: { FALL: hasFallUsableTime, SPRING: hasSpringUsableTime },
+      defaultLectureByTerm: {
+        FALL: fallUsableLecture ?? fallFirstLecture,
+        SPRING: springUsableLecture ?? springFirstLecture,
+      },
     });
   }
   return indexByCode;

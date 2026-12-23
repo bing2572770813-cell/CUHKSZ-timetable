@@ -16,7 +16,7 @@ import {
   VolumeX,
   Wand2,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -58,7 +58,7 @@ export interface CampusDaydreamPanelProps {
   onReturnToSchedule: () => void;
 }
 
-export function CampusDaydreamPanel({
+export const CampusDaydreamPanel = memo(function CampusDaydreamPanel({
   blocks,
   courseByCode,
   credits,
@@ -85,6 +85,9 @@ export function CampusDaydreamPanel({
   const [liveStatus, setLiveStatus] = useState("");
 
   const engineRef = useRef<SoundscapeEngine | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+  const saveTimerRef = useRef<number | null>(null);
+  const deferredFriendInput = useDeferredValue(friendInput);
 
   useEffect(() => {
     setCompletedQuestIds(loadCompletedQuestIds(scheduleId, selectedTerm));
@@ -96,6 +99,8 @@ export function CampusDaydreamPanel({
     return () => {
       engine.dispose();
       engineRef.current = null;
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
     };
   }, []);
 
@@ -136,11 +141,11 @@ export function CampusDaydreamPanel({
       }
       return blocksForTerm(resolveBlocks(state, courseByCode), selectedTerm);
     }
-    if (!friendInput.trim()) return null;
-    const parsed = parseFriendScheduleInput(friendInput, courseByCode);
+    if (!deferredFriendInput.trim()) return null;
+    const parsed = parseFriendScheduleInput(deferredFriendInput, courseByCode);
     if (!parsed) return null;
     return blocksForTerm(resolveBlocks(parsed, courseByCode), selectedTerm);
-  }, [activeFriendPreset, friendInput, courseByCode, selectedTerm]);
+  }, [activeFriendPreset, deferredFriendInput, courseByCode, selectedTerm]);
 
   const sharedWindows = useMemo(() => {
     if (!friendBlocks) return null;
@@ -225,7 +230,11 @@ export function CampusDaydreamPanel({
       setCopiedPostcard(true);
       setLiveStatus("已复制时间旅行明信片到剪贴板");
       toast("已复制梦境明信片", { description: "可以发给朋友或存进备忘录，16 周后再拆封！" });
-      window.setTimeout(() => setCopiedPostcard(false), 2000);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopiedPostcard(false);
+      }, 2000);
     } catch {
       toast("复制失败", { description: "当前环境不支持自动剪贴板写入，可手动选中上方文字复制。" });
     }
@@ -251,7 +260,11 @@ export function CampusDaydreamPanel({
       toast("已保存明信片图片 (PNG)", {
         description: "高清暮色插画已下载，可以直接发朋友圈或微信好友！",
       });
-      window.setTimeout(() => setSavedPostcardPng(false), 2200);
+      if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = window.setTimeout(() => {
+        saveTimerRef.current = null;
+        setSavedPostcardPng(false);
+      }, 2200);
     } catch {
       toast("导出图片失败", { description: "生成明信片图片时遇到异常，请稍后重试。" });
     } finally {
@@ -889,4 +902,4 @@ export function CampusDaydreamPanel({
       )}
     </section>
   );
-}
+});

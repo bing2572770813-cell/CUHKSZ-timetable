@@ -11,11 +11,16 @@ import {
   User,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { indexConflictsByBlockKey, type Slot } from "@/lib/schedule/conflicts";
+import {
+  indexConflictsByBlockKey,
+  indexConflictsFromList,
+  type Conflict,
+  type Slot,
+} from "@/lib/schedule/conflicts";
 import { formatTerm } from "@/lib/schedule/filters";
 import { PRESETS } from "@/lib/schedule/palette";
 import { getMeetings } from "@/lib/schedule/state";
@@ -58,6 +63,10 @@ export interface WeekCalendarProps {
   hasSelections?: boolean;
   /** 课程目录与当前状态：传入后可在课表块弹层里查看详情、切换班别/配色或移除课程。 */
   courses?: readonly Course[];
+  /** 可选预建课程索引 Map，传入后可避免在组件内重复遍历全量课程目录。 */
+  courseByCode?: ReadonlyMap<string, Course>;
+  /** 可选预计算冲突列表，传入后可避免颜色变更时重复运行 findConflicts。 */
+  conflicts?: readonly Conflict[];
   state?: PlanState;
   onPick?: (code: string, type: SectionType, sectionId: string) => void;
   onColors?: (code: string, colors: Partial<Pick<Selection, "bg" | "fg">>) => void;
@@ -68,13 +77,15 @@ export interface WeekCalendarProps {
   onHighlightCourse?: (code: string | null) => void;
 }
 
-export function WeekCalendar({
+export const WeekCalendar = memo(function WeekCalendar({
   blocks,
   slots,
   conflictKeys,
   termLabel,
   hasSelections = false,
   courses,
+  courseByCode,
+  conflicts,
   state,
   onPick,
   onColors,
@@ -100,10 +111,11 @@ export function WeekCalendar({
   }, []);
 
   const courseMap = useMemo(() => {
+    if (courseByCode) return courseByCode;
     const map = new Map<string, Course>();
     for (const course of courses ?? []) map.set(course.code, course);
     return map;
-  }, [courses]);
+  }, [courseByCode, courses]);
 
   const selectionMap = useMemo(() => {
     const map = new Map<string, Selection>();
@@ -111,7 +123,32 @@ export function WeekCalendar({
     return map;
   }, [state]);
 
-  const presentCodes = useMemo(() => new Set(blocks.map((block) => block.code)), [blocks]);
+  const { presentCodes, blocksByDay, fitted, hidden } = useMemo(() => {
+    const codes = new Set<string>();
+    const byDay: Block[][] = [[], [], [], [], [], [], []];
+    let first = Infinity;
+    let last = -Infinity;
+    let outOfRange = 0;
+
+    for (const block of blocks) {
+      codes.add(block.code);
+      if (block.day >= 1 && block.day <= 6) {
+        byDay[block.day]!.push(block);
+      }
+      if (block.start < first) first = block.start;
+      if (block.end > last) last = block.end;
+      if (block.end <= DAY_START || block.start >= DAY_END) outOfRange += 1;
+    }
+
+    let fittedRange = { start: DAY_START, end: DAY_END };
+    if (blocks.length > 0 && Number.isFinite(first) && Number.isFinite(last)) {
+      const start = Math.max(DAY_START, Math.floor((first - SNAP) / SNAP) * SNAP);
+      const end = Math.min(DAY_END, Math.ceil((last + SNAP) / SNAP) * SNAP);
+      fittedRange = { start, end: Math.max(end, start + 2 * SNAP) };
+    }
+
+    return { presentCodes: codes, blocksByDay: byDay, fitted: fittedRange, hidden: outOfRange };
+  }, [blocks]);
 
   const activeCourseCode = useMemo(
     () => blocks.find((block) => block.key === activeBlockKey)?.code ?? null,
@@ -123,17 +160,10 @@ export function WeekCalendar({
   const effectiveHighlightedCode =
     rawHighlightedCode !== null && presentCodes.has(rawHighlightedCode) ? rawHighlightedCode : null;
 
-  const conflictDetailsByKey = useMemo(() => indexConflictsByBlockKey(blocks), [blocks]);
-
-  // 渐进式披露：默认只展开有课的那几个小时，需要看整天才点开。
-  const fitted = useMemo(() => {
-    if (blocks.length === 0) return { start: DAY_START, end: DAY_END };
-    const first = Math.min(...blocks.map((b) => b.start));
-    const last = Math.max(...blocks.map((b) => b.end));
-    const start = Math.max(DAY_START, Math.floor((first - SNAP) / SNAP) * SNAP);
-    const end = Math.min(DAY_END, Math.ceil((last + SNAP) / SNAP) * SNAP);
-    return { start, end: Math.max(end, start + 2 * SNAP) };
-  }, [blocks]);
+  const conflictDetailsByKey = useMemo(
+    () => (conflicts ? indexConflictsFromList(conflicts) : indexConflictsByBlockKey(blocks)),
+    [conflicts, blocks],
+  );
 
   const rangeStart = fullDay || blocks.length === 0 ? DAY_START : fitted.start;
   const rangeEnd = fullDay || blocks.length === 0 ? DAY_END : fitted.end;
@@ -157,7 +187,6 @@ export function WeekCalendar({
   }, [rangeStart, rangeEnd]);
 
   const percent = (minutes: number) => `${((minutes - rangeStart) / span) * 100}%`;
-  const hidden = blocks.filter((b) => b.end <= DAY_START || b.start >= DAY_END).length;
 
   return (
     <section
@@ -257,184 +286,179 @@ export function WeekCalendar({
                 className="relative row-start-1 border-l border-grid-line"
                 style={{ gridColumnStart: day + 1 }}
               >
-                {blocks
-                  .filter((b) => b.day === day)
-                  .map((b) => {
-                    const start = Math.max(b.start, rangeStart);
-                    const end = Math.min(b.end, rangeEnd);
-                    if (end <= start) return null;
-                    const slot = slots.get(b.key) ?? { col: 0, cols: 1 };
-                    const conflict = conflictKeys.has(b.key);
-                    const blockConflicts = conflict ? (conflictDetailsByKey.get(b.key) ?? []) : [];
-                    const conflictSummary =
-                      blockConflicts.length > 0
-                        ? `时间冲突：${blockConflicts
-                            .map(
-                              (item) =>
-                                `${dayLabel(item.day)} ${formatRange(item.start, item.end)} 与 ${item.other.code} ${item.other.label} 重叠`,
-                            )
-                            .join("；")}`
-                        : conflict
-                          ? "时间冲突"
-                          : "";
-                    const collidingCodes = Array.from(
-                      new Set(blockConflicts.map((item) => item.other.code)),
-                    );
-                    const minutes = end - start;
-                    const range = formatRange(b.start, b.end);
-                    const termText = b.term ? formatTerm(b.term) : "";
-                    const details = [
-                      `${b.code} ${b.label}`,
-                      `${dayLabel(b.day)} ${range}`,
-                      termText,
-                      b.location,
-                      b.instructor,
-                      conflictSummary,
-                    ].filter(Boolean);
-                    const ariaNameParts = [
-                      `${b.code} ${b.label}`,
-                      `${dayLabel(b.day)} ${range}`,
-                      termText,
-                      b.location,
-                      b.instructor,
-                      conflict ? "时间冲突" : "",
-                    ].filter(Boolean);
-                    const isOpen = activeBlockKey === b.key;
-                    const isCourseHighlighted = effectiveHighlightedCode === b.code;
-                    const isSiblingHighlighted = !isOpen && isCourseHighlighted;
-                    const isDimmed =
-                      effectiveHighlightedCode !== null && effectiveHighlightedCode !== b.code;
-                    const course = courseMap.get(b.code);
-                    const selection = selectionMap.get(b.code);
-                    const picked =
-                      course && selection
-                        ? SECTION_TYPES.flatMap((type) => {
-                            const ofType = course.sections.filter((s) => s.type === type);
-                            const current =
-                              ofType.find((s) => s.id === selection.picks[type]) ?? ofType[0];
-                            return current ? [{ type, ofType, current }] : [];
-                          })
-                        : [];
+                {(blocksByDay[day] ?? []).map((b) => {
+                  const start = Math.max(b.start, rangeStart);
+                  const end = Math.min(b.end, rangeEnd);
+                  if (end <= start) return null;
+                  const slot = slots.get(b.key) ?? { col: 0, cols: 1 };
+                  const conflict = conflictKeys.has(b.key);
+                  const blockConflicts = conflict ? (conflictDetailsByKey.get(b.key) ?? []) : [];
+                  const conflictSummary =
+                    blockConflicts.length > 0
+                      ? `时间冲突：${blockConflicts
+                          .map(
+                            (item) =>
+                              `${dayLabel(item.day)} ${formatRange(item.start, item.end)} 与 ${item.other.code} ${item.other.label} 重叠`,
+                          )
+                          .join("；")}`
+                      : conflict
+                        ? "时间冲突"
+                        : "";
+                  const collidingCodes = Array.from(
+                    new Set(blockConflicts.map((item) => item.other.code)),
+                  );
+                  const minutes = end - start;
+                  const range = formatRange(b.start, b.end);
+                  const termText = b.term ? formatTerm(b.term) : "";
+                  const details = [
+                    `${b.code} ${b.label}`,
+                    `${dayLabel(b.day)} ${range}`,
+                    termText,
+                    b.location,
+                    b.instructor,
+                    conflictSummary,
+                  ].filter(Boolean);
+                  const ariaNameParts = [
+                    `${b.code} ${b.label}`,
+                    `${dayLabel(b.day)} ${range}`,
+                    termText,
+                    b.location,
+                    b.instructor,
+                    conflict ? "时间冲突" : "",
+                  ].filter(Boolean);
+                  const isOpen = activeBlockKey === b.key;
+                  const isCourseHighlighted = effectiveHighlightedCode === b.code;
+                  const isSiblingHighlighted = !isOpen && isCourseHighlighted;
+                  const isDimmed =
+                    effectiveHighlightedCode !== null && effectiveHighlightedCode !== b.code;
+                  const course = isOpen ? courseMap.get(b.code) : undefined;
+                  const selection = isOpen ? selectionMap.get(b.code) : undefined;
+                  const picked =
+                    isOpen && course && selection
+                      ? SECTION_TYPES.flatMap((type) => {
+                          const ofType = course.sections.filter((s) => s.type === type);
+                          const current =
+                            ofType.find((s) => s.id === selection.picks[type]) ?? ofType[0];
+                          return current ? [{ type, ofType, current }] : [];
+                        })
+                      : [];
 
-                    return (
-                      <Popover
-                        key={b.key}
-                        open={isOpen}
-                        onOpenChange={(open) => {
-                          setActiveBlockKey(open ? b.key : null);
-                          if (!open) setShowColors(false);
-                        }}
-                      >
-                        <PopoverTrigger asChild>
+                  return (
+                    <Popover
+                      key={b.key}
+                      open={isOpen}
+                      onOpenChange={(open) => {
+                        setActiveBlockKey(open ? b.key : null);
+                        if (!open) setShowColors(false);
+                      }}
+                    >
+                      <PopoverTrigger asChild>
+                        <div
+                          data-testid="cal-block"
+                          data-code={b.code}
+                          data-conflict={conflict}
+                          data-highlighted={isCourseHighlighted}
+                          data-dimmed={isDimmed}
+                          title={details.join("\n")}
+                          role="group"
+                          tabIndex={0}
+                          aria-haspopup="dialog"
+                          aria-expanded={isOpen}
+                          aria-label={ariaNameParts.join("，")}
+                          aria-description={conflictSummary || undefined}
+                          onMouseEnter={() => {
+                            setHoveredCode(b.code);
+                            onHighlightCourse?.(b.code);
+                          }}
+                          onMouseLeave={() => {
+                            setHoveredCode((curr) => (curr === b.code ? null : curr));
+                            onHighlightCourse?.(null);
+                          }}
+                          onFocus={() => {
+                            setFocusedCode(b.code);
+                            onHighlightCourse?.(b.code);
+                          }}
+                          onBlur={() => {
+                            setFocusedCode((curr) => (curr === b.code ? null : curr));
+                            onHighlightCourse?.(null);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              setShowColors(false);
+                              setActiveBlockKey((current) => (current === b.key ? null : b.key));
+                            } else if (e.key === "Escape" && !isOpen) {
+                              e.preventDefault();
+                              setFocusedCode(null);
+                              onHighlightCourse?.(null);
+                              e.currentTarget.blur();
+                            }
+                          }}
+                          className={cn(
+                            "absolute cursor-pointer p-px focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
+                            isOpen ? "z-20" : isSiblingHighlighted && "z-10",
+                          )}
+                          style={{
+                            top: percent(start),
+                            height: `${(minutes / span) * 100}%`,
+                            left: `${(slot.col / slot.cols) * 100}%`,
+                            width: `${100 / slot.cols}%`,
+                          }}
+                        >
                           <div
-                            data-testid="cal-block"
-                            data-code={b.code}
-                            data-conflict={conflict}
-                            data-highlighted={isCourseHighlighted}
-                            data-dimmed={isDimmed}
-                            title={details.join("\n")}
-                            role="group"
-                            tabIndex={0}
-                            aria-haspopup="dialog"
-                            aria-expanded={isOpen}
-                            aria-label={ariaNameParts.join("，")}
-                            aria-description={conflictSummary || undefined}
-                            onMouseEnter={() => {
-                              setHoveredCode(b.code);
-                              onHighlightCourse?.(b.code);
-                            }}
-                            onMouseLeave={() => {
-                              setHoveredCode((curr) => (curr === b.code ? null : curr));
-                              onHighlightCourse?.(null);
-                            }}
-                            onFocus={() => {
-                              setFocusedCode(b.code);
-                              onHighlightCourse?.(b.code);
-                            }}
-                            onBlur={() => {
-                              setFocusedCode((curr) => (curr === b.code ? null : curr));
-                              onHighlightCourse?.(null);
-                            }}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter" || e.key === " ") {
-                                e.preventDefault();
-                                setShowColors(false);
-                                setActiveBlockKey((current) => (current === b.key ? null : b.key));
-                              } else if (e.key === "Escape" && !isOpen) {
-                                e.preventDefault();
-                                setFocusedCode(null);
-                                onHighlightCourse?.(null);
-                                e.currentTarget.blur();
-                              }
-                            }}
                             className={cn(
-                              "absolute cursor-pointer p-px focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
-                              isOpen ? "z-20" : isSiblingHighlighted && "z-10",
+                              "h-full overflow-hidden rounded-md px-1 py-0.5 text-[10px] leading-[1.2] shadow-sm transition-all duration-150 hover:shadow-md hover:brightness-[0.97] sm:px-1.5 sm:py-1 sm:text-[11px] sm:leading-[1.25]",
+                              conflict
+                                ? "border-[2px] border-conflict px-0.5 py-0.5 sm:border-[3px] sm:px-1"
+                                : "border border-foreground/10",
+                              isOpen && "ring-2 ring-ring ring-offset-1 ring-offset-card shadow-md",
+                              isSiblingHighlighted &&
+                                "scale-[1.01] ring-2 ring-ring/80 ring-offset-1 ring-offset-card shadow-md",
+                              isDimmed && "opacity-85 saturate-50",
                             )}
-                            style={{
-                              top: percent(start),
-                              height: `${(minutes / span) * 100}%`,
-                              left: `${(slot.col / slot.cols) * 100}%`,
-                              width: `${100 / slot.cols}%`,
-                            }}
+                            style={{ backgroundColor: b.bg, color: b.fg }}
                           >
-                            <div
-                              className={cn(
-                                "h-full overflow-hidden rounded-md px-1 py-0.5 text-[10px] leading-[1.2] shadow-sm transition-all duration-150 hover:shadow-md hover:brightness-[0.97] sm:px-1.5 sm:py-1 sm:text-[11px] sm:leading-[1.25]",
-                                conflict
-                                  ? "border-[2px] border-conflict px-0.5 py-0.5 sm:border-[3px] sm:px-1"
-                                  : "border border-foreground/10",
-                                isOpen &&
-                                  "ring-2 ring-ring ring-offset-1 ring-offset-card shadow-md",
-                                isSiblingHighlighted &&
-                                  "scale-[1.01] ring-2 ring-ring/80 ring-offset-1 ring-offset-card shadow-md",
-                                isDimmed && "opacity-85 saturate-50",
-                              )}
-                              style={{ backgroundColor: b.bg, color: b.fg }}
-                            >
-                              {conflict && (
-                                <div className="mb-0.5 flex flex-nowrap items-center gap-1 overflow-hidden">
-                                  <span
-                                    data-testid="conflict-badge"
-                                    aria-hidden="true"
-                                    className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded bg-conflict px-1 py-0.5 text-[10px] font-semibold leading-none text-background ring-1 ring-background/85 shadow-xs"
-                                  >
-                                    <AlertTriangle
-                                      className="size-2.5 shrink-0"
-                                      aria-hidden="true"
-                                    />
-                                    <span className={cn(slot.cols > 1 && "sr-only sm:not-sr-only")}>
-                                      冲突
-                                    </span>
+                            {conflict && (
+                              <div className="mb-0.5 flex flex-nowrap items-center gap-1 overflow-hidden">
+                                <span
+                                  data-testid="conflict-badge"
+                                  aria-hidden="true"
+                                  className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded bg-conflict px-1 py-0.5 text-[10px] font-semibold leading-none text-background ring-1 ring-background/85 shadow-xs"
+                                >
+                                  <AlertTriangle className="size-2.5 shrink-0" aria-hidden="true" />
+                                  <span className={cn(slot.cols > 1 && "sr-only sm:not-sr-only")}>
+                                    冲突
                                   </span>
-                                  {collidingCodes.length > 0 && minutes >= 50 && (
-                                    <span
-                                      aria-hidden="true"
-                                      className="hidden min-w-0 truncate rounded bg-background/90 px-1 py-0.5 text-[9px] font-semibold leading-none text-conflict-foreground xl:inline-block"
-                                    >
-                                      撞 {collidingCodes.join("/")}
-                                    </span>
-                                  )}
-                                </div>
-                              )}
-                              <div className="flex items-baseline gap-0.5 overflow-hidden sm:gap-1">
-                                <span className="min-w-0 truncate font-semibold tabular-nums sm:shrink-0 sm:overflow-visible">
-                                  {b.code}
                                 </span>
-                                <span className="hidden truncate font-normal sm:inline">
-                                  {b.label}
-                                </span>
+                                {collidingCodes.length > 0 && minutes >= 50 && (
+                                  <span
+                                    aria-hidden="true"
+                                    className="hidden min-w-0 truncate rounded bg-background/90 px-1 py-0.5 text-[9px] font-semibold leading-none text-conflict-foreground xl:inline-block"
+                                  >
+                                    撞 {collidingCodes.join("/")}
+                                  </span>
+                                )}
                               </div>
-                              {minutes >= 40 && <p className="truncate tabular-nums">{range}</p>}
-                              {minutes >= 60 && b.location && (
-                                <p className="truncate">{b.location}</p>
-                              )}
-                              {minutes >= 80 && b.instructor && (
-                                <p className="truncate">{b.instructor}</p>
-                              )}
+                            )}
+                            <div className="flex items-baseline gap-0.5 overflow-hidden sm:gap-1">
+                              <span className="min-w-0 truncate font-semibold tabular-nums sm:shrink-0 sm:overflow-visible">
+                                {b.code}
+                              </span>
+                              <span className="hidden truncate font-normal sm:inline">
+                                {b.label}
+                              </span>
                             </div>
+                            {minutes >= 40 && <p className="truncate tabular-nums">{range}</p>}
+                            {minutes >= 60 && b.location && (
+                              <p className="truncate">{b.location}</p>
+                            )}
+                            {minutes >= 80 && b.instructor && (
+                              <p className="truncate">{b.instructor}</p>
+                            )}
                           </div>
-                        </PopoverTrigger>
+                        </div>
+                      </PopoverTrigger>
+                      {isOpen && (
                         <PopoverContent
                           side={isMobile ? "bottom" : day >= 5 ? "left" : "right"}
                           align={isMobile ? "center" : "start"}
@@ -694,9 +718,10 @@ export function WeekCalendar({
                             )}
                           </div>
                         </PopoverContent>
-                      </Popover>
-                    );
-                  })}
+                      )}
+                    </Popover>
+                  );
+                })}
               </div>
             ))}
 
@@ -719,4 +744,4 @@ export function WeekCalendar({
       )}
     </section>
   );
-}
+});

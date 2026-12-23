@@ -103,4 +103,8 @@ export interface CourseIndexEntry {
   readonly slotMask: number;
   readonly hasDefaultUsableTime: boolean;
   readonly defaultLecture: Section | undefined;
+  readonly dayMaskByTerm: Readonly<Record<Term, number>>;
+  readonly slotMaskByTerm: Readonly<Record<Term, number>>;
+  readonly hasUsableTimeByTerm: Readonly<Record<Term, boolean>>;
+  readonly defaultLectureByTerm: Readonly<Record<Term, Section | undefined>>;
 }

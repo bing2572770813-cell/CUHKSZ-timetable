@@ -32,7 +32,7 @@ import {
   type WallpaperPresetId,
   type WallpaperTheme,
 } from "@/lib/schedule/exportWallpaper";
-import type { Block, Course, TermFilter } from "@/lib/schedule/types";
+import type { Block, CourseLookup, TermFilter } from "@/lib/schedule/types";
 import { cn } from "@/lib/utils";
 
 export type ExportStudioTab = "ics" | "wallpaper";
@@ -45,7 +45,7 @@ export interface ExportStudioDialogProps {
   blocks: readonly Block[];
   slots: ReadonlyMap<string, Slot>;
   conflictKeys: ReadonlySet<string>;
-  courses: readonly Course[];
+  courses: CourseLookup;
   selectedTerm: TermFilter;
   credits: number;
   courseCount: number;

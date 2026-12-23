@@ -1,6 +1,6 @@
 import type { Slot } from "./conflicts";
 import { DAY_END, DAY_START, dayLabel, formatRange, formatTime } from "./time";
-import type { Block, Course } from "./types";
+import { isCourseMap, type Block, type Course, type CourseLookup } from "./types";
 
 export type WallpaperPresetId = "desktop" | "phone";
 export type WallpaperTheme = "light" | "dark";
@@ -59,7 +59,7 @@ export interface WallpaperOptions {
   semesterLabel?: string;
   credits?: number;
   courseCount?: number;
-  courses?: readonly Course[];
+  courses?: CourseLookup;
 }
 
 interface ArchivalPalette {
@@ -246,7 +246,11 @@ export function drawWallpaperCanvas(
   const { start: rangeStart, end: rangeEnd } = resolveTimeRange(drawable);
   const span = rangeEnd - rangeStart;
 
-  const courseByCode = new Map((options.courses ?? []).map((course) => [course.code, course]));
+  const courseByCode: ReadonlyMap<string, Course> = options.courses
+    ? isCourseMap(options.courses)
+      ? options.courses
+      : new Map(options.courses.map((course) => [course.code, course]))
+    : new Map();
   const distinctCodes = Array.from(new Set(drawable.map((b) => b.code)));
   const courseCount = options.courseCount ?? distinctCodes.length;
   const credits =

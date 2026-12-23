@@ -21,7 +21,7 @@ import {
   type CourseCatalog,
 } from "@/lib/schedule/catalog";
 import { findConflicts, findExclusions, layoutBlocks } from "@/lib/schedule/conflicts";
-import { clearAllCompletedQuestIdsForSchedule } from "@/lib/schedule/daydream";
+import { clearAllCompletedQuestIdsForSchedule } from "@/lib/schedule/daydreamStorage";
 import {
   filterCoursesByTermAndLevel,
   optionalTermLabel,
@@ -54,6 +54,7 @@ import {
 } from "@/lib/schedule/shareLink";
 import {
   addCourse,
+  arePlanStatesEqual,
   blocksForTerm,
   courseHasBlocks,
   defaultPicks,
@@ -69,7 +70,15 @@ import {
   setMeetings,
   setPick,
 } from "@/lib/schedule/state";
-import type { Block, Course, CourseIndexEntry, PlanState, TermFilter } from "@/lib/schedule/types";
+import type {
+  Block,
+  Course,
+  CourseIndexEntry,
+  Meeting,
+  PlanState,
+  SectionType,
+  TermFilter,
+} from "@/lib/schedule/types";
 import { decodeState, encodeState, type PlanSearch } from "@/lib/schedule/url-state";
 import { sanitizeSearchParam } from "@/lib/security";
 import { cn } from "@/lib/utils";
@@ -188,12 +197,6 @@ function sameSearch(a: IndexSearch, b: IndexSearch): boolean {
   );
 }
 
-function samePlanState(a: PlanState, b: PlanState): boolean {
-  const ea = encodeState(a);
-  const eb = encodeState(b);
-  return (ea.s ?? "") === (eb.s ?? "") && (ea.o ?? "") === (eb.o ?? "");
-}
-
 function clearPlanHashIfPresent() {
   if (typeof window === "undefined") return;
   if (window.location.hash && window.location.hash.includes("plan=")) {
@@ -226,6 +229,7 @@ function Index() {
   const [highlightedCode, setHighlightedCode] = useState<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const lastSyncedRef = useRef<IndexSearch>(search);
+  const lastPersistedJsonRef = useRef<string | null>(null);
   const hydratedOnceRef = useRef(false);
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
 
@@ -264,6 +268,11 @@ function Index() {
   useEffect(() => {
     if (!catalog || hydratedOnceRef.current) return;
     hydratedOnceRef.current = true;
+    try {
+      lastPersistedJsonRef.current = window.localStorage.getItem(PLAN_STORAGE_KEY);
+    } catch {
+      lastPersistedJsonRef.current = null;
+    }
     const saved = loadPlansStore(catalog.byCode);
     const initialSearch = initialSearchRef.current;
 
@@ -289,7 +298,7 @@ function Index() {
     if (initialSearch.s) {
       const urlState = decodeState(initialSearch, catalog.byCode);
       if (urlState.selections.length > 0) {
-        const matching = saved.plans.find((plan) => samePlanState(plan.state, urlState));
+        const matching = saved.plans.find((plan) => arePlanStatesEqual(plan.state, urlState));
         if (matching) {
           setStore(switchPlan(saved, matching.id));
         } else if (saved.plans.length === 1 && saved.plans[0]!.state.selections.length === 0) {
@@ -332,6 +341,9 @@ function Index() {
   // Persist plan changes to localStorage automatically after client hydration.
   useEffect(() => {
     if (!hydrated) return;
+    const serialized = JSON.stringify(store);
+    if (serialized === lastPersistedJsonRef.current) return;
+    lastPersistedJsonRef.current = serialized;
     savePlansStore(store);
   }, [store, hydrated]);
 
@@ -341,7 +353,10 @@ function Index() {
     const handleStorage = (event: StorageEvent) => {
       if (event.key !== PLAN_STORAGE_KEY || !event.newValue) return;
       const incoming = parsePlansStore(event.newValue, catalog.byCode);
-      if (incoming) setStore(incoming);
+      if (incoming) {
+        lastPersistedJsonRef.current = JSON.stringify(incoming);
+        setStore(incoming);
+      }
     };
     window.addEventListener("storage", handleStorage);
     return () => window.removeEventListener("storage", handleStorage);
@@ -361,8 +376,8 @@ function Index() {
     const decoded = decodeState(search, catalog.byCode);
     setStore((prevStore) => {
       const current = getActivePlan(prevStore);
-      if (samePlanState(current.state, decoded)) return prevStore;
-      const match = prevStore.plans.find((p) => samePlanState(p.state, decoded));
+      if (arePlanStatesEqual(current.state, decoded)) return prevStore;
+      const match = prevStore.plans.find((p) => arePlanStatesEqual(p.state, decoded));
       return match ? switchPlan(prevStore, match.id) : prevStore;
     });
   }, [search, hydrated, catalog]);
@@ -419,8 +434,15 @@ function Index() {
   // 修改颜色（setColors）只走 O(blocks) 的颜色映射，完全跳过冲突扫描、布局与占用区间重建。
   const scheduleKey = scheduleSignature(state.selections);
   const scheduleBlocks = useMemo(
-    () => resolveScheduleBlocks(scheduleKey, state.overrides, courseByCode, selectedTerm),
-    [scheduleKey, state.overrides, courseByCode, selectedTerm],
+    () =>
+      resolveScheduleBlocks(
+        scheduleKey,
+        state.overrides,
+        courseByCode,
+        selectedTerm,
+        courseIndexByCode,
+      ),
+    [scheduleKey, state.overrides, courseByCode, selectedTerm, courseIndexByCode],
   );
   const blocks = useMemo<Block[]>(() => {
     if (scheduleBlocks.length === 0) return scheduleBlocks;
@@ -438,8 +460,8 @@ function Index() {
   const insights = useMemo(() => computeScheduleInsights(scheduleBlocks), [scheduleBlocks]);
   const occupiedByDay = useMemo(() => groupMeetingsByDay(scheduleBlocks), [scheduleBlocks]);
   const exclusions = useMemo(
-    () => findExclusions(plannedCourseCodes, courseByCode),
-    [plannedCourseCodes, courseByCode],
+    () => findExclusions(plannedCourseCodes, courseByCode, exclusionIndex),
+    [plannedCourseCodes, courseByCode, exclusionIndex],
   );
   const conflictKeys = useMemo(
     () => new Set(conflicts.flatMap((c) => [c.a.key, c.b.key])),
@@ -471,16 +493,36 @@ function Index() {
     [displayedCourseCodes, courseByCode],
   );
 
-  const addByCode = (prev: PlanState, code: string) => {
-    const course = courseByCode.get(code);
+  // Keep latest values in refs so memoized child components receive stable callback identities
+  // and hover highlights (highlightedCode) never trigger cascade re-renders.
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const storeRef = useRef(store);
+  storeRef.current = store;
+  const occupiedByDayRef = useRef(occupiedByDay);
+  occupiedByDayRef.current = occupiedByDay;
+  const selectedTermRef = useRef(selectedTerm);
+  selectedTermRef.current = selectedTerm;
+  const termLabelRef = useRef(termLabel);
+  termLabelRef.current = termLabel;
+  const courseByCodeRef = useRef(courseByCode);
+  courseByCodeRef.current = courseByCode;
+  const courseIndexByCodeRef = useRef(courseIndexByCode);
+  courseIndexByCodeRef.current = courseIndexByCode;
+
+  const addByCode = useCallback((prev: PlanState, code: string) => {
+    const byCode = courseByCodeRef.current;
+    const indexByCode = courseIndexByCodeRef.current;
+    const term = selectedTermRef.current;
+    const course = byCode.get(code);
     if (!course) return prev;
     // 优先挑一组不撞当前课表的班别；若正在按学期筛选，先试该学期的班别。
     // 只按当前学期视图里看得见的时间来避让，否则切到秋季视图后仍会被春季班别挡住。
     const occupied =
-      prev === state
-        ? occupiedByDay
-        : groupMeetingsByDay(blocksForTerm(resolveBlocks(prev, courseByCode), selectedTerm));
-    const preferredTerm = selectedTerm === "ALL" ? undefined : selectedTerm;
+      prev === stateRef.current
+        ? occupiedByDayRef.current
+        : groupMeetingsByDay(blocksForTerm(resolveBlocks(prev, byCode, indexByCode), term));
+    const preferredTerm = term === "ALL" ? undefined : term;
     const picks =
       fittingPicks(
         prev.overrides,
@@ -488,44 +530,57 @@ function Index() {
         occupied,
         preferredTerm,
         preferredTerm !== undefined,
-        courseIndexByCode.get(code),
+        indexByCode.get(code),
       ) ?? (preferredTerm ? defaultPicks(course, preferredTerm) : undefined);
     return picks ? addCourse(prev, course, picks) : addCourse(prev, course);
-  };
+  }, []);
 
   // 加入课程是用户操作，可能产生提示；保持 addByCode 纯函数给批量载入示例用。
-  const handleAdd = (code: string) => {
-    const course = courseByCode.get(code);
-    if (!course) return;
-    // 用当前状态预判结果（复用已 memoized 的 occupiedByDay），避免重复 resolveBlocks。
-    const preview = addByCode(state, code);
-    // 状态更新仍走函数式，连续点击不会互相覆盖。
-    setState((prev) => (prev === state ? preview : addByCode(prev, code)));
-    if (preview === state) return;
-    const nextCredits = preview.selections.reduce(
-      (sum, sel) => sum + (courseByCode.get(sel.code)?.credits ?? 0),
-      0,
-    );
-    setLiveAnnouncement(
-      `已加入 ${code}，当前已选 ${preview.selections.length} 门课程，共 ${nextCredits} 学分`,
-    );
-    // 目录里有大量没有上课时间的班别：加进去课表是空的，必须当场说清楚。
-    const hasVisibleBlocks =
-      selectedTerm === "ALL"
-        ? courseHasBlocks(preview, course, courseIndexByCode.get(code))
-        : blocksForTerm(resolveBlocks(preview, courseByCode), selectedTerm).some(
-            (block) => block.code === code,
-          );
-    if (!hasVisibleBlocks) {
-      toast(termLabel ? `${code} 在${termLabel}没有可用的上课时间` : `${code} 没有可用的上课时间`, {
-        description: "课表上不会显示它；可在卡片里的「编辑时间段」补上。",
-      });
-    }
-  };
+  const handleAdd = useCallback(
+    (code: string) => {
+      const byCode = courseByCodeRef.current;
+      const indexByCode = courseIndexByCodeRef.current;
+      const term = selectedTermRef.current;
+      const currentTermLabel = termLabelRef.current;
+      const currentState = stateRef.current;
+      const course = byCode.get(code);
+      if (!course) return;
+      // 用当前状态预判结果（复用已 memoized 的 occupiedByDay），避免重复 resolveBlocks。
+      const preview = addByCode(currentState, code);
+      // 状态更新仍走函数式，连续点击不会互相覆盖。
+      setState((prev) => (prev === currentState ? preview : addByCode(prev, code)));
+      if (preview === currentState) return;
+      const nextCredits = preview.selections.reduce(
+        (sum, sel) => sum + (byCode.get(sel.code)?.credits ?? 0),
+        0,
+      );
+      setLiveAnnouncement(
+        `已加入 ${code}，当前已选 ${preview.selections.length} 门课程，共 ${nextCredits} 学分`,
+      );
+      // 目录里有大量没有上课时间的班别：加进去课表是空的，必须当场说清楚。
+      const hasVisibleBlocks =
+        term === "ALL"
+          ? courseHasBlocks(preview, course, indexByCode.get(code))
+          : blocksForTerm(resolveBlocks(preview, byCode, indexByCode), term).some(
+              (block) => block.code === code,
+            );
+      if (!hasVisibleBlocks) {
+        toast(
+          currentTermLabel
+            ? `${code} 在${currentTermLabel}没有可用的上课时间`
+            : `${code} 没有可用的上课时间`,
+          {
+            description: "课表上不会显示它；可在卡片里的「编辑时间段」补上。",
+          },
+        );
+      }
+    },
+    [addByCode, setState],
+  );
 
   // 清空与移除都是破坏性操作：即时生效，但给 5 秒撤销窗口。
-  const clearTimetable = () => {
-    const previous = state;
+  const clearTimetable = useCallback(() => {
+    const previous = stateRef.current;
     if (previous.selections.length === 0) return;
     setHighlightedCode(null);
     setState(EMPTY_STATE);
@@ -540,43 +595,153 @@ function Index() {
         },
       },
     });
-  };
+  }, [setState]);
 
-  const removeByCode = (code: string) => {
-    const index = state.selections.findIndex((selection) => selection.code === code);
-    if (index === -1) return;
-    const removed = state.selections[index]!;
-    const removedOverrides = state.overrides[code];
-    const nextState = removeCourse(state, code);
-    const nextCredits = nextState.selections.reduce(
-      (sum, sel) => sum + (courseByCode.get(sel.code)?.credits ?? 0),
-      0,
-    );
-    setHighlightedCode((curr) => (curr === code ? null : curr));
-    setState((prev) => removeCourse(prev, code));
-    setLiveAnnouncement(
-      `已移除 ${code}，当前已选 ${nextState.selections.length} 门课程，共 ${nextCredits} 学分`,
-    );
-    toast(`已移除 ${code}`, {
+  const removeByCode = useCallback(
+    (code: string) => {
+      const currentState = stateRef.current;
+      const byCode = courseByCodeRef.current;
+      const index = currentState.selections.findIndex((selection) => selection.code === code);
+      if (index === -1) return;
+      const removed = currentState.selections[index]!;
+      const removedOverrides = currentState.overrides[code];
+      const nextState = removeCourse(currentState, code);
+      const nextCredits = nextState.selections.reduce(
+        (sum, sel) => sum + (byCode.get(sel.code)?.credits ?? 0),
+        0,
+      );
+      setHighlightedCode((curr) => (curr === code ? null : curr));
+      setState((prev) => removeCourse(prev, code));
+      setLiveAnnouncement(
+        `已移除 ${code}，当前已选 ${nextState.selections.length} 门课程，共 ${nextCredits} 学分`,
+      );
+      toast(`已移除 ${code}`, {
+        action: {
+          label: "撤销",
+          onClick: () => {
+            setState((prev) => {
+              if (prev.selections.some((selection) => selection.code === code)) return prev;
+              const selections = [...prev.selections];
+              selections.splice(Math.min(index, selections.length), 0, removed);
+              return {
+                selections,
+                overrides: removedOverrides
+                  ? { ...prev.overrides, [code]: removedOverrides }
+                  : prev.overrides,
+              };
+            });
+            setLiveAnnouncement(`已恢复 ${code}`);
+          },
+        },
+      });
+    },
+    [setState],
+  );
+
+  const handlePick = useCallback(
+    (code: string, type: SectionType, sectionId: string) => {
+      setState((prev) => setPick(prev, code, type, sectionId));
+    },
+    [setState],
+  );
+
+  const handleColors = useCallback(
+    (code: string, colors: { bg?: string; fg?: string }) => {
+      setState((prev) => setColors(prev, code, colors));
+    },
+    [setState],
+  );
+
+  const handleMeetings = useCallback(
+    (code: string, sectionId: string, meetings: Meeting[]) => {
+      setState((prev) => setMeetings(prev, code, sectionId, meetings));
+    },
+    [setState],
+  );
+
+  const handleResetMeetings = useCallback(
+    (code: string, sectionId: string) => {
+      setState((prev) => resetMeetings(prev, code, sectionId));
+    },
+    [setState],
+  );
+
+  const handleLoadExample = useCallback(() => {
+    const next = EXAMPLE_CODES.reduce(addByCode, EMPTY_STATE);
+    setState(next);
+    setLiveAnnouncement(`已载入示例课表，共 ${next.selections.length} 门课程`);
+  }, [addByCode, setState]);
+
+  const handleOpenMobileCalendar = useCallback(() => {
+    setMobileTab("calendar");
+  }, []);
+
+  const handleReturnToSchedule = useCallback(() => {
+    setMainView("schedule");
+  }, []);
+
+  const handleSelectPlan = useCallback((id: string) => {
+    setHighlightedCode(null);
+    setStore((prev) => switchPlan(prev, id));
+  }, []);
+
+  const handleCreatePlan = useCallback(() => {
+    setHighlightedCode(null);
+    setStore((prev) => {
+      const next = createPlan(prev);
+      if (next !== prev) {
+        clearAllCompletedQuestIdsForSchedule(next.activeId);
+      }
+      return next;
+    });
+    toast("已新建空白备选方案");
+  }, []);
+
+  const handleDuplicatePlan = useCallback((id: string) => {
+    setHighlightedCode(null);
+    setStore((prev) => {
+      const next = duplicatePlan(prev, id);
+      if (next !== prev) {
+        clearAllCompletedQuestIdsForSchedule(next.activeId);
+      }
+      return next;
+    });
+    toast("已复制当前方案到新备选槽位");
+  }, []);
+
+  const handleRenamePlan = useCallback((id: string, name: string) => {
+    setStore((prev) => renamePlan(prev, id, name));
+    toast(`已重命名为「${name}」`);
+  }, []);
+
+  const handleClearPlan = useCallback((id: string) => {
+    const previousStore = storeRef.current;
+    const target = previousStore.plans.find((p) => p.id === id);
+    if (!target || target.state.selections.length === 0) return;
+    setHighlightedCode(null);
+    setStore((prev) => clearPlan(prev, id));
+    toast(`已清空「${target.name}」的 ${target.state.selections.length} 门课程`, {
       action: {
         label: "撤销",
-        onClick: () => {
-          setState((prev) => {
-            if (prev.selections.some((selection) => selection.code === code)) return prev;
-            const selections = [...prev.selections];
-            selections.splice(Math.min(index, selections.length), 0, removed);
-            return {
-              selections,
-              overrides: removedOverrides
-                ? { ...prev.overrides, [code]: removedOverrides }
-                : prev.overrides,
-            };
-          });
-          setLiveAnnouncement(`已恢复 ${code}`);
-        },
+        onClick: () => setStore(previousStore),
       },
     });
-  };
+  }, []);
+
+  const handleDeletePlan = useCallback((id: string) => {
+    const previousStore = storeRef.current;
+    const target = previousStore.plans.find((p) => p.id === id);
+    setHighlightedCode(null);
+    setStore((prev) => deletePlan(prev, id));
+    if (target) {
+      toast(`已删除「${target.name}」`, {
+        action: {
+          label: "撤销",
+          onClick: () => setStore(previousStore),
+        },
+      });
+    }
+  }, []);
 
   const willReplaceCurrentOnImport =
     store.plans.length >= MAX_PLANS && store.plans.every((p) => p.state.selections.length > 0);
@@ -612,13 +777,13 @@ function Index() {
     void navigate({ to: ".", search: encoded, replace: true, resetScroll: false });
   };
 
-  const focusCourseInPanel = (code: string) => {
+  const focusCourseInPanel = useCallback((code: string) => {
     setMobileTab("panel");
     window.requestAnimationFrame(() => {
       const card = document.querySelector<HTMLElement>(`[data-testid="selected-${code}"]`);
       card?.scrollIntoView({ behavior: "smooth", block: "nearest" });
     });
-  };
+  }, []);
 
   const handleBeforeSearchFocus = useCallback(() => {
     setMobileTab("panel");
@@ -664,20 +829,12 @@ function Index() {
       exclusionCodes={exclusionCodes}
       onAdd={handleAdd}
       onRemove={removeByCode}
-      onPick={(code, type, sectionId) => setState((prev) => setPick(prev, code, type, sectionId))}
-      onColors={(code, colors) => setState((prev) => setColors(prev, code, colors))}
-      onMeetings={(code, sectionId, meetings) =>
-        setState((prev) => setMeetings(prev, code, sectionId, meetings))
-      }
-      onResetMeetings={(code, sectionId) =>
-        setState((prev) => resetMeetings(prev, code, sectionId))
-      }
-      onLoadExample={() => {
-        const next = EXAMPLE_CODES.reduce(addByCode, EMPTY_STATE);
-        setState(next);
-        setLiveAnnouncement(`已载入示例课表，共 ${next.selections.length} 门课程`);
-      }}
-      onOpenMobileCalendar={() => setMobileTab("calendar")}
+      onPick={handlePick}
+      onColors={handleColors}
+      onMeetings={handleMeetings}
+      onResetMeetings={handleResetMeetings}
+      onLoadExample={handleLoadExample}
+      onOpenMobileCalendar={handleOpenMobileCalendar}
       searchInputRef={searchInputRef}
       onBeforeSearchFocus={handleBeforeSearchFocus}
       highlightedCode={highlightedCode}
@@ -690,12 +847,14 @@ function Index() {
       blocks={blocks}
       slots={slots}
       conflictKeys={conflictKeys}
+      conflicts={conflicts}
       termLabel={termLabel}
       hasSelections={state.selections.length > 0}
       courses={allCourses}
+      courseByCode={courseByCode}
       state={state}
-      onPick={(code, type, sectionId) => setState((prev) => setPick(prev, code, type, sectionId))}
-      onColors={(code, colors) => setState((prev) => setColors(prev, code, colors))}
+      onPick={handlePick}
+      onColors={handleColors}
       onRemove={removeByCode}
       onFocusCourse={focusCourseInPanel}
       highlightedCode={highlightedCode}
@@ -746,7 +905,7 @@ function Index() {
               blocks={blocks}
               slots={slots}
               conflictKeys={conflictKeys}
-              courses={allCourses}
+              courses={courseByCode}
               selectedTerm={selectedTerm}
               credits={displayedCredits}
               courseCount={displayedCourseCodes.length}
@@ -833,63 +992,12 @@ function Index() {
                 plans={store.plans}
                 activeId={store.activeId}
                 courses={courseByCode}
-                onSelect={(id) => {
-                  setHighlightedCode(null);
-                  setStore((prev) => switchPlan(prev, id));
-                }}
-                onCreate={() => {
-                  setHighlightedCode(null);
-                  setStore((prev) => {
-                    const next = createPlan(prev);
-                    if (next !== prev) {
-                      clearAllCompletedQuestIdsForSchedule(next.activeId);
-                    }
-                    return next;
-                  });
-                  toast("已新建空白备选方案");
-                }}
-                onDuplicate={(id) => {
-                  setHighlightedCode(null);
-                  setStore((prev) => {
-                    const next = duplicatePlan(prev, id);
-                    if (next !== prev) {
-                      clearAllCompletedQuestIdsForSchedule(next.activeId);
-                    }
-                    return next;
-                  });
-                  toast("已复制当前方案到新备选槽位");
-                }}
-                onRename={(id, name) => {
-                  setStore((prev) => renamePlan(prev, id, name));
-                  toast(`已重命名为「${name}」`);
-                }}
-                onClear={(id) => {
-                  const target = store.plans.find((p) => p.id === id);
-                  if (!target || target.state.selections.length === 0) return;
-                  const previousStore = store;
-                  setHighlightedCode(null);
-                  setStore((prev) => clearPlan(prev, id));
-                  toast(`已清空「${target.name}」的 ${target.state.selections.length} 门课程`, {
-                    action: {
-                      label: "撤销",
-                      onClick: () => setStore(previousStore),
-                    },
-                  });
-                }}
-                onDelete={(id) => {
-                  const previousStore = store;
-                  const target = previousStore.plans.find((p) => p.id === id);
-                  setHighlightedCode(null);
-                  setStore((prev) => deletePlan(prev, id));
-                  if (target) {
-                    toast(`已删除「${target.name}」`, {
-                      action: {
-                        label: "撤销",
-                        onClick: () => setStore(previousStore),
-                      },
-                    });
-                  }
-                }}
+                onSelect={handleSelectPlan}
+                onCreate={handleCreatePlan}
+                onDuplicate={handleDuplicatePlan}
+                onRename={handleRenamePlan}
+                onClear={handleClearPlan}
+                onDelete={handleDeletePlan}
               />
             )}
           </div>
@@ -1000,12 +1108,8 @@ function Index() {
               scheduleName={activePlan.name}
               selectedTerm={selectedTerm}
               termLabel={termLabel}
-              onLoadExample={() => {
-                const next = EXAMPLE_CODES.reduce(addByCode, EMPTY_STATE);
-                setState(next);
-                setLiveAnnouncement(`已载入示例课表，共 ${next.selections.length} 门课程`);
-              }}
-              onReturnToSchedule={() => setMainView("schedule")}
+              onLoadExample={handleLoadExample}
+              onReturnToSchedule={handleReturnToSchedule}
             />
           </Suspense>
         )}
