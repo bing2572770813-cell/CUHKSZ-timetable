@@ -8,7 +8,13 @@ import {
   loadCourseCatalog,
   resetCourseCatalogCache,
 } from "@/lib/schedule/catalog";
-import { findConflicts, findExclusions, layoutBlocks, overlaps } from "@/lib/schedule/conflicts";
+import {
+  findConflicts,
+  findExclusions,
+  indexConflictsByBlockKey,
+  layoutBlocks,
+  overlaps,
+} from "@/lib/schedule/conflicts";
 import { COURSES, EXAMPLE_CODES } from "@/lib/schedule/courses";
 import { drawTimetableCanvas, generateIcs } from "@/lib/schedule/export";
 import {
@@ -24,6 +30,7 @@ import {
   optionalTermLabel,
   pickSummaryLecture,
 } from "@/lib/schedule/filters";
+import { isEditableTarget, isSearchShortcut } from "@/lib/schedule/keyboard";
 import { PRESETS } from "@/lib/schedule/palette";
 import {
   addCourse,
@@ -678,14 +685,25 @@ describe("optimized fit checking & color-change invariance", () => {
     }
 
     // 1. Schedule edit pipeline (resolve geometry + sweep-line conflicts + layout + merged intervals + O(selected) exclusions)
-    const editStart = performance.now();
-    const geom = resolveScheduleBlocks(sig, state.overrides, catalog.byCode, "ALL");
-    const conflicts = findConflicts(geom);
-    const slots = layoutBlocks(geom);
-    const occupied = groupMeetingsByDay(geom);
-    const exclusions = findExclusions(selectedList, catalog.byCode);
-    const excluded = getExcludedCodes(selectedList, catalog.exclusionIndex);
-    const editMs = performance.now() - editStart;
+    // Measure median of 5 runs so a single GC or CI-runner scheduler pause does not cause spurious flakes.
+    const editSamples: number[] = [];
+    let geom = warmBlocks;
+    let conflicts = findConflicts(warmBlocks);
+    let slots = layoutBlocks(warmBlocks);
+    let occupied = warmOcc;
+    let exclusions = findExclusions(selectedList, catalog.byCode);
+    let excluded = warmExcluded;
+    for (let i = 0; i < 5; i += 1) {
+      const editStart = performance.now();
+      geom = resolveScheduleBlocks(sig, state.overrides, catalog.byCode, "ALL");
+      conflicts = findConflicts(geom);
+      slots = layoutBlocks(geom);
+      occupied = groupMeetingsByDay(geom);
+      exclusions = findExclusions(selectedList, catalog.byCode);
+      excluded = getExcludedCodes(selectedList, catalog.exclusionIndex);
+      editSamples.push(performance.now() - editStart);
+    }
+    const editMs = [...editSamples].sort((a, b) => a - b)[2]!;
 
     expect(geom.length).toBeGreaterThan(0);
     expect(slots.size).toBe(geom.length);
@@ -694,21 +712,26 @@ describe("optimized fit checking & color-change invariance", () => {
     expect(editMs).toBeLessThan(5);
 
     // 2. Visible window fitMap (60 rows against merged intervals & pre-indexed sections)
-    const fitStart = performance.now();
+    const fitSamples: number[] = [];
     let evaluated = 0;
-    for (const c of catalog.courses.slice(0, 60)) {
-      evaluateCourseFit(
-        c,
-        state.overrides,
-        selectedSet,
-        excluded,
-        occupied,
-        undefined,
-        catalog.indexByCode.get(c.code),
-      );
-      evaluated += 1;
+    for (let i = 0; i < 5; i += 1) {
+      const fitStart = performance.now();
+      evaluated = 0;
+      for (const c of catalog.courses.slice(0, 60)) {
+        evaluateCourseFit(
+          c,
+          state.overrides,
+          selectedSet,
+          excluded,
+          occupied,
+          undefined,
+          catalog.indexByCode.get(c.code),
+        );
+        evaluated += 1;
+      }
+      fitSamples.push(performance.now() - fitStart);
     }
-    const fitMs = performance.now() - fitStart;
+    const fitMs = [...fitSamples].sort((a, b) => a - b)[2]!;
     expect(evaluated).toBe(60);
     expect(fitMs).toBeLessThan(5);
 
@@ -1169,5 +1192,66 @@ describe("PNG canvas timetable renderer", () => {
     expect(drawnTexts).toContain("ALPHA1000 LEC 01");
     expect(drawnTexts).toContain("Fixture Alpha");
     expect(drawnTexts).toContain("冲突");
+  });
+});
+
+describe("indexConflictsByBlockKey", () => {
+  it("indexes overlapping blocks symmetrically with exact shared overlap windows", () => {
+    const a = block("A", 1, 540, 620); // 9:00-10:20
+    const b = block("B", 1, 560, 640); // 9:20-10:40
+    const c = block("C", 2, 540, 620); // Tuesday 9:00-10:20 (no clash)
+
+    const indexed = indexConflictsByBlockKey([a, b, c]);
+    expect(indexed.has("C")).toBe(false);
+    expect(indexed.get("A")).toEqual([{ other: b, day: 1, start: 560, end: 620 }]);
+    expect(indexed.get("B")).toEqual([{ other: a, day: 1, start: 560, end: 620 }]);
+  });
+});
+
+describe("keyboard shortcut helpers", () => {
+  it("detects editable targets accurately", () => {
+    expect(isEditableTarget({ tagName: "INPUT" } as unknown as EventTarget)).toBe(true);
+    expect(isEditableTarget({ tagName: "textarea" } as unknown as EventTarget)).toBe(true);
+    expect(isEditableTarget({ tagName: "SELECT" } as unknown as EventTarget)).toBe(true);
+    expect(
+      isEditableTarget({ tagName: "DIV", isContentEditable: true } as unknown as EventTarget),
+    ).toBe(true);
+    expect(
+      isEditableTarget({ tagName: "DIV", isContentEditable: false } as unknown as EventTarget),
+    ).toBe(false);
+    expect(isEditableTarget(null)).toBe(false);
+  });
+
+  it("matches / outside editable elements and Cmd/Ctrl+K anywhere except during IME composition", () => {
+    const bodyTarget = { tagName: "BODY", isContentEditable: false } as unknown as EventTarget;
+    const inputTarget = { tagName: "INPUT" } as unknown as EventTarget;
+
+    expect(isSearchShortcut({ key: "/", target: bodyTarget })).toBe(true);
+    expect(isSearchShortcut({ key: "/", target: inputTarget })).toBe(false);
+    expect(isSearchShortcut({ key: "/", ctrlKey: true, target: bodyTarget })).toBe(false);
+    expect(isSearchShortcut({ key: "/", isComposing: true, target: bodyTarget })).toBe(false);
+
+    expect(isSearchShortcut({ key: "k", metaKey: true, target: inputTarget })).toBe(true);
+    expect(isSearchShortcut({ key: "K", ctrlKey: true, target: bodyTarget })).toBe(true);
+    expect(isSearchShortcut({ key: "k", ctrlKey: true, altKey: true, target: bodyTarget })).toBe(
+      false,
+    );
+    expect(
+      isSearchShortcut({ key: "k", metaKey: true, isComposing: true, target: bodyTarget }),
+    ).toBe(false);
+  });
+
+  it("ignores / and Cmd/Ctrl+K while a modal dialog is open", () => {
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
+    dialog.setAttribute("aria-modal", "true");
+    document.body.appendChild(dialog);
+    try {
+      expect(isSearchShortcut({ key: "/", target: document.body })).toBe(false);
+      expect(isSearchShortcut({ key: "k", metaKey: true, target: document.body })).toBe(false);
+      expect(isSearchShortcut({ key: "k", ctrlKey: true, target: dialog })).toBe(false);
+    } finally {
+      dialog.remove();
+    }
   });
 });

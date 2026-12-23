@@ -1,15 +1,19 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { CalendarDays, Columns2, GraduationCap, ListChecks, Loader2 } from "lucide-react";
+import { CalendarDays, Columns2, GraduationCap, ListChecks, Loader2, Sparkles } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { ConflictBanner } from "@/components/schedule/ConflictBanner";
 import { ControlPanel } from "@/components/schedule/ControlPanel";
 import { ExportMenu } from "@/components/schedule/ExportMenu";
-import { ScheduleSwitcher } from "@/components/schedule/ScheduleSwitcher";
+import { LoadInsightsStrip } from "@/components/schedule/LoadInsightsStrip";
+import { PlanSwitcher } from "@/components/schedule/PlanSwitcher";
 import { ShareButton } from "@/components/schedule/ShareButton";
+import { SharedPlanBanner } from "@/components/schedule/SharedPlanBanner";
+import { ThemeToggle } from "@/components/schedule/ThemeToggle";
 import { WeekCalendar } from "@/components/schedule/WeekCalendar";
 import { Button } from "@/components/ui/button";
+import { computeScheduleInsights } from "@/lib/schedule/analytics";
 import {
   EXAMPLE_CODES,
   getLoadedCourseCatalog,
@@ -22,6 +26,31 @@ import {
   optionalTermLabel,
   type LevelFilter,
 } from "@/lib/schedule/filters";
+import { isSearchShortcut } from "@/lib/schedule/keyboard";
+import {
+  clearPlan,
+  createDefaultPlansStore,
+  createPlan,
+  deletePlan,
+  duplicatePlan,
+  getActivePlan,
+  importPlanIntoStore,
+  loadPlansStore,
+  MAX_PLANS,
+  parsePlansStore,
+  PLAN_STORAGE_KEY,
+  renamePlan,
+  savePlansStore,
+  switchPlan,
+  updateActivePlanState,
+  type PlansStore,
+} from "@/lib/schedule/plans";
+import {
+  decodeSharePlan,
+  extractShareTokenFromUrl,
+  MAX_SHARE_TOKEN_LENGTH,
+  type SharedPlanPayload,
+} from "@/lib/schedule/shareLink";
 import {
   addCourse,
   blocksForTerm,
@@ -39,23 +68,6 @@ import {
   setMeetings,
   setPick,
 } from "@/lib/schedule/state";
-import {
-  createDefaultStore,
-  createSchedule,
-  deleteSchedule,
-  duplicateSchedule,
-  getActiveSchedule,
-  importSharedScheduleWithMeta,
-  loadScheduleStore,
-  parseScheduleStore,
-  renameSchedule,
-  saveScheduleStore,
-  STORAGE_KEY,
-  switchSchedule,
-  syncScheduleFromUrl,
-  updateActiveScheduleState,
-  type ScheduleStore,
-} from "@/lib/schedule/storage";
 import type { Block, Course, CourseIndexEntry, PlanState, TermFilter } from "@/lib/schedule/types";
 import { decodeState, encodeState, type PlanSearch } from "@/lib/schedule/url-state";
 import { sanitizeSearchParam } from "@/lib/security";
@@ -65,6 +77,13 @@ const loadDegreeProgressPanel = () =>
   import("@/components/DegreeProgressPanel").then((m) => ({ default: m.DegreeProgressPanel }));
 
 const DegreeProgressPanel = lazy(loadDegreeProgressPanel);
+
+const loadCampusDaydreamPanel = () =>
+  import("@/components/schedule/CampusDaydreamPanel").then((m) => ({
+    default: m.CampusDaydreamPanel,
+  }));
+
+const CampusDaydreamPanel = lazy(loadCampusDaydreamPanel);
 
 const EMPTY_COURSES: readonly Course[] = [];
 const EMPTY_COURSE_MAP: ReadonlyMap<string, Course> = new Map();
@@ -103,20 +122,50 @@ function DegreeProgressFallback() {
   );
 }
 
+function DaydreamFallback() {
+  return (
+    <div
+      role="status"
+      aria-busy="true"
+      aria-label="正在进入白日梦境"
+      className="grid gap-4 rounded-2xl border border-daydream/30 bg-card p-6 shadow-sm"
+    >
+      <div className="flex items-center gap-2 text-xs text-daydream-foreground">
+        <Loader2 className="size-3.5 animate-spin" />
+        正在展开平行学期…
+      </div>
+      <div className="h-24 animate-pulse rounded-xl bg-daydream-soft/60" />
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="h-40 animate-pulse rounded-xl bg-muted/60" />
+        <div className="h-40 animate-pulse rounded-xl bg-muted/60" />
+      </div>
+    </div>
+  );
+}
+
 const CREDIT = "2026 AI Vibe Coding 大赛";
 const TITLE = "选课试排器｜课表试排与冲突检测";
 const DESCRIPTION =
   "基于真实课程数据试排课表、检测冲突、用链接分享，实际开课与时间请以教务系统为准。";
 
-type MainView = "schedule" | "progress" | "split";
+type MainView = "schedule" | "progress" | "split" | "daydream";
+
+interface IndexSearch extends PlanSearch {
+  plan?: string;
+}
 
 export const Route = createFileRoute("/")({
-  validateSearch: (search: Record<string, unknown>): PlanSearch => {
-    const result: PlanSearch = {};
+  validateSearch: (search: Record<string, unknown>): IndexSearch => {
+    const result: IndexSearch = {};
     const s = sanitizeSearchParam(search["s"], { maxLength: 4096 });
     const o = sanitizeSearchParam(search["o"], { maxLength: 16384, pattern: /^[A-Za-z0-9_-]+$/ });
+    const plan = sanitizeSearchParam(search["plan"], {
+      maxLength: MAX_SHARE_TOKEN_LENGTH,
+      pattern: /^[A-Za-z0-9_-]+$/,
+    });
     if (s !== undefined) result.s = s;
     if (o !== undefined) result.o = o;
+    if (plan !== undefined) result.plan = plan;
     return result;
   },
   head: () => ({
@@ -132,8 +181,23 @@ export const Route = createFileRoute("/")({
   component: Index,
 });
 
-function sameSearch(a: PlanSearch, b: PlanSearch): boolean {
-  return (a.s ?? "") === (b.s ?? "") && (a.o ?? "") === (b.o ?? "");
+function sameSearch(a: IndexSearch, b: IndexSearch): boolean {
+  return (
+    (a.s ?? "") === (b.s ?? "") && (a.o ?? "") === (b.o ?? "") && (a.plan ?? "") === (b.plan ?? "")
+  );
+}
+
+function samePlanState(a: PlanState, b: PlanState): boolean {
+  const ea = encodeState(a);
+  const eb = encodeState(b);
+  return (ea.s ?? "") === (eb.s ?? "") && (ea.o ?? "") === (eb.o ?? "");
+}
+
+function clearPlanHashIfPresent() {
+  if (typeof window === "undefined") return;
+  if (window.location.hash && window.location.hash.includes("plan=")) {
+    window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
+  }
 }
 
 function Index() {
@@ -145,30 +209,34 @@ function Index() {
   const [catalogError, setCatalogError] = useState<string | null>(null);
   const [catalogAttempt, setCatalogAttempt] = useState(0);
   // Initial SSR/first-render state comes from URL query once catalog is ready; client mount
-  // restores saved localStorage schedules and merges any incoming shared URL non-destructively.
-  const [store, setStore] = useState<ScheduleStore>(() => {
+  // restores saved localStorage plans (migrating legacy single-schedule data into Plan A)
+  // and surfaces any incoming shared permalink in a non-destructive preview banner.
+  const [store, setStore] = useState<PlansStore>(() => {
     const preloaded = getLoadedCourseCatalog();
-    return createDefaultStore(preloaded ? decodeState(search, preloaded.byCode) : EMPTY_STATE);
+    return createDefaultPlansStore(preloaded ? decodeState(search, preloaded.byCode) : EMPTY_STATE);
   });
+  const [pendingSharedPlan, setPendingSharedPlan] = useState<SharedPlanPayload | null>(null);
   const [ready, setReady] = useState(false);
   const [hydrated, setHydrated] = useState(false);
   const [selectedTerm, setSelectedTerm] = useState<TermFilter>("ALL");
   const [selectedLevel, setSelectedLevel] = useState<LevelFilter>("ALL");
   const [mobileTab, setMobileTab] = useState<"panel" | "calendar">("panel");
   const [mainView, setMainView] = useState<MainView>("schedule");
-  const lastSyncedRef = useRef<PlanSearch>(search);
+  const [highlightedCode, setHighlightedCode] = useState<string | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const lastSyncedRef = useRef<IndexSearch>(search);
   const hydratedOnceRef = useRef(false);
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
 
-  const activeSchedule = useMemo(() => getActiveSchedule(store), [store]);
-  const state = activeSchedule.state;
+  const activePlan = useMemo(() => getActivePlan(store), [store]);
+  const state = activePlan.state;
 
   const setState = useCallback((next: PlanState | ((prev: PlanState) => PlanState)) => {
     setStore((prevStore) => {
-      const current = getActiveSchedule(prevStore).state;
+      const current = getActivePlan(prevStore).state;
       const resolved = typeof next === "function" ? next(current) : next;
       if (resolved === current) return prevStore;
-      return updateActiveScheduleState(prevStore, resolved);
+      return updateActivePlanState(prevStore, resolved);
     });
   }, []);
   useEffect(() => setReady(true), []);
@@ -191,44 +259,87 @@ function Index() {
     };
   }, [catalog, catalogAttempt]);
 
-  // Hydrate saved schedules from localStorage once the async catalog is available.
+  // Hydrate saved plans from localStorage once the async catalog is available.
   useEffect(() => {
     if (!catalog || hydratedOnceRef.current) return;
     hydratedOnceRef.current = true;
-    const saved = loadScheduleStore(catalog.byCode);
+    const saved = loadPlansStore(catalog.byCode);
     const initialSearch = initialSearchRef.current;
-    const hasUrlSchedule = Boolean(initialSearch.s);
-    if (hasUrlSchedule) {
-      const result = importSharedScheduleWithMeta(
-        saved,
-        decodeState(initialSearch, catalog.byCode),
-      );
-      setStore(result.store);
-      if (result.action === "created") {
-        toast(`已导入分享课表为「${result.schedule.name}」`, {
-          description: `原有 ${saved.schedules.length} 个本地方案均已保留`,
-        });
-      } else if (result.action === "switched") {
-        toast(`已切换到匹配的本地方案「${result.schedule.name}」`);
-      }
-    } else {
+
+    const shareToken =
+      initialSearch.plan ??
+      (typeof window !== "undefined"
+        ? extractShareTokenFromUrl({
+            search: window.location.search,
+            hash: window.location.hash,
+          })
+        : null);
+
+    if (shareToken) {
+      const decodedShare = decodeSharePlan(shareToken, catalog.byCode);
       setStore(saved);
+      if (decodedShare) {
+        setPendingSharedPlan(decodedShare);
+      }
+      setHydrated(true);
+      return;
     }
+
+    if (initialSearch.s) {
+      const urlState = decodeState(initialSearch, catalog.byCode);
+      if (urlState.selections.length > 0) {
+        const matching = saved.plans.find((plan) => samePlanState(plan.state, urlState));
+        if (matching) {
+          setStore(switchPlan(saved, matching.id));
+        } else if (saved.plans.length === 1 && saved.plans[0]!.state.selections.length === 0) {
+          setStore(updateActivePlanState(saved, urlState));
+        } else {
+          setStore(saved);
+          const credits = urlState.selections.reduce(
+            (sum, sel) => sum + (catalog.byCode.get(sel.code)?.credits ?? 0),
+            0,
+          );
+          setPendingSharedPlan({
+            name: "分享方案",
+            state: urlState,
+            courseCount: urlState.selections.length,
+            credits,
+          });
+        }
+        setHydrated(true);
+        return;
+      }
+    }
+
+    setStore(saved);
     setHydrated(true);
   }, [catalog]);
 
-  // Persist schedule changes to localStorage automatically after client hydration.
+  // Support opening a #plan=... hash permalink while the app is already open.
+  useEffect(() => {
+    if (!hydrated || !catalog) return;
+    const handleHashChange = () => {
+      const token = extractShareTokenFromUrl({ hash: window.location.hash });
+      if (!token) return;
+      const decoded = decodeSharePlan(token, catalog.byCode);
+      if (decoded) setPendingSharedPlan(decoded);
+    };
+    window.addEventListener("hashchange", handleHashChange);
+    return () => window.removeEventListener("hashchange", handleHashChange);
+  }, [hydrated, catalog]);
+
+  // Persist plan changes to localStorage automatically after client hydration.
   useEffect(() => {
     if (!hydrated) return;
-    saveScheduleStore(store);
+    savePlansStore(store);
   }, [store, hydrated]);
 
-  // Sync schedule changes made in other browser tabs via the storage event.
+  // Sync plan changes made in other browser tabs via the storage event.
   useEffect(() => {
     if (!hydrated || !catalog) return;
     const handleStorage = (event: StorageEvent) => {
-      if (event.key !== STORAGE_KEY || !event.newValue) return;
-      const incoming = parseScheduleStore(event.newValue, catalog.byCode);
+      if (event.key !== PLAN_STORAGE_KEY || !event.newValue) return;
+      const incoming = parsePlansStore(event.newValue, catalog.byCode);
       if (incoming) setStore(incoming);
     };
     window.addEventListener("storage", handleStorage);
@@ -241,8 +352,18 @@ function Index() {
     if (!hydrated || !catalog) return;
     if (sameSearch(search, lastSyncedRef.current)) return;
     lastSyncedRef.current = search;
+    if (search.plan) {
+      const decoded = decodeSharePlan(search.plan, catalog.byCode);
+      if (decoded) setPendingSharedPlan(decoded);
+      return;
+    }
     const decoded = decodeState(search, catalog.byCode);
-    setStore((prevStore) => syncScheduleFromUrl(prevStore, decoded));
+    setStore((prevStore) => {
+      const current = getActivePlan(prevStore);
+      if (samePlanState(current.state, decoded)) return prevStore;
+      const match = prevStore.plans.find((p) => samePlanState(p.state, decoded));
+      return match ? switchPlan(prevStore, match.id) : prevStore;
+    });
   }, [search, hydrated, catalog]);
 
   const retryCatalog = useCallback(() => {
@@ -260,6 +381,10 @@ function Index() {
     void loadDegreeProgressPanel();
   }, []);
 
+  const prefetchDaydream = useCallback(() => {
+    void loadCampusDaydreamPanel();
+  }, []);
+
   // 【2 的位置】从 state.selections 提取当前已选课程代码，传给修读进度组件做“本学期拟选”双色预览
   const selectedCodesKey = state.selections.map((s) => s.code).join("\0");
   const plannedCourseCodes = useMemo(
@@ -274,9 +399,9 @@ function Index() {
 
   const encoded = useMemo(() => encodeState(state), [state]);
   useEffect(() => {
-    // Wait until the catalog has loaded and initial URL/localStorage state has been hydrated
-    // so a shared link (?s=...) is never overwritten with an empty query during chunk loading.
-    if (!hydrated) return;
+    // Wait until the catalog has loaded and initial URL/localStorage state has been hydrated,
+    // and do not overwrite a pending ?plan=... shared link while the user is previewing it.
+    if (!hydrated || pendingSharedPlan) return;
     if (sameSearch(encoded, search)) {
       lastSyncedRef.current = encoded;
       return;
@@ -287,7 +412,7 @@ function Index() {
       void navigate({ to: ".", search: encoded, replace: true, resetScroll: false });
     }, 150);
     return () => window.clearTimeout(timer);
-  }, [encoded, hydrated, navigate, search]);
+  }, [encoded, hydrated, navigate, pendingSharedPlan, search]);
 
   // 仅依赖选课、班别签名与时间覆盖解析课表几何结构：
   // 修改颜色（setColors）只走 O(blocks) 的颜色映射，完全跳过冲突扫描、布局与占用区间重建。
@@ -309,6 +434,7 @@ function Index() {
   const termLabel = optionalTermLabel(selectedTerm);
   const conflicts = useMemo(() => findConflicts(scheduleBlocks), [scheduleBlocks]);
   const slots = useMemo(() => layoutBlocks(scheduleBlocks), [scheduleBlocks]);
+  const insights = useMemo(() => computeScheduleInsights(scheduleBlocks), [scheduleBlocks]);
   const occupiedByDay = useMemo(() => groupMeetingsByDay(scheduleBlocks), [scheduleBlocks]);
   const exclusions = useMemo(
     () => findExclusions(plannedCourseCodes, courseByCode),
@@ -449,6 +575,38 @@ function Index() {
     });
   };
 
+  const willReplaceCurrentOnImport =
+    store.plans.length >= MAX_PLANS && store.plans.every((p) => p.state.selections.length > 0);
+
+  const handleImportSharedPlan = () => {
+    if (!pendingSharedPlan) return;
+    const previousStore = store;
+    const result = importPlanIntoStore(store, pendingSharedPlan.name, pendingSharedPlan.state);
+    setStore(result.store);
+    setPendingSharedPlan(null);
+    clearPlanHashIfPresent();
+    setLiveAnnouncement(`已导入分享课表「${result.plan.name}」`);
+    toast(
+      result.replaced
+        ? `已将分享课表导入并替换当前方案为「${result.plan.name}」`
+        : `已导入分享课表为「${result.plan.name}」`,
+      {
+        description: result.replaced ? "可通过撤销恢复原方案" : "原有备选方案均已保留",
+        action: {
+          label: "撤销",
+          onClick: () => setStore(previousStore),
+        },
+      },
+    );
+  };
+
+  const handleDismissSharedPlan = () => {
+    setPendingSharedPlan(null);
+    clearPlanHashIfPresent();
+    lastSyncedRef.current = encoded;
+    void navigate({ to: ".", search: encoded, replace: true, resetScroll: false });
+  };
+
   const focusCourseInPanel = (code: string) => {
     setMobileTab("panel");
     window.requestAnimationFrame(() => {
@@ -456,6 +614,29 @@ function Index() {
       card?.scrollIntoView({ behavior: "smooth", block: "nearest" });
     });
   };
+
+  const handleBeforeSearchFocus = useCallback(() => {
+    setMobileTab("panel");
+  }, []);
+
+  // When viewing Degree Progress or Daydream Mode alone, `/` or `Cmd/Ctrl+K` switches back to schedule and focuses search.
+  useEffect(() => {
+    if (mainView !== "progress" && mainView !== "daydream") return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (!isSearchShortcut(event)) return;
+      event.preventDefault();
+      setMainView("schedule");
+      setMobileTab("panel");
+      window.requestAnimationFrame(() => {
+        const input = searchInputRef.current;
+        if (!input) return;
+        input.focus();
+        input.select();
+      });
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [mainView]);
 
   const controlPanel = (
     <ControlPanel
@@ -468,7 +649,7 @@ function Index() {
       catalogLoading={catalogLoading}
       catalogError={catalogError}
       onRetryCatalog={retryCatalog}
-      hasPendingSharedLink={Boolean(initialSearchRef.current.s)}
+      hasPendingSharedLink={Boolean(initialSearchRef.current.s || initialSearchRef.current.plan)}
       selectedTerm={selectedTerm}
       onSelectTerm={setSelectedTerm}
       selectedLevel={selectedLevel}
@@ -492,6 +673,10 @@ function Index() {
         setLiveAnnouncement(`已载入示例课表，共 ${next.selections.length} 门课程`);
       }}
       onOpenMobileCalendar={() => setMobileTab("calendar")}
+      searchInputRef={searchInputRef}
+      onBeforeSearchFocus={handleBeforeSearchFocus}
+      highlightedCode={highlightedCode}
+      onHighlightCourse={setHighlightedCode}
     />
   );
 
@@ -508,6 +693,8 @@ function Index() {
       onColors={(code, colors) => setState((prev) => setColors(prev, code, colors))}
       onRemove={removeByCode}
       onFocusCourse={focusCourseInPanel}
+      highlightedCode={highlightedCode}
+      onHighlightCourse={setHighlightedCode}
     />
   );
 
@@ -541,52 +728,16 @@ function Index() {
             </div>
             <p className="mt-1 text-xs text-muted-foreground sm:text-sm">{DESCRIPTION}</p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <ScheduleSwitcher
-              schedules={store.schedules}
-              activeId={store.activeId}
-              courses={allCourses}
-              onSelect={(id) => setStore((prev) => switchSchedule(prev, id))}
-              onCreate={() => {
-                setStore((prev) => createSchedule(prev));
-                toast("已新建空白课表方案");
-              }}
-              onRename={(id, name) => {
-                setStore((prev) => renameSchedule(prev, id, name));
-                toast(`已重命名为「${name}」`);
-              }}
-              onDuplicate={(id) => {
-                setStore((prev) => duplicateSchedule(prev, id));
-                toast("已复制当前课表方案");
-              }}
-              onDelete={(id) => {
-                const previousStore = store;
-                const target = previousStore.schedules.find((s) => s.id === id);
-                setStore((prev) => deleteSchedule(prev, id));
-                if (target) {
-                  toast(
-                    previousStore.schedules.length > 1
-                      ? `已删除「${target.name}」`
-                      : `已重置「${target.name}」`,
-                    {
-                      action: {
-                        label: "撤销",
-                        onClick: () => setStore(previousStore),
-                      },
-                    },
-                  );
-                }
-              }}
-            />
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
             <p
-              className="mr-1 text-xs tabular-nums text-muted-foreground sm:text-sm"
+              className="mr-0.5 text-xs tabular-nums text-muted-foreground sm:mr-1 sm:text-sm"
               data-testid="summary"
             >
               已选 <span className="font-semibold text-foreground">{state.selections.length}</span>{" "}
               门 · <span className="font-semibold text-foreground">{credits}</span> 学分
             </p>
             <ExportMenu
-              scheduleName={activeSchedule.name}
+              scheduleName={activePlan.name}
               blocks={blocks}
               slots={slots}
               conflictKeys={conflictKeys}
@@ -595,7 +746,7 @@ function Index() {
               credits={displayedCredits}
               courseCount={displayedCourseCodes.length}
             />
-            <ShareButton search={encoded} />
+            <ShareButton search={encoded} state={state} planName={activePlan.name} />
             <Button
               variant="outline"
               size="sm"
@@ -604,52 +755,119 @@ function Index() {
             >
               清空课表
             </Button>
+            <ThemeToggle />
           </div>
         </div>
 
-        {/* 【3 的位置】顶部主功能切换栏（排课表 / 修读进度 / 桌面对照） */}
+        {/* 【3 的位置】顶部主功能切换栏（排课表 / 修读进度 / 桌面对照） + 多方案切换栏 */}
         <nav
           aria-label="主视图切换"
           className="border-t border-border/70 bg-background/60 px-3.5 py-2 sm:px-4"
         >
-          <div className="mx-auto flex w-full max-w-[1500px] flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              size="sm"
-              aria-pressed={mainView === "schedule"}
-              variant={mainView === "schedule" ? "default" : "outline"}
-              onClick={() => setMainView("schedule")}
-              className="gap-1.5"
-            >
-              <CalendarDays className="size-3.5" aria-hidden="true" />
-              排课表
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              aria-pressed={mainView === "progress"}
-              variant={mainView === "progress" ? "default" : "outline"}
-              onMouseEnter={prefetchDegreeProgress}
-              onFocus={prefetchDegreeProgress}
-              onClick={() => setMainView("progress")}
-              className="gap-1.5"
-            >
-              <GraduationCap className="size-3.5" aria-hidden="true" />
-              专业修读进度
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              aria-pressed={mainView === "split"}
-              variant={mainView === "split" ? "default" : "outline"}
-              onMouseEnter={prefetchDegreeProgress}
-              onFocus={prefetchDegreeProgress}
-              onClick={() => setMainView("split")}
-              className="hidden gap-1.5 lg:inline-flex"
-            >
-              <Columns2 className="size-3.5" aria-hidden="true" />
-              课表 + 进度对照
-            </Button>
+          <div className="mx-auto flex w-full max-w-[1500px] flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                aria-pressed={mainView === "schedule"}
+                variant={mainView === "schedule" ? "default" : "outline"}
+                onClick={() => setMainView("schedule")}
+                className="gap-1.5"
+              >
+                <CalendarDays className="size-3.5" aria-hidden="true" />
+                排课表
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                aria-pressed={mainView === "progress"}
+                variant={mainView === "progress" ? "default" : "outline"}
+                onMouseEnter={prefetchDegreeProgress}
+                onFocus={prefetchDegreeProgress}
+                onClick={() => setMainView("progress")}
+                className="gap-1.5"
+              >
+                <GraduationCap className="size-3.5" aria-hidden="true" />
+                专业修读进度
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                aria-pressed={mainView === "split"}
+                variant={mainView === "split" ? "default" : "outline"}
+                onMouseEnter={prefetchDegreeProgress}
+                onFocus={prefetchDegreeProgress}
+                onClick={() => setMainView("split")}
+                className="hidden gap-1.5 lg:inline-flex"
+              >
+                <Columns2 className="size-3.5" aria-hidden="true" />
+                课表 + 进度对照
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                aria-pressed={mainView === "daydream"}
+                variant={mainView === "daydream" ? "default" : "outline"}
+                onMouseEnter={prefetchDaydream}
+                onFocus={prefetchDaydream}
+                onClick={() => setMainView("daydream")}
+                className={cn(
+                  "gap-1.5",
+                  mainView === "daydream"
+                    ? "bg-daydream text-primary-foreground hover:bg-daydream/90"
+                    : "border-daydream/40 text-daydream-foreground hover:bg-daydream-soft",
+                )}
+              >
+                <Sparkles className="size-3.5" aria-hidden="true" />
+                白日梦境
+              </Button>
+            </div>
+
+            {mainView !== "progress" && (
+              <PlanSwitcher
+                plans={store.plans}
+                activeId={store.activeId}
+                courses={courseByCode}
+                onSelect={(id) => setStore((prev) => switchPlan(prev, id))}
+                onCreate={() => {
+                  setStore((prev) => createPlan(prev));
+                  toast("已新建空白备选方案");
+                }}
+                onDuplicate={(id) => {
+                  setStore((prev) => duplicatePlan(prev, id));
+                  toast("已复制当前方案到新备选槽位");
+                }}
+                onRename={(id, name) => {
+                  setStore((prev) => renamePlan(prev, id, name));
+                  toast(`已重命名为「${name}」`);
+                }}
+                onClear={(id) => {
+                  const target = store.plans.find((p) => p.id === id);
+                  if (!target || target.state.selections.length === 0) return;
+                  const previousStore = store;
+                  setStore((prev) => clearPlan(prev, id));
+                  toast(`已清空「${target.name}」的 ${target.state.selections.length} 门课程`, {
+                    action: {
+                      label: "撤销",
+                      onClick: () => setStore(previousStore),
+                    },
+                  });
+                }}
+                onDelete={(id) => {
+                  const previousStore = store;
+                  const target = previousStore.plans.find((p) => p.id === id);
+                  setStore((prev) => deletePlan(prev, id));
+                  if (target) {
+                    toast(`已删除「${target.name}」`, {
+                      action: {
+                        label: "撤销",
+                        onClick: () => setStore(previousStore),
+                      },
+                    });
+                  }
+                }}
+              />
+            )}
           </div>
         </nav>
 
@@ -701,7 +919,18 @@ function Index() {
         tabIndex={-1}
         className="mx-auto w-full max-w-[1500px] flex-1 px-3.5 py-3.5 focus:outline-hidden sm:px-4 sm:py-4"
       >
+        {pendingSharedPlan && (
+          <SharedPlanBanner
+            plan={pendingSharedPlan}
+            willReplaceCurrent={willReplaceCurrentOnImport}
+            onImport={handleImportSharedPlan}
+            onDismiss={handleDismissSharedPlan}
+          />
+        )}
         <ConflictBanner conflicts={conflicts} exclusions={exclusions} />
+        {(mainView === "schedule" || mainView === "split") && (
+          <LoadInsightsStrip insights={insights} />
+        )}
 
         {mainView === "schedule" && (
           <div className="grid items-start gap-4 sm:gap-5 lg:grid-cols-[380px_minmax(0,1fr)]">
@@ -734,6 +963,27 @@ function Index() {
               </Suspense>
             </div>
           </div>
+        )}
+
+        {mainView === "daydream" && (
+          <Suspense fallback={<DaydreamFallback />}>
+            <CampusDaydreamPanel
+              blocks={blocks}
+              courseByCode={courseByCode}
+              credits={displayedCredits}
+              conflictCount={conflicts.length}
+              scheduleId={activePlan.id}
+              scheduleName={activePlan.name}
+              selectedTerm={selectedTerm}
+              termLabel={termLabel}
+              onLoadExample={() => {
+                const next = EXAMPLE_CODES.reduce(addByCode, EMPTY_STATE);
+                setState(next);
+                setLiveAnnouncement(`已载入示例课表，共 ${next.selections.length} 门课程`);
+              }}
+              onReturnToSchedule={() => setMainView("schedule")}
+            />
+          </Suspense>
         )}
       </main>
 

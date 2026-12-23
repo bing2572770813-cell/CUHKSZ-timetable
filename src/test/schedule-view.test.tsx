@@ -1,9 +1,12 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
+import { ControlPanel } from "@/components/schedule/ControlPanel";
 import { SelectedCourseCard } from "@/components/schedule/SelectedCourseCard";
 import { WeekCalendar } from "@/components/schedule/WeekCalendar";
 import type { Slot } from "@/lib/schedule/conflicts";
+import { COURSES } from "@/lib/schedule/courses";
+import { EMPTY_STATE } from "@/lib/schedule/state";
 import type { Block, Course, PlanState } from "@/lib/schedule/types";
 
 const handler = () => undefined;
@@ -242,6 +245,75 @@ describe("calendar blocks are reachable without a mouse", () => {
     const popover = screen.getByTestId("cal-block-popover");
     expect(popover.textContent).toContain("时间冲突");
     expect(popover.textContent).toContain("MAT2041 LEC 02");
+    expect(popover.textContent).toContain("周一 9:20–10:20");
+
+    // Tooltip title and aria-description also surface exact colliding course and overlap slot
+    expect(item.getAttribute("title")).toContain("周一 9:20–10:20 与 MAT2041 LEC 02 重叠");
+    expect(item.getAttribute("aria-description")).toContain(
+      "周一 9:20–10:20 与 MAT2041 LEC 02 重叠",
+    );
+  });
+
+  it("highlights all sibling sessions (LEC/TUT/LAB) of the same course on hover and focus while dimming others", () => {
+    const lecBlock: Block = { ...block, key: "CSC3050:FALL_L01:0", label: "LEC 01", day: 1 };
+    const tutBlock: Block = {
+      ...block,
+      key: "CSC3050:FALL_T01:0",
+      sectionId: "FALL_T01",
+      label: "TUT 01",
+      day: 3,
+      start: 630,
+      end: 680,
+    };
+    const otherBlock: Block = {
+      ...block,
+      key: "MAT2041:FALL_L01:0",
+      code: "MAT2041",
+      label: "LEC 01",
+      day: 2,
+      start: 540,
+      end: 620,
+    };
+    const multiSlots = new Map<string, Slot>([
+      [lecBlock.key, { col: 0, cols: 1 }],
+      [tutBlock.key, { col: 0, cols: 1 }],
+      [otherBlock.key, { col: 0, cols: 1 }],
+    ]);
+
+    render(
+      <WeekCalendar
+        blocks={[lecBlock, tutBlock, otherBlock]}
+        slots={multiSlots}
+        conflictKeys={new Set()}
+        hasSelections
+      />,
+    );
+
+    const lecEl = screen.getByRole("group", { name: /CSC3050 LEC 01/ });
+    const tutEl = screen.getByRole("group", { name: /CSC3050 TUT 01/ });
+    const otherEl = screen.getByRole("group", { name: /MAT2041 LEC 01/ });
+
+    // Hover highlights both LEC and TUT of CSC3050 and dims MAT2041
+    fireEvent.mouseEnter(lecEl);
+    expect(lecEl.getAttribute("data-highlighted")).toBe("true");
+    expect(tutEl.getAttribute("data-highlighted")).toBe("true");
+    expect(otherEl.getAttribute("data-dimmed")).toBe("true");
+
+    fireEvent.mouseLeave(lecEl);
+    expect(lecEl.getAttribute("data-highlighted")).toBe("false");
+    expect(tutEl.getAttribute("data-highlighted")).toBe("false");
+    expect(otherEl.getAttribute("data-dimmed")).toBe("false");
+
+    // Keyboard focus also highlights all sibling sessions and Escape clears focus
+    fireEvent.focus(tutEl);
+    expect(lecEl.getAttribute("data-highlighted")).toBe("true");
+    expect(tutEl.getAttribute("data-highlighted")).toBe("true");
+    expect(otherEl.getAttribute("data-dimmed")).toBe("true");
+
+    fireEvent.keyDown(tutEl, { key: "Escape" });
+    expect(lecEl.getAttribute("data-highlighted")).toBe("false");
+    expect(tutEl.getAttribute("data-highlighted")).toBe("false");
+    expect(otherEl.getAttribute("data-dimmed")).toBe("false");
   });
 
   it("does not enforce a rigid min-width that clips Saturday on mobile or in split view", () => {
@@ -251,5 +323,66 @@ describe("calendar blocks are reachable without a mouse", () => {
     expect(container.innerHTML).not.toContain("min-w-[680px]");
     expect(container.innerHTML).not.toContain("min-w-[460px]");
     expect(container.innerHTML).toContain("min-w-0");
+  });
+});
+
+describe("keyboard-first course search shortcuts", () => {
+  function renderPanel() {
+    return render(
+      <ControlPanel
+        courses={COURSES.slice(0, 20)}
+        allCourses={COURSES.slice(0, 20)}
+        selectedTerm="ALL"
+        onSelectTerm={handler}
+        selectedLevel="ALL"
+        onSelectLevel={handler}
+        state={EMPTY_STATE}
+        conflictCodes={new Set()}
+        exclusionCodes={new Set()}
+        onAdd={handler}
+        onRemove={handler}
+        onPick={handler}
+        onColors={handler}
+        onMeetings={handler}
+        onResetMeetings={handler}
+        onLoadExample={handler}
+      />,
+    );
+  }
+
+  it("focuses search on / and Cmd/Ctrl+K, ignores / inside text inputs, and clears then blurs on Escape", () => {
+    renderPanel();
+    const searchInput = screen.getByLabelText("搜索课程") as HTMLInputElement;
+    expect(screen.getByTestId("search-shortcut-hint").textContent).toBe("/");
+
+    // Pressing `/` on window focuses search input
+    fireEvent.keyDown(window, { key: "/" });
+    expect(document.activeElement).toBe(searchInput);
+
+    // Typing a query replaces the shortcut hint with a clear button
+    fireEvent.change(searchInput, { target: { value: "CSC" } });
+    expect(screen.queryByTestId("search-shortcut-hint")).toBeNull();
+    expect(screen.getByRole("button", { name: "清空搜索" })).toBeTruthy();
+
+    // First Escape clears the query while keeping focus
+    fireEvent.keyDown(searchInput, { key: "Escape" });
+    expect(searchInput.value).toBe("");
+    expect(document.activeElement).toBe(searchInput);
+
+    // Second Escape blurs the search input
+    fireEvent.keyDown(searchInput, { key: "Escape" });
+    expect(document.activeElement).not.toBe(searchInput);
+
+    // Pressing `/` inside another input does NOT steal focus
+    const externalInput = document.createElement("input");
+    document.body.appendChild(externalInput);
+    externalInput.focus();
+    fireEvent.keyDown(externalInput, { key: "/" });
+    expect(document.activeElement).toBe(externalInput);
+
+    // Pressing Ctrl+K focuses search even from another input
+    fireEvent.keyDown(externalInput, { key: "k", ctrlKey: true });
+    expect(document.activeElement).toBe(searchInput);
+    externalInput.remove();
   });
 });

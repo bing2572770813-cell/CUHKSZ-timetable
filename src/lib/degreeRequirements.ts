@@ -10,6 +10,8 @@ export interface CourseRequirementItem {
   credits: number;
   category: ModuleCategory;
   note?: string;
+  /** Mutually-exclusive, cross-listed, honours, or exempting course codes that satisfy this requirement. */
+  equivalentCodes?: readonly string[];
 }
 
 export interface ModuleRule {
@@ -71,6 +73,7 @@ const MANUAL_MAJOR_PLANS: ProgramPlan[] = [
         credits: 3,
         category: "school-package",
         note: "与 CSC1003 二选一",
+        equivalentCodes: ["CSC1003"],
       },
       {
         code: "CSC1002",
@@ -79,6 +82,7 @@ const MANUAL_MAJOR_PLANS: ProgramPlan[] = [
         credits: 1,
         category: "school-package",
         note: "与 CSC1004 二选一",
+        equivalentCodes: ["CSC1004"],
       },
       {
         code: "CSC1003",
@@ -87,6 +91,7 @@ const MANUAL_MAJOR_PLANS: ProgramPlan[] = [
         credits: 3,
         category: "school-package",
         note: "与 CSC1001 二选一",
+        equivalentCodes: ["CSC1001"],
       },
       {
         code: "CSC1004",
@@ -95,6 +100,7 @@ const MANUAL_MAJOR_PLANS: ProgramPlan[] = [
         credits: 1,
         category: "school-package",
         note: "与 CSC1002 二选一",
+        equivalentCodes: ["CSC1002"],
       },
       {
         code: "DDA1000",
@@ -145,6 +151,7 @@ const MANUAL_MAJOR_PLANS: ProgramPlan[] = [
         credits: 3,
         category: "school-package",
         note: "可选 STA2001H",
+        equivalentCodes: ["STA2001H"],
       },
       {
         code: "STA2001H",
@@ -152,6 +159,7 @@ const MANUAL_MAJOR_PLANS: ProgramPlan[] = [
         nameZh: "概率及统计荣誉课程(一)",
         credits: 3,
         category: "school-package",
+        equivalentCodes: ["STA2001"],
       },
 
       // Major Required
@@ -190,6 +198,7 @@ const MANUAL_MAJOR_PLANS: ProgramPlan[] = [
         credits: 3,
         category: "major-core",
         note: "可选 CSC4120H",
+        equivalentCodes: ["CSC4120H"],
       },
       {
         code: "DDA3020",
@@ -198,6 +207,7 @@ const MANUAL_MAJOR_PLANS: ProgramPlan[] = [
         credits: 3,
         category: "major-core",
         note: "可选 DDA3020H",
+        equivalentCodes: ["DDA3020H"],
       },
 
       // Major Elective
@@ -363,6 +373,7 @@ const MANUAL_MAJOR_PLANS: ProgramPlan[] = [
         credits: 3,
         category: "school-package",
         note: "通过 STA2001/2001H 可豁免",
+        equivalentCodes: ["STA2001", "STA2001H"],
       },
       {
         code: "FIN2010",
@@ -574,6 +585,7 @@ const MANUAL_MAJOR_PLANS: ProgramPlan[] = [
         credits: 3,
         category: "school-package",
         note: "可选 STA2001H",
+        equivalentCodes: ["STA2001H"],
       },
 
       // Major Required
@@ -640,6 +652,7 @@ const MANUAL_MAJOR_PLANS: ProgramPlan[] = [
         credits: 3,
         category: "major-core",
         note: "通过 MAT1002 可豁免",
+        equivalentCodes: ["MAT1002"],
       },
       {
         code: "MAT2040",
@@ -662,6 +675,7 @@ const MANUAL_MAJOR_PLANS: ProgramPlan[] = [
         credits: 3,
         category: "major-core",
         note: "可选 STA2002H",
+        equivalentCodes: ["STA2002H"],
       },
 
       // Major Elective
@@ -904,7 +918,7 @@ const MANUAL_MINOR_PLANS: ProgramPlan[] = [
       {
         code: "URM4110",
         nameEn: "Urban Security and Risk Management",
-        nameZh: "城市安全与風险管理",
+        nameZh: "城市安全与风险管理",
         credits: 3,
         category: "minor-elective",
         note: "4000 程度",

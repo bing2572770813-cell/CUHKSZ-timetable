@@ -1,0 +1,457 @@
+import { safeJsonParse, sanitizePlainText, stripDangerousKeys } from "../security";
+import { EMPTY_STATE, getCourse } from "./state";
+import { parseScheduleStore, sanitizePlanState, STORAGE_KEY, type StorageLike } from "./storage";
+import type { CourseLookup, PlanState } from "./types";
+import { decodeState, type PlanSearch } from "./url-state";
+
+export const PLAN_STORAGE_VERSION = 1 as const;
+export const PLAN_STORAGE_KEY = "cuhksz-timetable:plans:v1";
+export const MAX_PLANS = 4;
+export const MAX_PLAN_NAME_LENGTH = 30;
+
+export const DEFAULT_PLAN_NAMES = ["Plan A", "Plan B", "Plan C", "Plan D"] as const;
+
+/** Legacy single-schedule storage keys migrated automatically into Plan A. */
+export const LEGACY_SINGLE_STORAGE_KEYS: readonly string[] = [
+  "cuhksz-timetable:state",
+  "cuhksz-timetable:schedule",
+  "cuhksz-timetable:v1",
+];
+
+export interface SchedulePlan {
+  id: string;
+  name: string;
+  state: PlanState;
+  updatedAt: number;
+}
+
+export interface PlansStore {
+  version: typeof PLAN_STORAGE_VERSION;
+  activeId: string;
+  plans: SchedulePlan[];
+}
+
+export interface PlanStats {
+  courseCount: number;
+  credits: number;
+}
+
+export interface ImportPlanResult {
+  store: PlansStore;
+  plan: SchedulePlan;
+  replaced: boolean;
+}
+
+function getBrowserStorage(): StorageLike | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+export function clonePlanState(state: PlanState): PlanState {
+  return {
+    selections: state.selections.map((selection) => ({
+      ...selection,
+      picks: { ...selection.picks },
+    })),
+    overrides: Object.fromEntries(
+      Object.entries(state.overrides).map(([code, sections]) => [
+        code,
+        Object.fromEntries(
+          Object.entries(sections).map(([sectionId, meetings]) => [
+            sectionId,
+            meetings.map((meeting) => ({ ...meeting })),
+          ]),
+        ),
+      ]),
+    ),
+  };
+}
+
+function generatePlanId(existingIds: ReadonlySet<string>, now: number): string {
+  const letters = ["a", "b", "c", "d"];
+  for (const letter of letters) {
+    const candidate = `plan-${letter}`;
+    if (!existingIds.has(candidate)) return candidate;
+  }
+  let counter = existingIds.size + 1;
+  let candidate = `plan-${now.toString(36)}-${counter}`;
+  while (existingIds.has(candidate)) {
+    counter += 1;
+    candidate = `plan-${now.toString(36)}-${counter}`;
+  }
+  return candidate;
+}
+
+export function nextDefaultPlanName(plans: readonly SchedulePlan[]): string {
+  const used = new Set(plans.map((p) => p.name));
+  for (const label of DEFAULT_PLAN_NAMES) {
+    if (!used.has(label)) return label;
+  }
+  let index = plans.length + 1;
+  while (used.has(`Plan ${index}`)) index += 1;
+  return `Plan ${index}`;
+}
+
+function uniquePlanName(desired: string, plans: readonly SchedulePlan[]): string {
+  const clean = sanitizePlainText(desired, MAX_PLAN_NAME_LENGTH).trim();
+  if (!clean) return nextDefaultPlanName(plans);
+  const used = new Set(plans.map((p) => p.name));
+  if (!used.has(clean)) return clean;
+  let index = 2;
+  while (used.has(`${clean} (${index})`.slice(0, MAX_PLAN_NAME_LENGTH))) index += 1;
+  return `${clean} (${index})`.slice(0, MAX_PLAN_NAME_LENGTH);
+}
+
+export function createDefaultPlansStore(
+  initialState: PlanState = EMPTY_STATE,
+  now: number = Date.now(),
+): PlansStore {
+  return {
+    version: PLAN_STORAGE_VERSION,
+    activeId: "plan-a",
+    plans: [
+      {
+        id: "plan-a",
+        name: DEFAULT_PLAN_NAMES[0],
+        state: clonePlanState(initialState),
+        updatedAt: now,
+      },
+    ],
+  };
+}
+
+export function getActivePlan(store: PlansStore): SchedulePlan {
+  return store.plans.find((p) => p.id === store.activeId) ?? store.plans[0]!;
+}
+
+export function computePlanStats(plan: SchedulePlan, courses: CourseLookup): PlanStats {
+  let credits = 0;
+  for (const sel of plan.state.selections) {
+    credits += getCourse(courses, sel.code)?.credits ?? 0;
+  }
+  return {
+    courseCount: plan.state.selections.length,
+    credits,
+  };
+}
+
+/**
+ * Attempts to interpret a legacy single-schedule JSON payload (either a raw `PlanState`
+ * object `{ selections, overrides }` or a serialized `{ s, o }` search object) into a `PlanState`.
+ */
+function parseLegacySingleState(raw: string | null, courses: CourseLookup): PlanState | null {
+  if (!raw) return null;
+  const parsed = safeJsonParse<unknown>(raw, { maxBytes: 512 * 1024 });
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  const record = stripDangerousKeys(parsed) as Record<string, unknown>;
+  if (Array.isArray(record["selections"])) {
+    return sanitizePlanState(record, courses);
+  }
+  if (typeof record["s"] === "string") {
+    const search: PlanSearch = { s: record["s"] };
+    if (typeof record["o"] === "string") search.o = record["o"];
+    return decodeState(search, courses);
+  }
+  return null;
+}
+
+export function parsePlansStore(
+  raw: string | null,
+  courses: CourseLookup,
+  now: number = Date.now(),
+): PlansStore | null {
+  if (!raw) return null;
+  const parsed = safeJsonParse<unknown>(raw, { maxBytes: 512 * 1024 });
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  const record = stripDangerousKeys(parsed) as Partial<PlansStore> & Record<string, unknown>;
+
+  // Backward-compatible: if the key holds a legacy single-schedule PlanState, wrap it as Plan A.
+  if (!Array.isArray(record.plans)) {
+    const legacyState = parseLegacySingleState(raw, courses);
+    if (legacyState && legacyState.selections.length > 0) {
+      return createDefaultPlansStore(legacyState, now);
+    }
+    return null;
+  }
+
+  if (record.plans.length === 0) return null;
+
+  const seenIds = new Set<string>();
+  const plans: SchedulePlan[] = [];
+  for (const item of record.plans.slice(0, MAX_PLANS)) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const entry = item as Partial<SchedulePlan>;
+    const rawId = typeof entry.id === "string" ? entry.id.trim() : "";
+    const id = rawId && !seenIds.has(rawId) ? rawId : generatePlanId(seenIds, now);
+    seenIds.add(id);
+    const rawName =
+      typeof entry.name === "string" ? sanitizePlainText(entry.name, MAX_PLAN_NAME_LENGTH) : "";
+    const name = rawName || nextDefaultPlanName(plans);
+    const updatedAt =
+      typeof entry.updatedAt === "number" && Number.isFinite(entry.updatedAt)
+        ? entry.updatedAt
+        : now;
+    plans.push({
+      id,
+      name,
+      state: sanitizePlanState(entry.state, courses),
+      updatedAt,
+    });
+  }
+
+  if (plans.length === 0) return null;
+
+  const activeId =
+    typeof record.activeId === "string" && plans.some((p) => p.id === record.activeId)
+      ? record.activeId
+      : plans[0]!.id;
+
+  return {
+    version: PLAN_STORAGE_VERSION,
+    activeId,
+    plans,
+  };
+}
+
+/**
+ * Migrates data from the earlier `cuhksz-timetable:schedules:v1` store or legacy single-schedule
+ * keys into a `PlansStore` so existing users keep every course with zero data loss.
+ */
+export function migrateLegacyStorage(
+  storage: StorageLike,
+  courses: CourseLookup,
+  now: number = Date.now(),
+): PlansStore | null {
+  try {
+    const v1Raw = storage.getItem(STORAGE_KEY);
+    if (v1Raw) {
+      const legacyStore = parseScheduleStore(v1Raw, courses, now);
+      if (legacyStore && legacyStore.schedules.length > 0) {
+        const sliced = legacyStore.schedules.slice(0, MAX_PLANS);
+        const plans: SchedulePlan[] = sliced.map((sched, index) => {
+          const isDefaultChineseName =
+            sched.name === `方案 ${index + 1}` && index < DEFAULT_PLAN_NAMES.length;
+          return {
+            id: sched.id,
+            name: isDefaultChineseName
+              ? DEFAULT_PLAN_NAMES[index]!
+              : sanitizePlainText(sched.name, MAX_PLAN_NAME_LENGTH) ||
+                DEFAULT_PLAN_NAMES[index] ||
+                `Plan ${index + 1}`,
+            state: clonePlanState(sched.state),
+            updatedAt: sched.updatedAt,
+          };
+        });
+        const activeId = plans.some((p) => p.id === legacyStore.activeId)
+          ? legacyStore.activeId
+          : plans[0]!.id;
+        return { version: PLAN_STORAGE_VERSION, activeId, plans };
+      }
+    }
+  } catch {
+    // Ignore storage read errors and try single-schedule fallback keys.
+  }
+
+  for (const key of LEGACY_SINGLE_STORAGE_KEYS) {
+    try {
+      const raw = storage.getItem(key);
+      const state = parseLegacySingleState(raw, courses);
+      if (state && state.selections.length > 0) {
+        return createDefaultPlansStore(state, now);
+      }
+    } catch {
+      // Ignore individual key errors.
+    }
+  }
+
+  return null;
+}
+
+export function loadPlansStore(
+  courses: CourseLookup,
+  storage: StorageLike | null = getBrowserStorage(),
+  now: number = Date.now(),
+): PlansStore {
+  if (!storage) return createDefaultPlansStore(EMPTY_STATE, now);
+  try {
+    const raw = storage.getItem(PLAN_STORAGE_KEY);
+    const parsed = parsePlansStore(raw, courses, now);
+    if (parsed) return parsed;
+  } catch {
+    return createDefaultPlansStore(EMPTY_STATE, now);
+  }
+  return migrateLegacyStorage(storage, courses, now) ?? createDefaultPlansStore(EMPTY_STATE, now);
+}
+
+export function savePlansStore(
+  store: PlansStore,
+  storage: StorageLike | null = getBrowserStorage(),
+): boolean {
+  if (!storage) return false;
+  try {
+    storage.setItem(PLAN_STORAGE_KEY, JSON.stringify(store));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function switchPlan(store: PlansStore, id: string): PlansStore {
+  if (store.activeId === id) return store;
+  if (!store.plans.some((p) => p.id === id)) return store;
+  return { ...store, activeId: id };
+}
+
+export function updateActivePlanState(
+  store: PlansStore,
+  state: PlanState,
+  now: number = Date.now(),
+): PlansStore {
+  return {
+    ...store,
+    plans: store.plans.map((plan) =>
+      plan.id === store.activeId ? { ...plan, state: clonePlanState(state), updatedAt: now } : plan,
+    ),
+  };
+}
+
+export function createPlan(
+  store: PlansStore,
+  name?: string,
+  initialState: PlanState = EMPTY_STATE,
+  now: number = Date.now(),
+): PlansStore {
+  if (store.plans.length >= MAX_PLANS) return store;
+  const existingIds = new Set(store.plans.map((p) => p.id));
+  const id = generatePlanId(existingIds, now);
+  const finalName = name ? uniquePlanName(name, store.plans) : nextDefaultPlanName(store.plans);
+  const created: SchedulePlan = {
+    id,
+    name: finalName,
+    state: clonePlanState(initialState),
+    updatedAt: now,
+  };
+  return {
+    ...store,
+    activeId: id,
+    plans: [...store.plans, created],
+  };
+}
+
+export function duplicatePlan(store: PlansStore, id: string, now: number = Date.now()): PlansStore {
+  if (store.plans.length >= MAX_PLANS) return store;
+  const source = store.plans.find((p) => p.id === id);
+  if (!source) return store;
+  const existingIds = new Set(store.plans.map((p) => p.id));
+  const newId = generatePlanId(existingIds, now);
+  const copy: SchedulePlan = {
+    id: newId,
+    name: nextDefaultPlanName(store.plans),
+    state: clonePlanState(source.state),
+    updatedAt: now,
+  };
+  return {
+    ...store,
+    activeId: newId,
+    plans: [...store.plans, copy],
+  };
+}
+
+export function renamePlan(
+  store: PlansStore,
+  id: string,
+  name: string,
+  now: number = Date.now(),
+): PlansStore {
+  const clean = sanitizePlainText(name, MAX_PLAN_NAME_LENGTH).trim();
+  if (!clean) return store;
+  if (!store.plans.some((p) => p.id === id)) return store;
+  return {
+    ...store,
+    plans: store.plans.map((plan) =>
+      plan.id === id ? { ...plan, name: clean, updatedAt: now } : plan,
+    ),
+  };
+}
+
+export function clearPlan(store: PlansStore, id: string, now: number = Date.now()): PlansStore {
+  if (!store.plans.some((p) => p.id === id)) return store;
+  return {
+    ...store,
+    plans: store.plans.map((plan) =>
+      plan.id === id ? { ...plan, state: clonePlanState(EMPTY_STATE), updatedAt: now } : plan,
+    ),
+  };
+}
+
+export function deletePlan(store: PlansStore, id: string, now: number = Date.now()): PlansStore {
+  const index = store.plans.findIndex((p) => p.id === id);
+  if (index === -1) return store;
+  const remaining = store.plans.filter((p) => p.id !== id);
+  if (remaining.length === 0) {
+    return createDefaultPlansStore(EMPTY_STATE, now);
+  }
+  const activeId =
+    store.activeId === id ? remaining[Math.min(index, remaining.length - 1)]!.id : store.activeId;
+  return {
+    ...store,
+    activeId,
+    plans: remaining,
+  };
+}
+
+/**
+ * Imports a shared plan non-destructively:
+ * - If fewer than `MAX_PLANS` plans exist, appends a new plan slot and activates it.
+ * - Else if an empty plan slot exists, populates that empty slot and activates it.
+ * - Else (all 4 slots contain courses), replaces the currently active plan and flags `replaced: true`.
+ */
+export function importPlanIntoStore(
+  store: PlansStore,
+  name: string,
+  state: PlanState,
+  now: number = Date.now(),
+): ImportPlanResult {
+  if (store.plans.length < MAX_PLANS) {
+    const next = createPlan(store, name, state, now);
+    return { store: next, plan: getActivePlan(next), replaced: false };
+  }
+
+  const emptySlot = store.plans.find((p) => p.state.selections.length === 0);
+  if (emptySlot) {
+    const others = store.plans.filter((p) => p.id !== emptySlot.id);
+    const finalName = uniquePlanName(name, others);
+    const updated: SchedulePlan = {
+      ...emptySlot,
+      name: finalName,
+      state: clonePlanState(state),
+      updatedAt: now,
+    };
+    const next: PlansStore = {
+      ...store,
+      activeId: updated.id,
+      plans: store.plans.map((p) => (p.id === updated.id ? updated : p)),
+    };
+    return { store: next, plan: updated, replaced: false };
+  }
+
+  const active = getActivePlan(store);
+  const others = store.plans.filter((p) => p.id !== active.id);
+  const finalName = uniquePlanName(name, others);
+  const updated: SchedulePlan = {
+    ...active,
+    name: finalName,
+    state: clonePlanState(state),
+    updatedAt: now,
+  };
+  const next: PlansStore = {
+    ...store,
+    activeId: updated.id,
+    plans: store.plans.map((p) => (p.id === updated.id ? updated : p)),
+  };
+  return { store: next, plan: updated, replaced: true };
+}

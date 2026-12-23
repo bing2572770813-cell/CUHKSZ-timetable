@@ -19,6 +19,44 @@ export interface Conflict {
   end: number;
 }
 
+export interface BlockConflictDetail {
+  other: Block;
+  day: number;
+  start: number;
+  end: number;
+}
+
+/**
+ * Indexes all pairwise conflicts by each participating block's unique key,
+ * preserving the exact overlapping time window [start, end] for fast tooltip & popover rendering.
+ */
+export function indexConflictsByBlockKey(
+  blocks: readonly Block[],
+): Map<string, BlockConflictDetail[]> {
+  const byKey = new Map<string, BlockConflictDetail[]>();
+  const conflicts = findConflicts(blocks);
+  for (const conflict of conflicts) {
+    const forA = byKey.get(conflict.a.key) ?? [];
+    forA.push({
+      other: conflict.b,
+      day: conflict.day,
+      start: conflict.start,
+      end: conflict.end,
+    });
+    byKey.set(conflict.a.key, forA);
+
+    const forB = byKey.get(conflict.b.key) ?? [];
+    forB.push({
+      other: conflict.a,
+      day: conflict.day,
+      start: conflict.start,
+      end: conflict.end,
+    });
+    byKey.set(conflict.b.key, forB);
+  }
+  return byKey;
+}
+
 export function findConflicts(blocks: readonly Block[]): Conflict[] {
   const byDay: Block[][] = [[], [], [], [], [], [], []];
   for (const block of blocks) {
