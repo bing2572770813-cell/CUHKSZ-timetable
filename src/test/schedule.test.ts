@@ -12,6 +12,7 @@ import {
   findConflicts,
   findExclusions,
   indexConflictsByBlockKey,
+  indexConflictsFromList,
   layoutBlocks,
   overlaps,
 } from "@/lib/schedule/conflicts";
@@ -34,6 +35,7 @@ import { isEditableTarget, isSearchShortcut } from "@/lib/schedule/keyboard";
 import { PRESETS } from "@/lib/schedule/palette";
 import {
   addCourse,
+  arePlanStatesEqual,
   blocksForTerm,
   buildExclusionIndex,
   courseHasBlocks,
@@ -1205,6 +1207,51 @@ describe("indexConflictsByBlockKey", () => {
     expect(indexed.has("C")).toBe(false);
     expect(indexed.get("A")).toEqual([{ other: b, day: 1, start: 560, end: 620 }]);
     expect(indexed.get("B")).toEqual([{ other: a, day: 1, start: 560, end: 620 }]);
+
+    // indexConflictsFromList produces the exact same index without re-running sweep-line detection
+    const precomputed = findConflicts([a, b, c]);
+    expect(indexConflictsFromList(precomputed)).toEqual(indexed);
+  });
+});
+
+describe("structural plan equality and indexed fast paths", () => {
+  it("compares PlanStates structurally without URL encoding overhead", () => {
+    const base = addCourse(addCourse(EMPTY_STATE, ALPHA), BETA);
+    const identical = addCourse(addCourse(EMPTY_STATE, ALPHA), BETA);
+    const diffPick = setPick(base, "ALPHA1000", "LEC", "FALL_L03");
+    const diffColor = setColors(base, "ALPHA1000", { bg: "#123456" });
+    const diffOverride = setMeetings(base, "ALPHA1000", "FALL_L01", [
+      { day: 3, start: 600, end: 680, location: "Room X" },
+    ]);
+
+    expect(arePlanStatesEqual(base, base)).toBe(true);
+    expect(arePlanStatesEqual(base, identical)).toBe(true);
+    expect(arePlanStatesEqual(base, diffPick)).toBe(false);
+    expect(arePlanStatesEqual(base, diffColor)).toBe(false);
+    expect(arePlanStatesEqual(base, diffOverride)).toBe(false);
+    expect(arePlanStatesEqual(base, EMPTY_STATE)).toBe(false);
+  });
+
+  it("matches unindexed resolveBlocks and findExclusions when using prebuilt catalog indexes", () => {
+    const catalog = buildCourseCatalog(COURSES);
+    let state = EMPTY_STATE;
+    for (const code of ["STA2001", "CSC3050", "MAT3007", "DDA2001", "ECO2011"]) {
+      const c = catalog.byCode.get(code);
+      if (c) state = addCourse(state, c);
+    }
+
+    expect(resolveBlocks(state, catalog.byCode, catalog.indexByCode)).toEqual(
+      resolveBlocks(state, catalog.byCode),
+    );
+    const sig = scheduleSignature(state.selections);
+    expect(
+      resolveScheduleBlocks(sig, state.overrides, catalog.byCode, "FALL", catalog.indexByCode),
+    ).toEqual(resolveScheduleBlocks(sig, state.overrides, catalog.byCode, "FALL"));
+
+    const codesWithExclusion = ["MAT1001", "MAT1010", "STA2001", "CSC1001"];
+    expect(findExclusions(codesWithExclusion, catalog.byCode, catalog.exclusionIndex)).toEqual(
+      findExclusions(codesWithExclusion, catalog.byCode),
+    );
   });
 });
 
@@ -1252,6 +1299,40 @@ describe("keyboard shortcut helpers", () => {
       expect(isSearchShortcut({ key: "k", ctrlKey: true, target: dialog })).toBe(false);
     } finally {
       dialog.remove();
+    }
+  });
+});
+
+describe("indexed catalog hot paths", () => {
+  it("produces identical results for indexed vs unindexed evaluateCourseFits and filterCourses", () => {
+    const catalog = buildCourseCatalog(FIXTURES);
+    const state = addCourse(EMPTY_STATE, ALPHA);
+
+    const alphaEntry = catalog.indexByCode.get("ALPHA1000");
+    expect(alphaEntry?.sectionsByTypeByTerm.FALL.LEC).toHaveLength(2);
+    expect(alphaEntry?.sectionsByTypeByTerm.SPRING.LEC).toHaveLength(0);
+    expect(alphaEntry?.sectionsByTypeByTerm.FALL.TUT).toHaveLength(1);
+    expect(alphaEntry?.sectionsByTypeByTerm.SPRING.TUT).toHaveLength(0);
+
+    for (const term of ["ALL", "FALL", "SPRING"] as const) {
+      const baseline = evaluateCourseFits(FIXTURES, FIXTURES, state, term);
+      const indexed = evaluateCourseFits(FIXTURES, FIXTURES, state, term, {
+        byCode: catalog.byCode,
+        indexByCode: catalog.indexByCode,
+        exclusionIndex: catalog.exclusionIndex,
+      });
+      expect(indexed).toEqual(baseline);
+
+      const criteria = {
+        school: ALL_FILTER,
+        keyword: "beta",
+        onlyAvailableNoConflict: false,
+        selectedDays: [2],
+        selectedTimeSlot: "MORNING" as const,
+      };
+      expect(filterCourses(FIXTURES, state, indexed, criteria, catalog.indexByCode)).toEqual(
+        filterCourses(FIXTURES, state, baseline, criteria),
+      );
     }
   });
 });

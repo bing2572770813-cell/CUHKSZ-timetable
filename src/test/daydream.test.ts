@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { buildCourseIndex } from "@/lib/schedule/catalog";
 import { COURSES } from "@/lib/schedule/courses";
@@ -22,6 +22,7 @@ import {
 } from "@/lib/schedule/daydream";
 import { drawPostcardCanvas } from "@/lib/schedule/postcard";
 import { encodeSharePlan } from "@/lib/schedule/shareLink";
+import { SoundscapeEngine } from "@/lib/schedule/soundscape";
 import { addCourse, EMPTY_STATE } from "@/lib/schedule/state";
 import type { Block, Course } from "@/lib/schedule/types";
 import { encodeState } from "@/lib/schedule/url-state";
@@ -343,5 +344,111 @@ describe("drawPostcardCanvas", () => {
     expect(drawnTexts.some((t) => t.includes(persona.poem[0]))).toBe(true);
     expect(drawnTexts.some((t) => t.includes("每周精力曲线"))).toBe(true);
     expect(drawnTexts.some((t) => t.includes("最珍贵的校园留白"))).toBe(true);
+  });
+});
+
+describe("SoundscapeEngine resource lifecycle", () => {
+  it("caches the pink-noise AudioBuffer across mood switches and stops active breeze oscillators", () => {
+    let createBufferCalls = 0;
+    let oscStopped = 0;
+    let oscDisconnected = 0;
+    let ctxClosed = 0;
+
+    class MockAudioContext {
+      sampleRate = 44100;
+      currentTime = 0;
+      state: AudioContextState = "running";
+      destination = {};
+
+      resume() {
+        return Promise.resolve();
+      }
+      close() {
+        ctxClosed += 1;
+        this.state = "closed";
+        return Promise.resolve();
+      }
+      createBuffer(_channels: number, length: number) {
+        createBufferCalls += 1;
+        const data = new Float32Array(length);
+        return { getChannelData: () => data };
+      }
+      createBufferSource() {
+        return {
+          buffer: null,
+          loop: false,
+          connect: () => undefined,
+          start: () => undefined,
+          stop: () => undefined,
+          disconnect: () => undefined,
+        };
+      }
+      createBiquadFilter() {
+        return {
+          type: "lowpass",
+          frequency: { value: 0, setValueAtTime: () => undefined },
+          Q: { value: 0, setValueAtTime: () => undefined },
+          connect: () => undefined,
+          disconnect: () => undefined,
+        };
+      }
+      createGain() {
+        return {
+          gain: {
+            value: 0,
+            setValueAtTime: () => undefined,
+            linearRampToValueAtTime: () => undefined,
+            exponentialRampToValueAtTime: () => undefined,
+            setTargetAtTime: () => undefined,
+          },
+          connect: () => undefined,
+          disconnect: () => undefined,
+        };
+      }
+      createOscillator() {
+        return {
+          type: "sine",
+          frequency: { value: 0, setValueAtTime: () => undefined },
+          onended: null as (() => void) | null,
+          connect: () => undefined,
+          start: () => undefined,
+          stop: () => {
+            oscStopped += 1;
+          },
+          disconnect: () => {
+            oscDisconnected += 1;
+          },
+        };
+      }
+    }
+
+    const originalAudioContext = window.AudioContext;
+    vi.useFakeTimers();
+    (window as unknown as { AudioContext: typeof MockAudioContext }).AudioContext =
+      MockAudioContext;
+    try {
+      const engine = new SoundscapeEngine();
+      engine.start("rain", 0.4);
+      engine.start("library", 0.5);
+      engine.start("breeze", 0.5);
+      // Pink-noise buffer should be generated only once for the AudioContext lifetime.
+      expect(createBufferCalls).toBe(1);
+
+      // Advance timer so a pentatonic breeze chime oscillator is scheduled and active.
+      vi.advanceTimersByTime(4000);
+
+      engine.stop();
+      // Active breeze chime oscillator should be immediately stopped and disconnected.
+      expect(oscStopped).toBeGreaterThanOrEqual(1);
+      expect(oscDisconnected).toBeGreaterThanOrEqual(1);
+
+      engine.dispose();
+      engine.dispose(); // Double-dispose is safe and does not call close() twice.
+      expect(ctxClosed).toBe(1);
+    } finally {
+      vi.useRealTimers();
+      (window as unknown as { AudioContext: typeof originalAudioContext }).AudioContext =
+        originalAudioContext;
+    }
   });
 });

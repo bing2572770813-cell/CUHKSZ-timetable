@@ -1,4 +1,11 @@
-import type { Block, Course, SectionType, TermFilter } from "./types";
+import {
+  isCourseMap,
+  type Block,
+  type Course,
+  type CourseLookup,
+  type SectionType,
+  type TermFilter,
+} from "./types";
 
 export const DEFAULT_ICS_TIMEZONE = "Asia/Shanghai";
 export const DEFAULT_ICS_WEEKS = 16;
@@ -169,7 +176,7 @@ export function buildDeterministicUid(block: Block, startMonday: Date): string {
  */
 export function generateScheduleIcs(
   blocks: readonly Block[],
-  courses: readonly Course[],
+  courses: CourseLookup,
   options: ScheduleIcsOptions = {},
 ): string {
   const timezone = sanitizeIcsTimezone(options.timezone);
@@ -179,7 +186,9 @@ export function generateScheduleIcs(
     ? normalizeToMonday(options.semesterStart)
     : getDefaultSemesterMonday(options.term, stampDate);
   const calName = options.calendarName?.trim() || "CUHKSZ 选课试排课表";
-  const courseByCode = new Map(courses.map((course) => [course.code, course]));
+  const courseByCode: ReadonlyMap<string, Course> = isCourseMap(courses)
+    ? courses
+    : new Map(courses.map((course) => [course.code, course]));
   const dtStamp = formatUtcStamp(stampDate);
 
   const lines: string[] = [
@@ -262,7 +271,7 @@ function safeFilename(name: string, ext: string): string {
 
 export function downloadScheduleIcs(
   blocks: readonly Block[],
-  courses: readonly Course[],
+  courses: CourseLookup,
   options: ScheduleIcsOptions = {},
 ): string {
   const content = generateScheduleIcs(blocks, courses, options);

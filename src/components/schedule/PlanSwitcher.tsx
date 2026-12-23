@@ -1,5 +1,5 @@
 import { Check, Copy, Eraser, Pencil, Plus, Trash2, X } from "lucide-react";
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -24,7 +24,7 @@ export interface PlanSwitcherProps {
   onDelete: (id: string) => void;
 }
 
-export function PlanSwitcher({
+export const PlanSwitcher = memo(function PlanSwitcher({
   plans,
   activeId,
   courses,
@@ -240,4 +240,4 @@ export function PlanSwitcher({
       )}
     </div>
   );
-}
+});

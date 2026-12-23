@@ -1,5 +1,5 @@
 import { CalendarClock, Palette, X } from "lucide-react";
-import { useState } from "react";
+import { memo, useState } from "react";
 
 import { formatTerm, isUsableMeeting } from "@/lib/schedule/filters";
 import { getMeetings, isOverridden } from "@/lib/schedule/state";
@@ -8,6 +8,7 @@ import {
   CUSTOM_SECTION_ID,
   SECTION_TYPES,
   type Course,
+  type CourseIndexEntry,
   type Meeting,
   type PlanState,
   type SectionType,
@@ -21,6 +22,7 @@ import { SectionEditor } from "./SectionEditor";
 
 export interface SelectedCourseCardProps {
   course: Course;
+  indexEntry?: CourseIndexEntry | undefined;
   selection: Selection;
   state: PlanState;
   selectedTerm?: TermFilter;
@@ -36,8 +38,25 @@ export interface SelectedCourseCardProps {
   onHighlight?: (highlighted: boolean) => void;
 }
 
-export function SelectedCourseCard({
+function areSelectedCourseCardPropsEqual(
+  prev: SelectedCourseCardProps,
+  next: SelectedCourseCardProps,
+): boolean {
+  return (
+    prev.course === next.course &&
+    prev.indexEntry === next.indexEntry &&
+    prev.selection === next.selection &&
+    prev.state.overrides[prev.course.code] === next.state.overrides[next.course.code] &&
+    prev.selectedTerm === next.selectedTerm &&
+    prev.hasConflict === next.hasConflict &&
+    prev.hasExclusion === next.hasExclusion &&
+    prev.isHighlighted === next.isHighlighted
+  );
+}
+
+export const SelectedCourseCard = memo(function SelectedCourseCard({
   course,
+  indexEntry,
   selection,
   state,
   selectedTerm = "ALL",
@@ -56,7 +75,9 @@ export function SelectedCourseCard({
   const [showColors, setShowColors] = useState(false);
 
   const picked = SECTION_TYPES.flatMap((type) => {
-    const rawOfType = course.sections.filter((s) => s.type === type);
+    const rawOfType = indexEntry
+      ? indexEntry.sectionsByType[type]
+      : course.sections.filter((s) => s.type === type);
     const ofType =
       selectedTerm === "ALL"
         ? rawOfType
@@ -283,4 +304,4 @@ export function SelectedCourseCard({
       </div>
     </li>
   );
-}
+}, areSelectedCourseCardPropsEqual);

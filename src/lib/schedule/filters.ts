@@ -1,6 +1,25 @@
-import { blocksForTerm, fittingPicks, getMeetings, resolveBlocks } from "./state";
+import {
+  blocksForTerm,
+  fittingPicks,
+  getExcludedCodes,
+  getMeetings,
+  groupMeetingsByDay,
+  hasUsableTime as stateHasUsableTime,
+  resolveBlocks,
+} from "./state";
 import { isUsableMeeting } from "./time";
-import type { Course, Meeting, PlanState, Section, SectionType, Term, TermFilter } from "./types";
+import {
+  TIME_SLOT_BIT,
+  type Course,
+  type CourseIndexEntry,
+  type CourseLookup,
+  type Meeting,
+  type PlanState,
+  type Section,
+  type SectionType,
+  type Term,
+  type TermFilter,
+} from "./types";
 
 export { isUsableMeeting };
 
@@ -72,10 +91,11 @@ export function pickSummaryLecture(course: Course, fit?: CourseFit): Section | u
  */
 export function occupiedMeetingsForTerm(
   state: PlanState,
-  courses: readonly Course[],
+  courses: CourseLookup,
   term: TermFilter,
+  indexByCode?: ReadonlyMap<string, CourseIndexEntry>,
 ): Meeting[] {
-  return blocksForTerm(resolveBlocks(state, courses), term).map((block) => ({
+  return blocksForTerm(resolveBlocks(state, courses, indexByCode), term).map((block) => ({
     day: block.day,
     start: block.start,
     end: block.end,
@@ -114,6 +134,12 @@ export function filterCoursesByTermAndLevel(
   });
 }
 
+export interface EvaluateCourseFitsOptions {
+  byCode?: ReadonlyMap<string, Course>;
+  indexByCode?: ReadonlyMap<string, CourseIndexEntry>;
+  exclusionIndex?: ReadonlyMap<string, ReadonlySet<string>>;
+}
+
 /**
  * Evaluates whether each course can join the current timetable without time conflicts or exclusions.
  * Returns both the display status and the fitting section picks when available.
@@ -123,11 +149,18 @@ export function evaluateCourseFits(
   allCourses: readonly Course[],
   state: PlanState,
   term: TermFilter,
+  options?: EvaluateCourseFitsOptions,
 ): Map<string, CourseFit> {
   const selectedCodeList = state.selections.map((s) => s.code);
   const selectedCodes = new Set(selectedCodeList);
-  const occupiedMeetings = occupiedMeetingsForTerm(state, allCourses, term);
-  const excludedBySelection = excludedCodesForSelection(selectedCodeList, allCourses);
+  const lookup: CourseLookup = options?.byCode ?? allCourses;
+  const indexByCode = options?.indexByCode;
+  const occupiedIndex = groupMeetingsByDay(
+    occupiedMeetingsForTerm(state, lookup, term, indexByCode),
+  );
+  const excludedBySelection = options?.exclusionIndex
+    ? getExcludedCodes(selectedCodeList, options.exclusionIndex)
+    : excludedCodesForSelection(selectedCodeList, allCourses);
   const preferredTerm = term === "ALL" ? undefined : term;
 
   const map = new Map<string, CourseFit>();
@@ -136,11 +169,14 @@ export function evaluateCourseFits(
       map.set(course.code, { status: "selected", picks: null });
     } else if (excludedBySelection.has(course.code)) {
       map.set(course.code, { status: "excluded", picks: null });
-    } else if (!hasUsableTime(course)) {
-      map.set(course.code, { status: "no-time", picks: null });
     } else {
-      const picks = fittingPicks(state, course, occupiedMeetings, preferredTerm);
-      map.set(course.code, { status: picks ? "fit" : "clash", picks });
+      const entry = indexByCode?.get(course.code);
+      if (!stateHasUsableTime(course, state.overrides, entry)) {
+        map.set(course.code, { status: "no-time", picks: null });
+      } else {
+        const picks = fittingPicks(state, course, occupiedIndex, preferredTerm, false, entry);
+        map.set(course.code, { status: picks ? "fit" : "clash", picks });
+      }
     }
   }
   return map;
@@ -167,27 +203,55 @@ export function matchesTimeFilter(
   });
 }
 
+const SLOT_BIT_BY_ID: Readonly<Record<TimeSlotId, number>> = {
+  ALL: 0,
+  MORNING: TIME_SLOT_BIT.MORNING,
+  AFTERNOON: TIME_SLOT_BIT.AFTERNOON,
+  EVENING: TIME_SLOT_BIT.EVENING,
+};
+
 export function filterCourses(
   courses: readonly Course[],
   state: PlanState,
   fitMap: ReadonlyMap<string, CourseFit>,
   criteria: CourseFilterCriteria,
+  indexByCode?: ReadonlyMap<string, CourseIndexEntry>,
 ): Course[] {
   const keyword = criteria.keyword.trim().toLowerCase();
+  let selectedDayMask = 0;
+  for (const day of criteria.selectedDays) {
+    if (day >= 1 && day <= 6) selectedDayMask |= 1 << day;
+  }
+  const hasDayFilter = selectedDayMask !== 0;
+  const slotBit = SLOT_BIT_BY_ID[criteria.selectedTimeSlot];
+  const hasSlotFilter = slotBit !== 0;
+
   return courses.filter((course) => {
     if (criteria.school !== ALL_FILTER && course.school !== criteria.school) return false;
-    if (
-      keyword !== "" &&
-      !course.code.toLowerCase().includes(keyword) &&
-      !course.name.toLowerCase().includes(keyword)
-    ) {
-      return false;
+    const entry = indexByCode?.get(course.code);
+    if (keyword !== "") {
+      const codeMatch = entry
+        ? entry.codeLower.includes(keyword)
+        : course.code.toLowerCase().includes(keyword);
+      if (!codeMatch) {
+        const nameMatch = entry
+          ? entry.nameLower.includes(keyword)
+          : course.name.toLowerCase().includes(keyword);
+        if (!nameMatch) return false;
+      }
     }
     if (criteria.onlyAvailableNoConflict && fitMap.get(course.code)?.status !== "fit") {
       return false;
     }
-    if (!matchesTimeFilter(course, state, criteria.selectedDays, criteria.selectedTimeSlot)) {
-      return false;
+    if (hasDayFilter || hasSlotFilter) {
+      if (entry && state.overrides[course.code] === undefined) {
+        if (hasDayFilter && (entry.dayMask & selectedDayMask) === 0) return false;
+        if (hasSlotFilter && (entry.slotMask & slotBit) === 0) return false;
+        if (!hasDayFilter || !hasSlotFilter) return true;
+      }
+      if (!matchesTimeFilter(course, state, criteria.selectedDays, criteria.selectedTimeSlot)) {
+        return false;
+      }
     }
     return true;
   });

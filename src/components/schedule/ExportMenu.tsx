@@ -1,9 +1,9 @@
 import { Download } from "lucide-react";
-import { lazy, Suspense, useCallback, useState } from "react";
+import { lazy, memo, Suspense, useCallback, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import type { Slot } from "@/lib/schedule/conflicts";
-import type { Block, Course, TermFilter } from "@/lib/schedule/types";
+import type { Block, CourseLookup, TermFilter } from "@/lib/schedule/types";
 
 const loadExportStudioDialog = () =>
   import("./ExportStudioDialog").then((m) => ({ default: m.ExportStudioDialog }));
@@ -15,13 +15,13 @@ export interface ExportMenuProps {
   blocks: readonly Block[];
   slots: ReadonlyMap<string, Slot>;
   conflictKeys: ReadonlySet<string>;
-  courses: readonly Course[];
+  courses: CourseLookup;
   selectedTerm: TermFilter;
   credits: number;
   courseCount: number;
 }
 
-export function ExportMenu({
+export const ExportMenu = memo(function ExportMenu({
   scheduleName,
   blocks,
   slots,
@@ -70,4 +70,4 @@ export function ExportMenu({
       )}
     </>
   );
-}
+});

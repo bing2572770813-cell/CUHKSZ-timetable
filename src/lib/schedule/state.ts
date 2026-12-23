@@ -21,6 +21,61 @@ import {
 
 export const EMPTY_STATE: PlanState = { selections: [], overrides: {} };
 
+function sameMeetings(a: readonly Meeting[], b: readonly Meeting[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const ma = a[i]!;
+    const mb = b[i]!;
+    if (
+      ma.day !== mb.day ||
+      ma.start !== mb.start ||
+      ma.end !== mb.end ||
+      ma.location !== mb.location
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Fast zero-allocation structural equality for two PlanStates.
+ * Matches `encodeState` semantics (case-insensitive hex colors, ignores empty custom override arrays).
+ */
+export function arePlanStatesEqual(a: PlanState, b: PlanState): boolean {
+  if (a === b) return true;
+  if (a.selections.length !== b.selections.length) return false;
+
+  for (let i = 0; i < a.selections.length; i += 1) {
+    const sa = a.selections[i]!;
+    const sb = b.selections[i]!;
+    if (sa.code !== sb.code) return false;
+    if (sa.bg.toLowerCase() !== sb.bg.toLowerCase()) return false;
+    if (sa.fg.toLowerCase() !== sb.fg.toLowerCase()) return false;
+    for (const type of SECTION_TYPES) {
+      if ((sa.picks[type] ?? undefined) !== (sb.picks[type] ?? undefined)) return false;
+    }
+
+    const oa = a.overrides[sa.code];
+    const ob = b.overrides[sb.code];
+    if (oa === ob) continue;
+    const keysA = oa
+      ? Object.keys(oa).filter((k) => k !== CUSTOM_SECTION_ID || (oa[k]?.length ?? 0) > 0)
+      : [];
+    const keysB = ob
+      ? Object.keys(ob).filter((k) => k !== CUSTOM_SECTION_ID || (ob[k]?.length ?? 0) > 0)
+      : [];
+    if (keysA.length !== keysB.length) return false;
+    for (const key of keysA) {
+      const ma = oa?.[key];
+      const mb = ob?.[key];
+      if (!ma || !mb || !sameMeetings(ma, mb)) return false;
+    }
+  }
+  return true;
+}
+
 /**
  * Pre-indexed occupied intervals grouped by day (1..6).
  * Each day's intervals are sorted and merged into disjoint half-open [start, end) spans,
@@ -177,6 +232,7 @@ export function resolveScheduleBlocks(
   overrides: Overrides,
   courses: CourseLookup,
   term: TermFilter = "ALL",
+  indexByCode?: ReadonlyMap<string, CourseIndexEntry>,
 ): Block[] {
   if (!signature) return [];
   const selections: Selection[] = signature.split("|").map((entry) => {
@@ -190,7 +246,7 @@ export function resolveScheduleBlocks(
     });
     return { code, picks, bg: "", fg: "" };
   });
-  return blocksForTerm(resolveBlocks({ selections, overrides }, courses), term);
+  return blocksForTerm(resolveBlocks({ selections, overrides }, courses, indexByCode), term);
 }
 
 /**
@@ -215,7 +271,11 @@ export function hasUsableTime(
   strictTerm?: Term,
 ): boolean {
   const courseOverrides = overrides?.[course.code];
-  if (!courseOverrides && !strictTerm && indexEntry) return indexEntry.hasDefaultUsableTime;
+  if (!courseOverrides && indexEntry) {
+    return strictTerm
+      ? indexEntry.hasUsableTimeByTerm[strictTerm]
+      : indexEntry.hasDefaultUsableTime;
+  }
   return course.sections.some((section) => {
     if (strictTerm && section.term !== strictTerm) return false;
     const meetings = courseOverrides?.[section.id] ?? section.meetings;
@@ -272,19 +332,35 @@ export function fittingPicks(
 
   const groups: (readonly Section[])[] = [];
   for (const type of SECTION_TYPES) {
-    const rawBaseSections = indexEntry
-      ? indexEntry.sectionsByType[type]
-      : course.sections.filter((section) => section.type === type);
-    const baseSections =
-      strictTerm && preferredTerm
-        ? rawBaseSections.filter((section) => section.term === preferredTerm)
-        : rawBaseSections;
+    let baseSections: readonly Section[];
+    if (strictTerm && preferredTerm) {
+      baseSections = indexEntry
+        ? indexEntry.sectionsByTypeByTerm[preferredTerm][type]
+        : course.sections.filter(
+            (section) => section.type === type && section.term === preferredTerm,
+          );
+    } else {
+      baseSections = indexEntry
+        ? indexEntry.sectionsByType[type]
+        : course.sections.filter((section) => section.type === type);
+    }
     if (baseSections.length === 0) continue;
     if (preferredTerm && !strictTerm && baseSections.length >= 2) {
-      const sorted = [...baseSections].sort(
-        (a, b) => Number(b.term === preferredTerm) - Number(a.term === preferredTerm),
-      );
-      groups.push(sorted);
+      let hasPreferred = false;
+      let hasOther = false;
+      for (const section of baseSections) {
+        if (section.term === preferredTerm) hasPreferred = true;
+        else hasOther = true;
+        if (hasPreferred && hasOther) break;
+      }
+      if (hasPreferred && hasOther) {
+        const sorted = [...baseSections].sort(
+          (a, b) => Number(b.term === preferredTerm) - Number(a.term === preferredTerm),
+        );
+        groups.push(sorted);
+      } else {
+        groups.push(baseSections);
+      }
     } else {
       groups.push(baseSections);
     }
@@ -294,6 +370,20 @@ export function fittingPicks(
   const occupiedIndex: OccupiedByDay = Array.isArray(occupied)
     ? groupMeetingsByDay(occupied)
     : (occupied as OccupiedByDay);
+
+  // Fast path: single section type (e.g. LEC-only) with no overrides and zero day overlap with occupied schedule.
+  if (groups.length === 1 && !courseOverrides && indexEntry) {
+    const courseDayMask =
+      strictTerm && preferredTerm ? indexEntry.dayMaskByTerm[preferredTerm] : indexEntry.dayMask;
+    if ((occupiedIndex.dayMask & courseDayMask) === 0) {
+      for (const section of groups[0]!) {
+        if (section.meetings.some(isUsableMeeting)) {
+          return { [section.type]: section.id };
+        }
+      }
+      return null;
+    }
+  }
 
   const chosen: Section[] = [];
   const chosenMeetings: Meeting[] = [];
@@ -480,21 +570,28 @@ export function getMeetings(state: PlanState, course: Course, sectionId: string)
 }
 
 /** Every time block the current plan puts on the calendar. */
-export function resolveBlocks(state: PlanState, courses: CourseLookup): Block[] {
+export function resolveBlocks(
+  state: PlanState,
+  courses: CourseLookup,
+  indexByCode?: ReadonlyMap<string, CourseIndexEntry>,
+): Block[] {
   const blocks: Block[] = [];
   for (const selection of state.selections) {
     const course = getCourse(courses, selection.code);
     if (!course) continue;
+    const courseOverrides = state.overrides[course.code];
+    const indexEntry = indexByCode?.get(course.code);
     const push = (
       sectionId: string,
       label: string,
       instructor: string,
-      meetings: Meeting[],
+      meetings: readonly Meeting[],
       term?: Term,
     ) => {
-      meetings.forEach((meeting, index) => {
+      for (let index = 0; index < meetings.length; index += 1) {
+        const meeting = meetings[index]!;
         // 目录数据里有 start === end === 0 的坏时间段；它画不出来，也不能参与冲突计算。
-        if (meeting.end <= meeting.start || meeting.day < 1 || meeting.day > 6) return;
+        if (meeting.end <= meeting.start || meeting.day < 1 || meeting.day > 6) continue;
         blocks.push({
           key: `${course.code}:${sectionId}:${index}`,
           code: course.code,
@@ -509,21 +606,28 @@ export function resolveBlocks(state: PlanState, courses: CourseLookup): Block[] 
           bg: selection.bg,
           fg: selection.fg,
         });
-      });
+      }
     };
     for (const type of SECTION_TYPES) {
-      const ofType = course.sections.filter((s) => s.type === type);
-      const section = ofType.find((s) => s.id === selection.picks[type]) ?? ofType[0];
+      const ofType = indexEntry
+        ? indexEntry.sectionsByType[type]
+        : course.sections.filter((s) => s.type === type);
+      if (ofType.length === 0) continue;
+      const pickedId = selection.picks[type];
+      const section = (pickedId ? ofType.find((s) => s.id === pickedId) : undefined) ?? ofType[0];
       if (!section) continue;
       push(
         section.id,
         section.label,
         section.instructor,
-        getMeetings(state, course, section.id),
+        courseOverrides?.[section.id] ?? section.meetings,
         section.term,
       );
     }
-    push(CUSTOM_SECTION_ID, "自定义", "", state.overrides[course.code]?.[CUSTOM_SECTION_ID] ?? []);
+    const customMeetings = courseOverrides?.[CUSTOM_SECTION_ID];
+    if (customMeetings && customMeetings.length > 0) {
+      push(CUSTOM_SECTION_ID, "自定义", "", customMeetings);
+    }
   }
   return blocks;
 }

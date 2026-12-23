@@ -44,7 +44,27 @@ async function assertNoHorizontalOverflow(page: Page, contextLabel: string): Pro
   ).toBeLessThanOrEqual(metrics.innerWidth);
 }
 
+async function waitForAnimationsToSettle(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    // Allow one frame for newly triggered CSS transitions/animations to start.
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    const finiteAnimations = document
+      .getAnimations()
+      .filter(
+        (animation) =>
+          animation.playState === "running" &&
+          animation.effect?.getComputedTiming().iterations !== Infinity,
+      );
+    await Promise.allSettled(finiteAnimations.map((animation) => animation.finished));
+    // Ensure styles are committed after transitions finish.
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    );
+  });
+}
+
 async function assertZeroAxeViolations(page: Page, viewLabel: string): Promise<void> {
+  await waitForAnimationsToSettle(page);
   // Note: ScheduleSwitcher trigger ([data-testid="schedule-switcher-trigger"]) has a pre-existing
   // WCAG 2.1 SC 2.5.3 (label-content-name-mismatch) issue in src/components/schedule/ScheduleSwitcher.tsx
   // where aria-label="切换或管理课表方案" does not contain the visible schedule name ("方案 1").
@@ -297,14 +317,20 @@ test.describe("CUHKSZ Timetable E2E & WCAG 2.2 Accessibility", () => {
     await expect(page.getByTestId("cal-block-popover")).toBeVisible();
     await assertZeroAxeViolations(page, `${testInfo.project.name} cal popover light`);
 
-    // Switch to dark mode and re-audit popover + Daydream postcard contrast.
+    // Switch to dark mode and re-audit popover + Undo toast + Daydream postcard contrast.
     await page.keyboard.press("Escape");
     await page.getByTestId("theme-toggle").click();
     await expect(page.locator("html")).toHaveClass(/dark/);
     await page.getByTestId("cal-block").first().click();
     await expect(page.getByTestId("cal-block-popover")).toBeVisible();
     await assertZeroAxeViolations(page, `${testInfo.project.name} cal popover dark`);
-    await page.keyboard.press("Escape");
+
+    // Remove course in dark mode to surface the Sonner Undo toast and audit its dark-mode contrast.
+    await page.getByTestId("cal-block-popover").getByRole("button", { name: "移除课程" }).click();
+    const undoToast = page.locator("[data-sonner-toast]").first();
+    await expect(undoToast).toBeVisible();
+    await assertZeroAxeViolations(page, `${testInfo.project.name} dark mode undo toast`);
+    await undoToast.getByRole("button", { name: "撤销" }).click();
 
     await page.getByRole("button", { name: "白日梦境" }).click();
     await expect(page.getByTestId("daydream-panel")).toBeVisible();

@@ -73,6 +73,7 @@ function createNoiseBuffer(ctx: AudioContext, seconds = 2): AudioBuffer {
  */
 export class SoundscapeEngine {
   private ctx: AudioContext | null = null;
+  private noiseBuffer: AudioBuffer | null = null;
   private active: ActiveNodes | null = null;
   private currentMood: SoundscapeMood | null = null;
 
@@ -94,10 +95,14 @@ export class SoundscapeEngine {
 
     if (!this.ctx || this.ctx.state === "closed") {
       this.ctx = new AudioCtx();
+      this.noiseBuffer = null;
     }
     const ctx = this.ctx;
     if (ctx.state === "suspended") {
       void ctx.resume();
+    }
+    if (!this.noiseBuffer) {
+      this.noiseBuffer = createNoiseBuffer(ctx, 3);
     }
 
     const masterGain = ctx.createGain();
@@ -106,9 +111,9 @@ export class SoundscapeEngine {
 
     const cleanups: Array<() => void> = [];
 
-    // Base filtered noise layer
+    // Base filtered noise layer (reuses cached 3s pink-noise AudioBuffer per AudioContext)
     const noiseSource = ctx.createBufferSource();
-    noiseSource.buffer = createNoiseBuffer(ctx, 3);
+    noiseSource.buffer = this.noiseBuffer;
     noiseSource.loop = true;
 
     const filter = ctx.createBiquadFilter();
@@ -146,11 +151,14 @@ export class SoundscapeEngine {
     // Gentle pentatonic wind chimes for "breeze" mood
     if (mood === "breeze") {
       const notes = [523.25, 587.33, 659.25, 783.99, 880.0]; // C5 D5 E5 G5 A5
+      const activeChimes = new Set<{ osc: OscillatorNode; env: GainNode }>();
       const intervalId = window.setInterval(() => {
         if (!this.ctx || this.ctx.state !== "running") return;
         const now = this.ctx.currentTime;
         const osc = this.ctx.createOscillator();
         const env = this.ctx.createGain();
+        const entry = { osc, env };
+        activeChimes.add(entry);
         const freq = notes[Math.floor(Math.random() * notes.length)] ?? 523.25;
         osc.type = "sine";
         osc.frequency.setValueAtTime(freq, now);
@@ -160,13 +168,27 @@ export class SoundscapeEngine {
         osc.connect(env);
         env.connect(masterGain);
         osc.onended = () => {
+          activeChimes.delete(entry);
           osc.disconnect();
           env.disconnect();
         };
         osc.start(now);
         osc.stop(now + 2.5);
       }, 2800);
-      cleanups.push(() => window.clearInterval(intervalId));
+      cleanups.push(() => {
+        window.clearInterval(intervalId);
+        for (const entry of activeChimes) {
+          entry.osc.onended = null;
+          try {
+            entry.osc.stop();
+          } catch {
+            // Ignore already-stopped oscillator
+          }
+          entry.osc.disconnect();
+          entry.env.disconnect();
+        }
+        activeChimes.clear();
+      });
     }
 
     this.currentMood = mood;
@@ -197,8 +219,11 @@ export class SoundscapeEngine {
 
   dispose(): void {
     this.stop();
+    this.noiseBuffer = null;
     if (this.ctx) {
-      void this.ctx.close();
+      if (this.ctx.state !== "closed") {
+        void this.ctx.close();
+      }
       this.ctx = null;
     }
   }
