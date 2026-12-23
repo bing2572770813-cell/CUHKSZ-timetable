@@ -1,5 +1,5 @@
 import { safeJsonParse, sanitizePlainText, stripDangerousKeys } from "../security";
-import { EMPTY_STATE, getCourse } from "./state";
+import { EMPTY_STATE, getCourse, hasPlanContent } from "./state";
 import { parseScheduleStore, sanitizePlanState, STORAGE_KEY, type StorageLike } from "./storage";
 import type { CourseLookup, PlanState } from "./types";
 import { decodeState, type PlanSearch } from "./url-state";
@@ -52,7 +52,7 @@ function getBrowserStorage(): StorageLike | null {
 }
 
 export function clonePlanState(state: PlanState): PlanState {
-  return {
+  const cloned: PlanState = {
     selections: state.selections.map((selection) => ({
       ...selection,
       picks: { ...selection.picks },
@@ -69,6 +69,13 @@ export function clonePlanState(state: PlanState): PlanState {
       ]),
     ),
   };
+  if (state.personalBlocks && state.personalBlocks.length > 0) {
+    cloned.personalBlocks = state.personalBlocks.map((pb) => ({
+      ...pb,
+      days: [...pb.days],
+    }));
+  }
+  return cloned;
 }
 
 function generatePlanId(existingIds: ReadonlySet<string>, now: number): string {
@@ -148,12 +155,14 @@ function parseLegacySingleState(raw: string | null, courses: CourseLookup): Plan
   const parsed = safeJsonParse<unknown>(raw, { maxBytes: 512 * 1024 });
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
   const record = stripDangerousKeys(parsed) as Record<string, unknown>;
-  if (Array.isArray(record["selections"])) {
+  if (Array.isArray(record["selections"]) || Array.isArray(record["personalBlocks"])) {
     return sanitizePlanState(record, courses);
   }
-  if (typeof record["s"] === "string") {
-    const search: PlanSearch = { s: record["s"] };
+  if (typeof record["s"] === "string" || typeof record["p"] === "string") {
+    const search: PlanSearch = {};
+    if (typeof record["s"] === "string") search.s = record["s"];
     if (typeof record["o"] === "string") search.o = record["o"];
+    if (typeof record["p"] === "string") search.p = record["p"];
     return decodeState(search, courses);
   }
   return null;
@@ -172,7 +181,7 @@ export function parsePlansStore(
   // Backward-compatible: if the key holds a legacy single-schedule PlanState, wrap it as Plan A.
   if (!Array.isArray(record.plans)) {
     const legacyState = parseLegacySingleState(raw, courses);
-    if (legacyState && legacyState.selections.length > 0) {
+    if (legacyState && hasPlanContent(legacyState)) {
       return createDefaultPlansStore(legacyState, now);
     }
     return null;
@@ -260,7 +269,7 @@ export function migrateLegacyStorage(
     try {
       const raw = storage.getItem(key);
       const state = parseLegacySingleState(raw, courses);
-      if (state && state.selections.length > 0) {
+      if (state && hasPlanContent(state)) {
         return createDefaultPlansStore(state, now);
       }
     } catch {
@@ -421,7 +430,7 @@ export function importPlanIntoStore(
     return { store: next, plan: getActivePlan(next), replaced: false };
   }
 
-  const emptySlot = store.plans.find((p) => p.state.selections.length === 0);
+  const emptySlot = store.plans.find((p) => !hasPlanContent(p.state));
   if (emptySlot) {
     const others = store.plans.filter((p) => p.id !== emptySlot.id);
     const finalName = uniquePlanName(name, others);

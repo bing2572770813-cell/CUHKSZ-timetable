@@ -75,6 +75,7 @@ export function indexConflictsByBlockKey(
 export function findConflicts(blocks: readonly Block[]): Conflict[] {
   const byDay: Block[][] = [[], [], [], [], [], [], []];
   for (const block of blocks) {
+    if (block.blocksConflict === false) continue;
     if (block.day >= 1 && block.day <= 6) {
       byDay[block.day]!.push(block);
     }

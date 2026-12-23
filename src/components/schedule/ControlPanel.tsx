@@ -409,8 +409,14 @@ export const ControlPanel = memo(function ControlPanel({
   const effectiveOccupiedByDay = useMemo<OccupiedByDay>(
     () =>
       occupiedByDay ??
-      resolveOccupiedByDayFromSignature(scheduleKey, state.overrides, courseIndex, selectedTerm),
-    [occupiedByDay, scheduleKey, state.overrides, courseIndex, selectedTerm],
+      resolveOccupiedByDayFromSignature(
+        scheduleKey,
+        state.overrides,
+        courseIndex,
+        selectedTerm,
+        state.personalBlocks,
+      ),
+    [occupiedByDay, scheduleKey, state.overrides, courseIndex, selectedTerm, state.personalBlocks],
   );
 
   // 与已选课程互为互斥的课程代码（O(已选数)，基于预建对称互斥索引）。
@@ -1169,7 +1175,9 @@ export const ControlPanel = memo(function ControlPanel({
                   fit={fitMap.get(course.code)}
                   selectedTerm={selectedTerm}
                   courseOverrides={state.overrides[course.code]}
-                  hasSelections={state.selections.length > 0}
+                  hasSelections={
+                    state.selections.length > 0 || effectiveOccupiedByDay.dayMask !== 0
+                  }
                   onAdd={onAdd}
                 />
               ))}

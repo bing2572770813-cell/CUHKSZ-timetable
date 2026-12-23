@@ -1,5 +1,5 @@
 import { safeJsonParse, stripDangerousKeys } from "../security";
-import { EMPTY_STATE } from "./state";
+import { EMPTY_STATE, hasPlanContent, sanitizePersonalBlocks } from "./state";
 import type { CourseLookup, PlanState } from "./types";
 import { decodeState, encodeState } from "./url-state";
 
@@ -34,7 +34,7 @@ function getBrowserStorage(): StorageLike | null {
 }
 
 function clonePlanState(state: PlanState): PlanState {
-  return {
+  const cloned: PlanState = {
     selections: state.selections.map((selection) => ({
       ...selection,
       picks: { ...selection.picks },
@@ -51,6 +51,13 @@ function clonePlanState(state: PlanState): PlanState {
       ]),
     ),
   };
+  if (state.personalBlocks && state.personalBlocks.length > 0) {
+    cloned.personalBlocks = state.personalBlocks.map((pb) => ({
+      ...pb,
+      days: [...pb.days],
+    }));
+  }
+  return cloned;
 }
 
 function generateId(existingIds: ReadonlySet<string>, now: number): string {
@@ -86,20 +93,25 @@ function uniqueCopyName(baseName: string, schedules: readonly SavedSchedule[]): 
 export function sanitizePlanState(raw: unknown, courses: CourseLookup): PlanState {
   if (!raw || typeof raw !== "object") return EMPTY_STATE;
   const candidate = stripDangerousKeys(raw) as Partial<PlanState>;
-  if (!Array.isArray(candidate.selections)) return EMPTY_STATE;
+  const hasSelectionsArray = Array.isArray(candidate.selections);
+  const personalBlocks = sanitizePersonalBlocks(candidate.personalBlocks);
+  if (!hasSelectionsArray && personalBlocks.length === 0) return EMPTY_STATE;
   const safeCandidate: PlanState = {
-    selections: candidate.selections.filter(
-      (item): item is PlanState["selections"][number] =>
-        Boolean(item) &&
-        typeof item === "object" &&
-        typeof item.code === "string" &&
-        typeof item.bg === "string" &&
-        typeof item.fg === "string" &&
-        Boolean(item.picks) &&
-        typeof item.picks === "object",
-    ),
+    selections: hasSelectionsArray
+      ? candidate.selections!.filter(
+          (item): item is PlanState["selections"][number] =>
+            Boolean(item) &&
+            typeof item === "object" &&
+            typeof item.code === "string" &&
+            typeof item.bg === "string" &&
+            typeof item.fg === "string" &&
+            Boolean(item.picks) &&
+            typeof item.picks === "object",
+        )
+      : [],
     overrides:
       candidate.overrides && typeof candidate.overrides === "object" ? candidate.overrides : {},
+    ...(personalBlocks.length > 0 ? { personalBlocks } : {}),
   };
   return decodeState(encodeState(safeCandidate), courses);
 }
@@ -312,7 +324,9 @@ export function deleteSchedule(
 function sameEncoded(a: PlanState, b: PlanState): boolean {
   const ea = encodeState(a);
   const eb = encodeState(b);
-  return (ea.s ?? "") === (eb.s ?? "") && (ea.o ?? "") === (eb.o ?? "");
+  return (
+    (ea.s ?? "") === (eb.s ?? "") && (ea.o ?? "") === (eb.o ?? "") && (ea.p ?? "") === (eb.p ?? "")
+  );
 }
 
 export type SharedImportAction = "noop" | "switched" | "populated" | "created";
@@ -332,7 +346,7 @@ export function importSharedScheduleWithMeta(
   sharedState: PlanState,
   now: number = Date.now(),
 ): SharedImportResult {
-  if (sharedState.selections.length === 0) {
+  if (!hasPlanContent(sharedState)) {
     return { store, action: "noop", schedule: getActiveSchedule(store) };
   }
   const matching = store.schedules.find((schedule) => sameEncoded(schedule.state, sharedState));
@@ -344,7 +358,7 @@ export function importSharedScheduleWithMeta(
       schedule: getActiveSchedule(next),
     };
   }
-  if (store.schedules.length === 1 && store.schedules[0]!.state.selections.length === 0) {
+  if (store.schedules.length === 1 && !hasPlanContent(store.schedules[0]!.state)) {
     const next = updateActiveScheduleState(store, sharedState, now);
     return { store: next, action: "populated", schedule: getActiveSchedule(next) };
   }
@@ -382,8 +396,8 @@ export function syncScheduleFromUrl(
 ): ScheduleStore {
   const current = getActiveSchedule(store);
   if (sameEncoded(current.state, urlState)) return store;
-  if (urlState.selections.length === 0) {
-    const existingEmpty = store.schedules.find((s) => s.state.selections.length === 0);
+  if (!hasPlanContent(urlState)) {
+    const existingEmpty = store.schedules.find((s) => !hasPlanContent(s.state));
     return existingEmpty ? switchSchedule(store, existingEmpty.id) : store;
   }
   return importSharedScheduleWithMeta(store, urlState, now).store;

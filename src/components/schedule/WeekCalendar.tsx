@@ -37,6 +37,7 @@ import {
   SECTION_TYPES,
   type Block,
   type Course,
+  type PersonalBlock,
   type PlanState,
   type SectionType,
   type Selection,
@@ -44,6 +45,7 @@ import {
 import { cn } from "@/lib/utils";
 
 import { ColorPicker } from "./ColorPicker";
+import { PersonalBlockModal, type PersonalBlockDraft } from "./PersonalBlockModal";
 
 const COLUMNS =
   "grid grid-cols-[2.1rem_repeat(6,minmax(0,1fr))] sm:grid-cols-[2.85rem_repeat(6,minmax(0,1fr))]";
@@ -75,6 +77,9 @@ export interface WeekCalendarProps {
   /** 外部联动高亮的课程代码（例如在左侧已选列表悬停/聚焦时）。 */
   highlightedCode?: string | null;
   onHighlightCourse?: (code: string | null) => void;
+  /** 个人时间段新增/编辑与删除回调。 */
+  onSavePersonalBlock?: (draft: PersonalBlockDraft) => void;
+  onDeletePersonalBlock?: (id: string) => void;
 }
 
 export const WeekCalendar = memo(function WeekCalendar({
@@ -93,6 +98,8 @@ export const WeekCalendar = memo(function WeekCalendar({
   onFocusCourse,
   highlightedCode = null,
   onHighlightCourse,
+  onSavePersonalBlock,
+  onDeletePersonalBlock,
 }: WeekCalendarProps) {
   const [fullDay, setFullDay] = useState(false);
   const [activeBlockKey, setActiveBlockKey] = useState<string | null>(null);
@@ -100,6 +107,8 @@ export const WeekCalendar = memo(function WeekCalendar({
   const [focusedCode, setFocusedCode] = useState<string | null>(null);
   const [showColors, setShowColors] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
+  const [personalModalOpen, setPersonalModalOpen] = useState(false);
+  const [editingPersonalBlock, setEditingPersonalBlock] = useState<PersonalBlock | null>(null);
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
@@ -123,6 +132,12 @@ export const WeekCalendar = memo(function WeekCalendar({
     return map;
   }, [state]);
 
+  const personalBlockMap = useMemo(() => {
+    const map = new Map<string, PersonalBlock>();
+    for (const pb of state?.personalBlocks ?? []) map.set(pb.id, pb);
+    return map;
+  }, [state?.personalBlocks]);
+
   const { presentCodes, blocksByDay, fitted, hidden } = useMemo(() => {
     const codes = new Set<string>();
     const byDay: Block[][] = [[], [], [], [], [], [], []];
@@ -131,7 +146,11 @@ export const WeekCalendar = memo(function WeekCalendar({
     let outOfRange = 0;
 
     for (const block of blocks) {
-      codes.add(block.code);
+      const highlightKey =
+        block.kind === "personal"
+          ? `personal:${block.personalBlockId ?? block.sectionId}`
+          : block.code;
+      codes.add(highlightKey);
       if (block.day >= 1 && block.day <= 6) {
         byDay[block.day]!.push(block);
       }
@@ -211,26 +230,43 @@ export const WeekCalendar = memo(function WeekCalendar({
             </span>
           )}
         </p>
-        {blocks.length > 0 && (
-          <button
-            type="button"
-            aria-pressed={fullDay}
-            onClick={() => setFullDay((open) => !open)}
-            className="inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-md px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:min-h-7"
-          >
-            {fullDay ? (
-              <>
-                <ChevronUp className="size-3.5" aria-hidden="true" />
-                收起到有课时间
-              </>
-            ) : (
-              <>
-                <ChevronDown className="size-3.5" aria-hidden="true" />
-                显示全天
-              </>
-            )}
-          </button>
-        )}
+        <div className="flex items-center gap-2">
+          {blocks.length > 0 && (
+            <button
+              type="button"
+              aria-pressed={fullDay}
+              onClick={() => setFullDay((open) => !open)}
+              className="inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-md px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:min-h-7"
+            >
+              {fullDay ? (
+                <>
+                  <ChevronUp className="size-3.5" aria-hidden="true" />
+                  收起到有课时间
+                </>
+              ) : (
+                <>
+                  <ChevronDown className="size-3.5" aria-hidden="true" />
+                  显示全天
+                </>
+              )}
+            </button>
+          )}
+          {onSavePersonalBlock && (
+            <button
+              type="button"
+              data-testid="add-personal-block-trigger"
+              onClick={() => {
+                setActiveBlockKey(null);
+                setShowColors(false);
+                setEditingPersonalBlock(null);
+                setPersonalModalOpen(true);
+              }}
+              className="inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground shadow-2xs transition-colors hover:bg-accent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:min-h-7"
+            >
+              <Clock className="size-3.5 text-primary" aria-hidden="true" />+ 添加个人时间
+            </button>
+          )}
+        </div>
       </div>
 
       <div
@@ -326,11 +362,136 @@ export const WeekCalendar = memo(function WeekCalendar({
                     b.instructor,
                     conflict ? "时间冲突" : "",
                   ].filter(Boolean);
-                  const isOpen = activeBlockKey === b.key;
-                  const isCourseHighlighted = effectiveHighlightedCode === b.code;
+                  const isPersonal = b.kind === "personal";
+                  const personalId = b.personalBlockId ?? b.sectionId;
+                  const blockHighlightKey = isPersonal ? `personal:${personalId}` : b.code;
+                  const isOpen = !isPersonal && activeBlockKey === b.key;
+                  const isCourseHighlighted = effectiveHighlightedCode === blockHighlightKey;
                   const isSiblingHighlighted = !isOpen && isCourseHighlighted;
                   const isDimmed =
-                    effectiveHighlightedCode !== null && effectiveHighlightedCode !== b.code;
+                    effectiveHighlightedCode !== null &&
+                    effectiveHighlightedCode !== blockHighlightKey;
+
+                  if (isPersonal) {
+                    const openPersonalEditor = () => {
+                      if (!onSavePersonalBlock) return;
+                      const source = personalBlockMap.get(personalId) ?? {
+                        id: personalId,
+                        title: b.code,
+                        days: [b.day],
+                        start: b.start,
+                        end: b.end,
+                        ...(b.location ? { location: b.location } : {}),
+                        blocksConflict: b.blocksConflict !== false,
+                      };
+                      setActiveBlockKey(null);
+                      setShowColors(false);
+                      setEditingPersonalBlock(source);
+                      setPersonalModalOpen(true);
+                    };
+
+                    const personalAriaParts = [
+                      `个人时间 ${b.code}`,
+                      `${dayLabel(b.day)} ${range}`,
+                      b.location,
+                      conflict ? "时间冲突" : "",
+                    ].filter(Boolean);
+
+                    return (
+                      <div
+                        key={b.key}
+                        data-testid="cal-block"
+                        data-kind="personal"
+                        data-personal-id={personalId}
+                        data-code={b.code}
+                        data-conflict={conflict}
+                        data-highlighted={isCourseHighlighted}
+                        data-dimmed={isDimmed}
+                        title={details.join("\n")}
+                        role="button"
+                        tabIndex={0}
+                        aria-haspopup={onSavePersonalBlock ? "dialog" : undefined}
+                        aria-label={personalAriaParts.join("，")}
+                        aria-description={conflictSummary || undefined}
+                        onClick={openPersonalEditor}
+                        onMouseEnter={() => setHoveredCode(blockHighlightKey)}
+                        onMouseLeave={() =>
+                          setHoveredCode((curr) => (curr === blockHighlightKey ? null : curr))
+                        }
+                        onFocus={() => setFocusedCode(blockHighlightKey)}
+                        onBlur={() =>
+                          setFocusedCode((curr) => (curr === blockHighlightKey ? null : curr))
+                        }
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            openPersonalEditor();
+                          } else if (e.key === "Escape") {
+                            e.preventDefault();
+                            setFocusedCode(null);
+                            e.currentTarget.blur();
+                          }
+                        }}
+                        className={cn(
+                          "absolute cursor-pointer p-px focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
+                          isSiblingHighlighted && "z-10",
+                        )}
+                        style={{
+                          top: percent(start),
+                          height: `${(minutes / span) * 100}%`,
+                          left: `${(slot.col / slot.cols) * 100}%`,
+                          width: `${100 / slot.cols}%`,
+                        }}
+                      >
+                        <div
+                          className={cn(
+                            "flex h-full flex-col justify-between overflow-hidden rounded-lg border-2 border-dashed bg-personal-bg px-1.5 py-1 text-[10px] leading-[1.2] text-personal-foreground transition-all duration-150 hover:bg-personal-bg-hover sm:px-2 sm:py-1.5 sm:text-[11px] sm:leading-[1.25]",
+                            conflict ? "border-conflict" : "border-personal-border",
+                            isSiblingHighlighted &&
+                              "scale-[1.01] ring-2 ring-ring/80 ring-offset-1 ring-offset-card shadow-sm",
+                            isDimmed && "opacity-80",
+                          )}
+                        >
+                          <div className="min-w-0">
+                            {conflict && (
+                              <div className="mb-0.5 flex flex-nowrap items-center gap-1 overflow-hidden">
+                                <span
+                                  data-testid="conflict-badge"
+                                  aria-hidden="true"
+                                  className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded bg-conflict px-1 py-0.5 text-[10px] font-semibold leading-none text-background ring-1 ring-background/85 shadow-xs"
+                                >
+                                  <AlertTriangle className="size-2.5 shrink-0" aria-hidden="true" />
+                                  <span className={cn(slot.cols > 1 && "sr-only sm:not-sr-only")}>
+                                    冲突
+                                  </span>
+                                </span>
+                                {collidingCodes.length > 0 && minutes >= 50 && (
+                                  <span
+                                    aria-hidden="true"
+                                    className="hidden min-w-0 truncate rounded bg-background/90 px-1 py-0.5 text-[9px] font-semibold leading-none text-conflict-foreground xl:inline-block"
+                                  >
+                                    撞 {collidingCodes.join("/")}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                            <p className="truncate font-semibold leading-tight">{b.code}</p>
+                            {minutes >= 50 && b.location && (
+                              <p className="mt-0.5 truncate text-[10px] text-personal-muted">
+                                {b.location}
+                              </p>
+                            )}
+                          </div>
+                          {minutes >= 40 && (
+                            <p className="truncate text-[10px] tabular-nums text-personal-muted">
+                              {range}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  }
+
                   const course = isOpen ? courseMap.get(b.code) : undefined;
                   const selection = isOpen ? selectionMap.get(b.code) : undefined;
                   const picked =
@@ -741,6 +902,18 @@ export const WeekCalendar = memo(function WeekCalendar({
         <p className="border-t border-border px-4 py-2 text-xs text-muted-foreground">
           有 {hidden} 个时间段在 8:30–21:30 之外，未在周历中显示。
         </p>
+      )}
+      {onSavePersonalBlock && (
+        <PersonalBlockModal
+          open={personalModalOpen}
+          onOpenChange={(open) => {
+            setPersonalModalOpen(open);
+            if (!open) setEditingPersonalBlock(null);
+          }}
+          initialBlock={editingPersonalBlock}
+          onSave={onSavePersonalBlock}
+          {...(onDeletePersonalBlock ? { onDelete: onDeletePersonalBlock } : {})}
+        />
       )}
     </section>
   );

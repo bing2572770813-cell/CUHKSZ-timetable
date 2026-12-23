@@ -164,8 +164,9 @@ function resolveSectionType(block: Block, course: Course | undefined): SectionTy
  * the same semester calendar updates existing events instead of duplicating them.
  */
 export function buildDeterministicUid(block: Block, startMonday: Date): string {
-  const safeCode = block.code.replace(/[^a-zA-Z0-9._-]/g, "_");
-  const safeSection = block.sectionId.replace(/[^a-zA-Z0-9._-]/g, "_");
+  const safeCode =
+    block.kind === "personal" ? "personal" : block.code.replace(/[^a-zA-Z0-9._-]/g, "_");
+  const safeSection = (block.personalBlockId ?? block.sectionId).replace(/[^a-zA-Z0-9._-]/g, "_");
   const weekTag = `${startMonday.getFullYear()}${pad2(startMonday.getMonth() + 1)}${pad2(startMonday.getDate())}`;
   return `${safeCode}-${safeSection}-d${block.day}-${block.start}-${block.end}-${weekTag}@cuhksz-timetable`;
 }
@@ -226,17 +227,21 @@ export function generateScheduleIcs(
       baseMonday.getMonth(),
       baseMonday.getDate() + (block.day - 1),
     );
-    const course = courseByCode.get(block.code);
-    const sectionType = resolveSectionType(block, course);
-    const summaryParts = [block.code, course?.name ?? "", `(${block.label})`].filter(Boolean);
-    const descriptionLines = [
-      course?.name ? `Course: ${course.code} ${course.name}` : `Course: ${block.code}`,
-      `Type: ${sectionType}`,
-      `Section: ${block.label}`,
-      block.instructor ? `Instructor: ${block.instructor}` : "",
-      course ? `Credits: ${course.credits} (${course.school})` : "",
-      block.term ? `Term: ${block.term}` : "",
-    ].filter(Boolean);
+    const isPersonal = block.kind === "personal";
+    const course = isPersonal ? undefined : courseByCode.get(block.code);
+    const summary = isPersonal
+      ? block.code
+      : [block.code, course?.name ?? "", `(${block.label})`].filter(Boolean).join(" ");
+    const descriptionLines = isPersonal
+      ? ["个人时间段"]
+      : [
+          course?.name ? `Course: ${course.code} ${course.name}` : `Course: ${block.code}`,
+          `Type: ${resolveSectionType(block, course)}`,
+          `Section: ${block.label}`,
+          block.instructor ? `Instructor: ${block.instructor}` : "",
+          course ? `Credits: ${course.credits} (${course.school})` : "",
+          block.term ? `Term: ${block.term}` : "",
+        ].filter(Boolean);
 
     lines.push(
       "BEGIN:VEVENT",
@@ -245,7 +250,7 @@ export function generateScheduleIcs(
       `DTSTART;TZID=${timezone}:${formatLocalDateTime(eventDate, block.start)}`,
       `DTEND;TZID=${timezone}:${formatLocalDateTime(eventDate, block.end)}`,
       `RRULE:FREQ=WEEKLY;BYDAY=${byDay};COUNT=${weeks}`,
-      `SUMMARY:${escapeIcsText(summaryParts.join(" "))}`,
+      `SUMMARY:${escapeIcsText(summary)}`,
     );
     if (block.location.trim() !== "") {
       lines.push(`LOCATION:${escapeIcsText(block.location.trim())}`);

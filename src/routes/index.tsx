@@ -12,6 +12,7 @@ import { ShareButton } from "@/components/schedule/ShareButton";
 import { SharedPlanBanner } from "@/components/schedule/SharedPlanBanner";
 import { ThemeToggle } from "@/components/schedule/ThemeToggle";
 import { WeekCalendar } from "@/components/schedule/WeekCalendar";
+import type { PersonalBlockDraft } from "@/components/schedule/PersonalBlockModal";
 import { Button } from "@/components/ui/button";
 import { computeScheduleInsights } from "@/lib/schedule/analytics";
 import {
@@ -54,6 +55,7 @@ import {
 } from "@/lib/schedule/shareLink";
 import {
   addCourse,
+  addPersonalBlock,
   arePlanStatesEqual,
   blocksForTerm,
   courseHasBlocks,
@@ -61,7 +63,9 @@ import {
   EMPTY_STATE,
   fittingPicks,
   groupMeetingsByDay,
+  hasPlanContent,
   removeCourse,
+  removePersonalBlock,
   resetMeetings,
   resolveBlocks,
   resolveScheduleBlocks,
@@ -69,6 +73,7 @@ import {
   setColors,
   setMeetings,
   setPick,
+  updatePersonalBlock,
 } from "@/lib/schedule/state";
 import type {
   Block,
@@ -169,12 +174,14 @@ export const Route = createFileRoute("/")({
     const result: IndexSearch = {};
     const s = sanitizeSearchParam(search["s"], { maxLength: 4096 });
     const o = sanitizeSearchParam(search["o"], { maxLength: 16384, pattern: /^[A-Za-z0-9_-]+$/ });
+    const p = sanitizeSearchParam(search["p"], { maxLength: 16384, pattern: /^[A-Za-z0-9_-]+$/ });
     const plan = sanitizeSearchParam(search["plan"], {
       maxLength: MAX_SHARE_TOKEN_LENGTH,
       pattern: /^[A-Za-z0-9_-]+$/,
     });
     if (s !== undefined) result.s = s;
     if (o !== undefined) result.o = o;
+    if (p !== undefined) result.p = p;
     if (plan !== undefined) result.plan = plan;
     return result;
   },
@@ -193,7 +200,10 @@ export const Route = createFileRoute("/")({
 
 function sameSearch(a: IndexSearch, b: IndexSearch): boolean {
   return (
-    (a.s ?? "") === (b.s ?? "") && (a.o ?? "") === (b.o ?? "") && (a.plan ?? "") === (b.plan ?? "")
+    (a.s ?? "") === (b.s ?? "") &&
+    (a.o ?? "") === (b.o ?? "") &&
+    (a.p ?? "") === (b.p ?? "") &&
+    (a.plan ?? "") === (b.plan ?? "")
   );
 }
 
@@ -295,13 +305,13 @@ function Index() {
       return;
     }
 
-    if (initialSearch.s) {
+    if (initialSearch.s || initialSearch.p) {
       const urlState = decodeState(initialSearch, catalog.byCode);
-      if (urlState.selections.length > 0) {
+      if (hasPlanContent(urlState)) {
         const matching = saved.plans.find((plan) => arePlanStatesEqual(plan.state, urlState));
         if (matching) {
           setStore(switchPlan(saved, matching.id));
-        } else if (saved.plans.length === 1 && saved.plans[0]!.state.selections.length === 0) {
+        } else if (saved.plans.length === 1 && !hasPlanContent(saved.plans[0]!.state)) {
           setStore(updateActivePlanState(saved, urlState));
         } else {
           setStore(saved);
@@ -441,13 +451,22 @@ function Index() {
         courseByCode,
         selectedTerm,
         courseIndexByCode,
+        state.personalBlocks,
       ),
-    [scheduleKey, state.overrides, courseByCode, selectedTerm, courseIndexByCode],
+    [
+      scheduleKey,
+      state.overrides,
+      courseByCode,
+      selectedTerm,
+      courseIndexByCode,
+      state.personalBlocks,
+    ],
   );
   const blocks = useMemo<Block[]>(() => {
     if (scheduleBlocks.length === 0) return scheduleBlocks;
     const colorsByCode = new Map(state.selections.map((sel) => [sel.code, sel]));
     return scheduleBlocks.map((block) => {
+      if (block.kind === "personal") return block;
       const sel = colorsByCode.get(block.code);
       if (!sel) return block;
       return { ...block, bg: sel.bg, fg: sel.fg };
@@ -458,7 +477,10 @@ function Index() {
   const conflicts = useMemo(() => findConflicts(scheduleBlocks), [scheduleBlocks]);
   const slots = useMemo(() => layoutBlocks(scheduleBlocks), [scheduleBlocks]);
   const insights = useMemo(() => computeScheduleInsights(scheduleBlocks), [scheduleBlocks]);
-  const occupiedByDay = useMemo(() => groupMeetingsByDay(scheduleBlocks), [scheduleBlocks]);
+  const occupiedByDay = useMemo(
+    () => groupMeetingsByDay(scheduleBlocks.filter((block) => block.blocksConflict !== false)),
+    [scheduleBlocks],
+  );
   const exclusions = useMemo(
     () => findExclusions(plannedCourseCodes, courseByCode, exclusionIndex),
     [plannedCourseCodes, courseByCode, exclusionIndex],
@@ -484,7 +506,7 @@ function Index() {
     () =>
       selectedTerm === "ALL"
         ? state.selections.map((s) => s.code)
-        : Array.from(new Set(blocks.map((b) => b.code))),
+        : Array.from(new Set(blocks.filter((b) => b.kind !== "personal").map((b) => b.code))),
     [selectedTerm, state.selections, blocks],
   );
   const displayedCredits = useMemo(
@@ -521,7 +543,11 @@ function Index() {
     const occupied =
       prev === stateRef.current
         ? occupiedByDayRef.current
-        : groupMeetingsByDay(blocksForTerm(resolveBlocks(prev, byCode, indexByCode), term));
+        : groupMeetingsByDay(
+            blocksForTerm(resolveBlocks(prev, byCode, indexByCode), term).filter(
+              (block) => block.blocksConflict !== false,
+            ),
+          );
     const preferredTerm = term === "ALL" ? undefined : term;
     const picks =
       fittingPicks(
@@ -581,17 +607,23 @@ function Index() {
   // 清空与移除都是破坏性操作：即时生效，但给 5 秒撤销窗口。
   const clearTimetable = useCallback(() => {
     const previous = stateRef.current;
-    if (previous.selections.length === 0) return;
+    if (!hasPlanContent(previous)) return;
     setHighlightedCode(null);
     setState(EMPTY_STATE);
-    setLiveAnnouncement(`已清空 ${previous.selections.length} 门课程`);
-    toast(`已清空 ${previous.selections.length} 门课程`, {
+    const personalCount = previous.personalBlocks?.length ?? 0;
+    const summaryParts = [
+      previous.selections.length > 0 ? `${previous.selections.length} 门课程` : "",
+      personalCount > 0 ? `${personalCount} 项个人时间` : "",
+    ].filter(Boolean);
+    const summaryText = summaryParts.join("与") || "当前课表";
+    setLiveAnnouncement(`已清空 ${summaryText}`);
+    toast(`已清空 ${summaryText}`, {
       description: "整张课表已移除",
       action: {
         label: "撤销",
         onClick: () => {
           setState(previous);
-          setLiveAnnouncement(`已恢复 ${previous.selections.length} 门课程`);
+          setLiveAnnouncement(`已恢复 ${summaryText}`);
         },
       },
     });
@@ -624,6 +656,7 @@ function Index() {
               const selections = [...prev.selections];
               selections.splice(Math.min(index, selections.length), 0, removed);
               return {
+                ...prev,
                 selections,
                 overrides: removedOverrides
                   ? { ...prev.overrides, [code]: removedOverrides }
@@ -662,6 +695,41 @@ function Index() {
   const handleResetMeetings = useCallback(
     (code: string, sectionId: string) => {
       setState((prev) => resetMeetings(prev, code, sectionId));
+    },
+    [setState],
+  );
+
+  const handleSavePersonalBlock = useCallback(
+    (draft: PersonalBlockDraft) => {
+      if (draft.id) {
+        const updated = { ...draft, id: draft.id };
+        setState((prev) => updatePersonalBlock(prev, updated));
+        setLiveAnnouncement(`已更新个人时间段「${draft.title}」`);
+        toast(`已更新个人时间段「${draft.title}」`);
+      } else {
+        setState((prev) => addPersonalBlock(prev, draft));
+        setLiveAnnouncement(`已添加个人时间段「${draft.title}」`);
+        toast(`已添加个人时间段「${draft.title}」`);
+      }
+    },
+    [setState],
+  );
+
+  const handleDeletePersonalBlock = useCallback(
+    (id: string) => {
+      const target = stateRef.current.personalBlocks?.find((item) => item.id === id);
+      if (!target) return;
+      setState((prev) => removePersonalBlock(prev, id));
+      setLiveAnnouncement(`已删除个人时间段「${target.title}」`);
+      toast(`已删除个人时间段「${target.title}」`, {
+        action: {
+          label: "撤销",
+          onClick: () => {
+            setState((prev) => addPersonalBlock(prev, target));
+            setLiveAnnouncement(`已恢复个人时间段「${target.title}」`);
+          },
+        },
+      });
     },
     [setState],
   );
@@ -717,10 +785,10 @@ function Index() {
   const handleClearPlan = useCallback((id: string) => {
     const previousStore = storeRef.current;
     const target = previousStore.plans.find((p) => p.id === id);
-    if (!target || target.state.selections.length === 0) return;
+    if (!target || !hasPlanContent(target.state)) return;
     setHighlightedCode(null);
     setStore((prev) => clearPlan(prev, id));
-    toast(`已清空「${target.name}」的 ${target.state.selections.length} 门课程`, {
+    toast(`已清空「${target.name}」的安排`, {
       action: {
         label: "撤销",
         onClick: () => setStore(previousStore),
@@ -744,7 +812,7 @@ function Index() {
   }, []);
 
   const willReplaceCurrentOnImport =
-    store.plans.length >= MAX_PLANS && store.plans.every((p) => p.state.selections.length > 0);
+    store.plans.length >= MAX_PLANS && store.plans.every((p) => hasPlanContent(p.state));
 
   const handleImportSharedPlan = () => {
     if (!pendingSharedPlan) return;
@@ -819,7 +887,9 @@ function Index() {
       catalogLoading={catalogLoading}
       catalogError={catalogError}
       onRetryCatalog={retryCatalog}
-      hasPendingSharedLink={Boolean(initialSearchRef.current.s || initialSearchRef.current.plan)}
+      hasPendingSharedLink={Boolean(
+        initialSearchRef.current.s || initialSearchRef.current.p || initialSearchRef.current.plan,
+      )}
       selectedTerm={selectedTerm}
       onSelectTerm={setSelectedTerm}
       selectedLevel={selectedLevel}
@@ -859,6 +929,8 @@ function Index() {
       onFocusCourse={focusCourseInPanel}
       highlightedCode={highlightedCode}
       onHighlightCourse={setHighlightedCode}
+      onSavePersonalBlock={handleSavePersonalBlock}
+      onDeletePersonalBlock={handleDeletePersonalBlock}
     />
   );
 
@@ -914,7 +986,7 @@ function Index() {
             <Button
               variant="outline"
               size="sm"
-              disabled={state.selections.length === 0}
+              disabled={!hasPlanContent(state)}
               onClick={clearTimetable}
             >
               清空课表

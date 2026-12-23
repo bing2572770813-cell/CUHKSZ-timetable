@@ -81,6 +81,11 @@
   --color-daydream-soft: var(--daydream-soft);
   --color-daydream-foreground: var(--daydream-foreground);
   --color-daydream-glow: var(--daydream-glow);
+  --color-personal-bg: var(--personal-bg);
+  --color-personal-bg-hover: var(--personal-bg-hover);
+  --color-personal-border: var(--personal-border);
+  --color-personal-foreground: var(--personal-foreground);
+  --color-personal-muted: var(--personal-muted);
   --font-display:
     "Fraunces", "Noto Serif SC", "Songti SC", "STSong", "Source Han Serif SC", "SimSun", Georgia,
     serif;
@@ -134,6 +139,11 @@
   --daydream-soft: oklch(0.955 0.032 292);
   --daydream-foreground: oklch(0.32 0.115 292);
   --daydream-glow: oklch(0.74 0.125 255);
+  --personal-bg: oklch(0.955 0.012 245);
+  --personal-bg-hover: oklch(0.922 0.016 245);
+  --personal-border: oklch(0.55 0.035 250);
+  --personal-foreground: oklch(0.25 0.03 255);
+  --personal-muted: oklch(0.44 0.03 255);
 }
 
 .dark {
@@ -181,6 +191,11 @@
   --daydream-soft: oklch(0.28 0.065 292);
   --daydream-foreground: oklch(0.93 0.05 292);
   --daydream-glow: oklch(0.62 0.13 255);
+  --personal-bg: oklch(0.255 0.022 250);
+  --personal-bg-hover: oklch(0.295 0.026 250);
+  --personal-border: oklch(0.62 0.035 250);
+  --personal-foreground: oklch(0.945 0.01 250);
+  --personal-muted: oklch(0.76 0.02 250);
 }
 
 @layer base {

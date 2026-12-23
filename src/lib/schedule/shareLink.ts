@@ -1,6 +1,6 @@
 import { safeJsonParse, sanitizePlainText, stripDangerousKeys } from "../security";
 import { MAX_PLAN_NAME_LENGTH } from "./plans";
-import { getCourse } from "./state";
+import { getCourse, hasPlanContent } from "./state";
 import type { CourseLookup, PlanState } from "./types";
 import { decodeState, encodeState, type PlanSearch } from "./url-state";
 
@@ -15,6 +15,7 @@ interface EncodedSharePayload {
   n?: string;
   s: string;
   o?: string;
+  p?: string;
 }
 
 export interface SharedPlanPayload {
@@ -54,15 +55,16 @@ function fromBase64Url(token: string): string | null {
  */
 export function encodeSharePlan(state: PlanState, name?: string): string {
   const encoded: PlanSearch = encodeState(state);
-  if (!encoded.s) return "";
+  if (!encoded.s && !encoded.p) return "";
 
   const payload: EncodedSharePayload = {
     v: SHARE_PAYLOAD_VERSION,
-    s: encoded.s,
+    s: encoded.s ?? "",
   };
   const cleanName = name ? sanitizePlainText(name, MAX_PLAN_NAME_LENGTH).trim() : "";
   if (cleanName) payload.n = cleanName;
   if (encoded.o) payload.o = encoded.o;
+  if (encoded.p) payload.p = encoded.p;
 
   return toBase64Url(JSON.stringify(payload));
 }
@@ -85,15 +87,22 @@ export function decodeSharePlan(
 
   const record = stripDangerousKeys(parsed) as Record<string, unknown>;
   if (record["v"] !== SHARE_PAYLOAD_VERSION) return null;
-  if (typeof record["s"] !== "string" || record["s"].length === 0) return null;
+  if (typeof record["s"] !== "string") return null;
 
-  const search: PlanSearch = { s: record["s"] };
+  const search: PlanSearch = {};
+  if (record["s"].length > 0) {
+    search.s = record["s"];
+  }
   if (typeof record["o"] === "string" && record["o"].length > 0) {
     search.o = record["o"];
   }
+  if (typeof record["p"] === "string" && record["p"].length > 0) {
+    search.p = record["p"];
+  }
+  if (!search.s && !search.p) return null;
 
   const state = decodeState(search, courses);
-  if (state.selections.length === 0) return null;
+  if (!hasPlanContent(state)) return null;
 
   const rawName =
     typeof record["n"] === "string"
