@@ -324,6 +324,21 @@ describe("calendar blocks are reachable without a mouse", () => {
     expect(container.innerHTML).not.toContain("min-w-[460px]");
     expect(container.innerHTML).toContain("min-w-0");
   });
+
+  it("ignores stale highlightedCode for a removed course so remaining blocks are not stuck dimmed", () => {
+    render(
+      <WeekCalendar
+        blocks={[block]}
+        slots={slots}
+        conflictKeys={new Set()}
+        hasSelections
+        highlightedCode="REMOVED1001"
+      />,
+    );
+    const rendered = screen.getByTestId("cal-block");
+    expect(rendered.getAttribute("data-dimmed")).toBe("false");
+    expect(rendered.getAttribute("data-highlighted")).toBe("false");
+  });
 });
 
 describe("keyboard-first course search shortcuts", () => {

@@ -115,6 +115,24 @@ export function clearCompletedQuestIds(
   return saveCompletedQuestIds(scheduleId, term, new Set(), storage);
 }
 
+/** Clears completed RPG quest IDs across all terms for a schedule ID (e.g. when creating a new plan). */
+export function clearAllCompletedQuestIdsForSchedule(
+  scheduleId: string,
+  storage: QuestStorageLike | null = getBrowserQuestStorage(),
+): boolean {
+  if (!storage) return false;
+  const store = readQuestStore(storage);
+  const prefix = `${scheduleId.trim().slice(0, 80) || "default"}::`;
+  let changed = false;
+  for (const key of Object.keys(store)) {
+    if (key.startsWith(prefix)) {
+      delete store[key];
+      changed = true;
+    }
+  }
+  return changed ? writeQuestStore(store, storage) : true;
+}
+
 export type DaydreamTone = "buff" | "debuff" | "neutral";
 
 export interface SemesterPersona {

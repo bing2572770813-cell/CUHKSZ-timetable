@@ -251,6 +251,66 @@ test.describe("CUHKSZ Timetable E2E & WCAG 2.2 Accessibility", () => {
     await page.getByRole("button", { name: "白日梦境" }).click();
     await expect(page.getByRole("button", { name: "已打卡" }).first()).toBeVisible();
 
+    // Deleting a plan and creating a new one must NOT inherit the deleted plan's Daydream XP.
+    await page.getByTestId("plan-duplicate-btn").click();
+    await page.getByRole("button", { name: "完成打卡" }).first().click();
+    await expect(page.getByRole("button", { name: "已打卡" }).first()).toBeVisible();
+    await page.getByTestId("plan-delete-btn").click();
+    await page.getByTestId("plan-duplicate-btn").click();
+    await expect(page.getByRole("button", { name: "已打卡" })).toHaveCount(0);
+
     errors.assertNoErrors();
+  });
+
+  test("keeps calendar popover, plan rename, and Daydream postcard WCAG 2.2 AA clean in light and dark modes", async ({
+    page,
+  }, testInfo) => {
+    const errors = trackPageErrors(page);
+    const isMobile = testInfo.project.name === "mobile";
+
+    await gotoAndWaitForCatalog(page);
+    await page.getByRole("button", { name: "载入示例课表" }).click();
+    await expect(page.getByRole("banner")).toContainText("已选 4 门");
+
+    // Hover a calendar block and remove it from its popover: remaining blocks must not stay dimmed.
+    if (!isMobile) {
+      const firstBlock = page.getByTestId("cal-block").first();
+      await firstBlock.hover();
+      await firstBlock.click();
+      await expect(page.getByTestId("cal-block-popover")).toBeVisible();
+      await page.getByTestId("cal-block-popover").getByRole("button", { name: "移除课程" }).click();
+      await page.mouse.move(10, 10);
+      await expect(page.locator('[data-testid="cal-block"][data-dimmed="true"]')).toHaveCount(0);
+    }
+
+    // Inline plan rename must pass WCAG 2.2 AA (form outside role="tablist").
+    await page.getByTestId("plan-rename-btn").click();
+    await expect(page.getByLabel("重命名方案")).toBeVisible();
+    await assertZeroAxeViolations(page, `${testInfo.project.name} plan rename light`);
+    await page.keyboard.press("Escape");
+
+    // Open calendar block popover and verify WCAG 2.2 AA (24px color swatches + destructive contrast).
+    if (isMobile) {
+      await page.getByRole("tab", { name: /周课表/ }).click();
+    }
+    await page.getByTestId("cal-block").first().click();
+    await expect(page.getByTestId("cal-block-popover")).toBeVisible();
+    await assertZeroAxeViolations(page, `${testInfo.project.name} cal popover light`);
+
+    // Switch to dark mode and re-audit popover + Daydream postcard contrast.
+    await page.keyboard.press("Escape");
+    await page.getByTestId("theme-toggle").click();
+    await expect(page.locator("html")).toHaveClass(/dark/);
+    await page.getByTestId("cal-block").first().click();
+    await expect(page.getByTestId("cal-block-popover")).toBeVisible();
+    await assertZeroAxeViolations(page, `${testInfo.project.name} cal popover dark`);
+    await page.keyboard.press("Escape");
+
+    await page.getByRole("button", { name: "白日梦境" }).click();
+    await expect(page.getByTestId("daydream-panel")).toBeVisible();
+    await page.getByRole("tab", { name: /神仙湖夜色/ }).click();
+    await assertZeroAxeViolations(page, `${testInfo.project.name} daydream postcard dark`);
+
+    expect(errors.pageErrors, "Expected 0 uncaught page errors").toEqual([]);
   });
 });

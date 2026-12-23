@@ -73,9 +73,11 @@ describe("PlanSwitcher component", () => {
     fireEvent.click(screen.getByTestId("plan-clear-btn"));
     expect(onClear).toHaveBeenCalledWith("plan-a");
 
-    // Inline rename flow
+    // Inline rename flow (form must stay outside role="tablist" for WCAG aria-required-children)
     fireEvent.click(screen.getByTestId("plan-rename-btn"));
+    const tablist = screen.getByRole("tablist", { name: "课表方案" });
     const input = screen.getByLabelText("重命名方案");
+    expect(tablist.contains(input)).toBe(false);
     fireEvent.change(input, { target: { value: "主选方案" } });
     fireEvent.click(screen.getByRole("button", { name: "保存方案名称" }));
     expect(onRename).toHaveBeenCalledWith("plan-a", "主选方案");

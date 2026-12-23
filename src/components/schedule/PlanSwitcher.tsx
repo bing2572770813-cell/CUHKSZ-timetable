@@ -78,59 +78,7 @@ export function PlanSwitcher({
         <div role="tablist" aria-label="课表方案" className="flex flex-wrap items-center gap-1">
           {plans.map((plan) => {
             const isActive = plan.id === activeId;
-            const isEditing = editingId === plan.id;
             const stats = statsById.get(plan.id) ?? { courseCount: 0, credits: 0 };
-
-            if (isEditing) {
-              return (
-                <form
-                  key={plan.id}
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    commitRename();
-                  }}
-                  className="flex items-center gap-1 rounded-md bg-background px-1.5 py-0.5 shadow-xs ring-1 ring-ring"
-                >
-                  <Input
-                    value={draftName}
-                    onChange={(e) => setDraftName(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Escape") {
-                        e.stopPropagation();
-                        cancelRename();
-                        return;
-                      }
-                      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-                        e.stopPropagation();
-                      }
-                    }}
-                    aria-label="重命名方案"
-                    maxLength={MAX_PLAN_NAME_LENGTH}
-                    autoFocus
-                    className="h-7 w-28 border-0 bg-transparent px-1.5 text-xs shadow-none focus-visible:ring-0"
-                  />
-                  <Button
-                    type="submit"
-                    size="icon"
-                    variant="ghost"
-                    className="size-6 shrink-0"
-                    aria-label="保存方案名称"
-                  >
-                    <Check className="size-3.5" aria-hidden="true" />
-                  </Button>
-                  <Button
-                    type="button"
-                    size="icon"
-                    variant="ghost"
-                    className="size-6 shrink-0"
-                    aria-label="取消重命名"
-                    onClick={cancelRename}
-                  >
-                    <X className="size-3.5" aria-hidden="true" />
-                  </Button>
-                </form>
-              );
-            }
 
             return (
               <button
@@ -183,6 +131,54 @@ export function PlanSwitcher({
           </Button>
         )}
       </div>
+
+      {editingId !== null && (
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            commitRename();
+          }}
+          className="flex items-center gap-1 rounded-md border border-border bg-background px-1.5 py-0.5 shadow-xs ring-1 ring-ring"
+        >
+          <Input
+            value={draftName}
+            onChange={(e) => setDraftName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.stopPropagation();
+                cancelRename();
+                return;
+              }
+              if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+                e.stopPropagation();
+              }
+            }}
+            aria-label="重命名方案"
+            maxLength={MAX_PLAN_NAME_LENGTH}
+            autoFocus
+            className="h-7 w-28 border-0 bg-transparent px-1.5 text-xs shadow-none focus-visible:ring-0"
+          />
+          <Button
+            type="submit"
+            size="icon"
+            variant="ghost"
+            className="size-6 shrink-0"
+            aria-label="保存方案名称"
+          >
+            <Check className="size-3.5" aria-hidden="true" />
+          </Button>
+          <Button
+            type="button"
+            size="icon"
+            variant="ghost"
+            className="size-6 shrink-0"
+            aria-label="取消重命名"
+            onClick={cancelRename}
+          >
+            <X className="size-3.5" aria-hidden="true" />
+          </Button>
+        </form>
+      )}
 
       {activePlan && editingId === null && (
         <div className="flex items-center gap-1">

@@ -5,6 +5,7 @@ import { COURSES } from "@/lib/schedule/courses";
 import {
   analyzeSemesterPersona,
   buildRpgWeek,
+  clearAllCompletedQuestIdsForSchedule,
   clearCompletedQuestIds,
   computeFreeIntervals,
   DAYDREAM_QUESTS_STORAGE_KEY,
@@ -256,6 +257,11 @@ describe("RPG quest progress persistence", () => {
     expect(Array.from(loadCompletedQuestIds("plan-a", "SPRING", storage))).toEqual([
       "quest-MAT2040",
     ]);
+
+    saveCompletedQuestIds("plan-b", "ALL", new Set(["quest-CSC1001"]), storage);
+    expect(clearAllCompletedQuestIdsForSchedule("plan-a", storage)).toBe(true);
+    expect(Array.from(loadCompletedQuestIds("plan-a", "SPRING", storage))).toEqual([]);
+    expect(Array.from(loadCompletedQuestIds("plan-b", "ALL", storage))).toEqual(["quest-CSC1001"]);
   });
 
   it("falls back safely when storage is unavailable, throws, or contains corrupted JSON", () => {

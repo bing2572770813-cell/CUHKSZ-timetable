@@ -21,6 +21,7 @@ import {
   type CourseCatalog,
 } from "@/lib/schedule/catalog";
 import { findConflicts, findExclusions, layoutBlocks } from "@/lib/schedule/conflicts";
+import { clearAllCompletedQuestIdsForSchedule } from "@/lib/schedule/daydream";
 import {
   filterCoursesByTermAndLevel,
   optionalTermLabel,
@@ -526,6 +527,7 @@ function Index() {
   const clearTimetable = () => {
     const previous = state;
     if (previous.selections.length === 0) return;
+    setHighlightedCode(null);
     setState(EMPTY_STATE);
     setLiveAnnouncement(`已清空 ${previous.selections.length} 门课程`);
     toast(`已清空 ${previous.selections.length} 门课程`, {
@@ -550,6 +552,7 @@ function Index() {
       (sum, sel) => sum + (courseByCode.get(sel.code)?.credits ?? 0),
       0,
     );
+    setHighlightedCode((curr) => (curr === code ? null : curr));
     setState((prev) => removeCourse(prev, code));
     setLiveAnnouncement(
       `已移除 ${code}，当前已选 ${nextState.selections.length} 门课程，共 ${nextCredits} 学分`,
@@ -582,6 +585,8 @@ function Index() {
     if (!pendingSharedPlan) return;
     const previousStore = store;
     const result = importPlanIntoStore(store, pendingSharedPlan.name, pendingSharedPlan.state);
+    clearAllCompletedQuestIdsForSchedule(result.plan.id);
+    setHighlightedCode(null);
     setStore(result.store);
     setPendingSharedPlan(null);
     clearPlanHashIfPresent();
@@ -828,13 +833,30 @@ function Index() {
                 plans={store.plans}
                 activeId={store.activeId}
                 courses={courseByCode}
-                onSelect={(id) => setStore((prev) => switchPlan(prev, id))}
+                onSelect={(id) => {
+                  setHighlightedCode(null);
+                  setStore((prev) => switchPlan(prev, id));
+                }}
                 onCreate={() => {
-                  setStore((prev) => createPlan(prev));
+                  setHighlightedCode(null);
+                  setStore((prev) => {
+                    const next = createPlan(prev);
+                    if (next !== prev) {
+                      clearAllCompletedQuestIdsForSchedule(next.activeId);
+                    }
+                    return next;
+                  });
                   toast("已新建空白备选方案");
                 }}
                 onDuplicate={(id) => {
-                  setStore((prev) => duplicatePlan(prev, id));
+                  setHighlightedCode(null);
+                  setStore((prev) => {
+                    const next = duplicatePlan(prev, id);
+                    if (next !== prev) {
+                      clearAllCompletedQuestIdsForSchedule(next.activeId);
+                    }
+                    return next;
+                  });
                   toast("已复制当前方案到新备选槽位");
                 }}
                 onRename={(id, name) => {
@@ -845,6 +867,7 @@ function Index() {
                   const target = store.plans.find((p) => p.id === id);
                   if (!target || target.state.selections.length === 0) return;
                   const previousStore = store;
+                  setHighlightedCode(null);
                   setStore((prev) => clearPlan(prev, id));
                   toast(`已清空「${target.name}」的 ${target.state.selections.length} 门课程`, {
                     action: {
@@ -856,6 +879,7 @@ function Index() {
                 onDelete={(id) => {
                   const previousStore = store;
                   const target = previousStore.plans.find((p) => p.id === id);
+                  setHighlightedCode(null);
                   setStore((prev) => deletePlan(prev, id));
                   if (target) {
                     toast(`已删除「${target.name}」`, {
