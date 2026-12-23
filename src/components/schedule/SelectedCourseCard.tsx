@@ -38,6 +38,22 @@ export interface SelectedCourseCardProps {
   onHighlight?: (highlighted: boolean) => void;
 }
 
+function areSelectedCourseCardPropsEqual(
+  prev: SelectedCourseCardProps,
+  next: SelectedCourseCardProps,
+): boolean {
+  return (
+    prev.course === next.course &&
+    prev.indexEntry === next.indexEntry &&
+    prev.selection === next.selection &&
+    prev.state.overrides[prev.course.code] === next.state.overrides[next.course.code] &&
+    prev.selectedTerm === next.selectedTerm &&
+    prev.hasConflict === next.hasConflict &&
+    prev.hasExclusion === next.hasExclusion &&
+    prev.isHighlighted === next.isHighlighted
+  );
+}
+
 export const SelectedCourseCard = memo(function SelectedCourseCard({
   course,
   indexEntry,
@@ -288,4 +304,4 @@ export const SelectedCourseCard = memo(function SelectedCourseCard({
       </div>
     </li>
   );
-});
+}, areSelectedCourseCardPropsEqual);

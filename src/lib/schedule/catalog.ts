@@ -5,6 +5,7 @@ import {
   type CourseIndexEntry,
   type Section,
   type SectionType,
+  type Term,
 } from "./types";
 
 /** Verified catalog courses loaded by the "example timetable" button, all with valid meetings. */
@@ -44,6 +45,18 @@ export function buildCourseSearchIndex(courses: readonly Course[]): Map<string, 
     const the: Section[] = [];
     const sem: Section[] = [];
 
+    const fallLec: Section[] = [];
+    const fallTut: Section[] = [];
+    const fallLab: Section[] = [];
+    const fallThe: Section[] = [];
+    const fallSem: Section[] = [];
+
+    const springLec: Section[] = [];
+    const springTut: Section[] = [];
+    const springLab: Section[] = [];
+    const springThe: Section[] = [];
+    const springSem: Section[] = [];
+
     let dayMask = 0;
     let slotMask = 0;
     let hasDefaultUsableTime = false;
@@ -68,22 +81,32 @@ export function buildCourseSearchIndex(courses: readonly Course[]): Map<string, 
           lec.push(section);
           if (!firstLecture) firstLecture = section;
           if (isFall) {
+            fallLec.push(section);
             if (!fallFirstLecture) fallFirstLecture = section;
-          } else if (!springFirstLecture) {
-            springFirstLecture = section;
+          } else {
+            springLec.push(section);
+            if (!springFirstLecture) springFirstLecture = section;
           }
           break;
         case "TUT":
           tut.push(section);
+          if (isFall) fallTut.push(section);
+          else springTut.push(section);
           break;
         case "LAB":
           lab.push(section);
+          if (isFall) fallLab.push(section);
+          else springLab.push(section);
           break;
         case "THE":
           the.push(section);
+          if (isFall) fallThe.push(section);
+          else springThe.push(section);
           break;
         case "SEM":
           sem.push(section);
+          if (isFall) fallSem.push(section);
+          else springSem.push(section);
           break;
       }
 
@@ -140,10 +163,28 @@ export function buildCourseSearchIndex(courses: readonly Course[]): Map<string, 
       SEM: sem,
     };
 
+    const sectionsByTypeByTerm: Record<Term, Record<SectionType, readonly Section[]>> = {
+      FALL: {
+        LEC: fallLec,
+        TUT: fallTut,
+        LAB: fallLab,
+        THE: fallThe,
+        SEM: fallSem,
+      },
+      SPRING: {
+        LEC: springLec,
+        TUT: springTut,
+        LAB: springLab,
+        THE: springThe,
+        SEM: springSem,
+      },
+    };
+
     indexByCode.set(course.code, {
       codeLower: course.code.toLowerCase(),
       nameLower: course.name.toLowerCase(),
       sectionsByType,
+      sectionsByTypeByTerm,
       dayMask,
       slotMask,
       hasDefaultUsableTime,

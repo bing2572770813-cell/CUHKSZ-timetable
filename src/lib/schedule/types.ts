@@ -99,6 +99,9 @@ export interface CourseIndexEntry {
   readonly codeLower: string;
   readonly nameLower: string;
   readonly sectionsByType: Readonly<Record<SectionType, readonly Section[]>>;
+  readonly sectionsByTypeByTerm: Readonly<
+    Record<Term, Readonly<Record<SectionType, readonly Section[]>>>
+  >;
   readonly dayMask: number;
   readonly slotMask: number;
   readonly hasDefaultUsableTime: boolean;

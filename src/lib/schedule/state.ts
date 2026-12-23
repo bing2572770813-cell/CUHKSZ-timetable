@@ -332,19 +332,35 @@ export function fittingPicks(
 
   const groups: (readonly Section[])[] = [];
   for (const type of SECTION_TYPES) {
-    const rawBaseSections = indexEntry
-      ? indexEntry.sectionsByType[type]
-      : course.sections.filter((section) => section.type === type);
-    const baseSections =
-      strictTerm && preferredTerm
-        ? rawBaseSections.filter((section) => section.term === preferredTerm)
-        : rawBaseSections;
+    let baseSections: readonly Section[];
+    if (strictTerm && preferredTerm) {
+      baseSections = indexEntry
+        ? indexEntry.sectionsByTypeByTerm[preferredTerm][type]
+        : course.sections.filter(
+            (section) => section.type === type && section.term === preferredTerm,
+          );
+    } else {
+      baseSections = indexEntry
+        ? indexEntry.sectionsByType[type]
+        : course.sections.filter((section) => section.type === type);
+    }
     if (baseSections.length === 0) continue;
     if (preferredTerm && !strictTerm && baseSections.length >= 2) {
-      const sorted = [...baseSections].sort(
-        (a, b) => Number(b.term === preferredTerm) - Number(a.term === preferredTerm),
-      );
-      groups.push(sorted);
+      let hasPreferred = false;
+      let hasOther = false;
+      for (const section of baseSections) {
+        if (section.term === preferredTerm) hasPreferred = true;
+        else hasOther = true;
+        if (hasPreferred && hasOther) break;
+      }
+      if (hasPreferred && hasOther) {
+        const sorted = [...baseSections].sort(
+          (a, b) => Number(b.term === preferredTerm) - Number(a.term === preferredTerm),
+        );
+        groups.push(sorted);
+      } else {
+        groups.push(baseSections);
+      }
     } else {
       groups.push(baseSections);
     }
@@ -354,6 +370,20 @@ export function fittingPicks(
   const occupiedIndex: OccupiedByDay = Array.isArray(occupied)
     ? groupMeetingsByDay(occupied)
     : (occupied as OccupiedByDay);
+
+  // Fast path: single section type (e.g. LEC-only) with no overrides and zero day overlap with occupied schedule.
+  if (groups.length === 1 && !courseOverrides && indexEntry) {
+    const courseDayMask =
+      strictTerm && preferredTerm ? indexEntry.dayMaskByTerm[preferredTerm] : indexEntry.dayMask;
+    if ((occupiedIndex.dayMask & courseDayMask) === 0) {
+      for (const section of groups[0]!) {
+        if (section.meetings.some(isUsableMeeting)) {
+          return { [section.type]: section.id };
+        }
+      }
+      return null;
+    }
+  }
 
   const chosen: Section[] = [];
   const chosenMeetings: Meeting[] = [];

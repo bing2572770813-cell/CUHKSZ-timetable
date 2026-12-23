@@ -317,14 +317,20 @@ test.describe("CUHKSZ Timetable E2E & WCAG 2.2 Accessibility", () => {
     await expect(page.getByTestId("cal-block-popover")).toBeVisible();
     await assertZeroAxeViolations(page, `${testInfo.project.name} cal popover light`);
 
-    // Switch to dark mode and re-audit popover + Daydream postcard contrast.
+    // Switch to dark mode and re-audit popover + Undo toast + Daydream postcard contrast.
     await page.keyboard.press("Escape");
     await page.getByTestId("theme-toggle").click();
     await expect(page.locator("html")).toHaveClass(/dark/);
     await page.getByTestId("cal-block").first().click();
     await expect(page.getByTestId("cal-block-popover")).toBeVisible();
     await assertZeroAxeViolations(page, `${testInfo.project.name} cal popover dark`);
-    await page.keyboard.press("Escape");
+
+    // Remove course in dark mode to surface the Sonner Undo toast and audit its dark-mode contrast.
+    await page.getByTestId("cal-block-popover").getByRole("button", { name: "移除课程" }).click();
+    const undoToast = page.locator("[data-sonner-toast]").first();
+    await expect(undoToast).toBeVisible();
+    await assertZeroAxeViolations(page, `${testInfo.project.name} dark mode undo toast`);
+    await undoToast.getByRole("button", { name: "撤销" }).click();
 
     await page.getByRole("button", { name: "白日梦境" }).click();
     await expect(page.getByTestId("daydream-panel")).toBeVisible();

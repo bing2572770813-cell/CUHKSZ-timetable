@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import {
   memo,
+  useCallback,
   useDeferredValue,
   useEffect,
   useMemo,
@@ -144,6 +145,116 @@ function Chips({
     </div>
   );
 }
+
+const AvailableCourseRow = memo(function AvailableCourseRow({
+  course,
+  entry,
+  selected,
+  fit,
+  selectedTerm,
+  courseOverrides,
+  hasSelections,
+  onAdd,
+}: {
+  course: Course;
+  entry: CourseIndexEntry | undefined;
+  selected: boolean;
+  fit: CourseFitResult | undefined;
+  selectedTerm: TermFilter;
+  courseOverrides: Record<string, Meeting[]> | undefined;
+  hasSelections: boolean;
+  onAdd: (code: string) => void;
+}) {
+  const fitStatus = fit?.status ?? "fit";
+  const pickedLecId = fit?.picks?.LEC;
+  let lecture: Section | undefined;
+  if (pickedLecId) {
+    const lecList = entry
+      ? selectedTerm === "ALL"
+        ? entry.sectionsByType.LEC
+        : entry.sectionsByTypeByTerm[selectedTerm].LEC
+      : sectionsForTerm(course, selectedTerm);
+    lecture = lecList.find((s) => s.id === pickedLecId);
+  }
+  if (!lecture) {
+    lecture =
+      selectedTerm === "ALL" ? entry?.defaultLecture : entry?.defaultLectureByTerm[selectedTerm];
+  }
+  if (!lecture) {
+    const termSections = sectionsForTerm(course, selectedTerm);
+    const getSecMeetings = (s: Section) => courseOverrides?.[s.id] ?? s.meetings;
+    lecture =
+      termSections.find((s) => s.type === "LEC" && getSecMeetings(s).some(isUsableMeeting)) ??
+      termSections.find((s) => getSecMeetings(s).some(isUsableMeeting)) ??
+      termSections.find((s) => s.type === "LEC") ??
+      termSections[0];
+  }
+
+  const rawMeetings = lecture ? (courseOverrides?.[lecture.id] ?? lecture.meetings) : [];
+  const lectureMeetings = rawMeetings.some((m) => !isUsableMeeting(m))
+    ? rawMeetings.filter(isUsableMeeting)
+    : rawMeetings;
+
+  return (
+    <li
+      data-testid={`available-${course.code}`}
+      className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2.5 rounded-lg border border-border bg-card p-2.5 sm:p-3"
+    >
+      <div className="min-w-0">
+        <p className="flex flex-wrap items-center gap-1.5">
+          <span className="font-semibold tabular-nums">{course.code}</span>
+          <span className="rounded bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-secondary-foreground">
+            {course.school}
+          </span>
+          {!selected && (hasSelections || fitStatus === "no-time") && (
+            <span
+              className={cn(
+                "rounded px-1.5 py-0.5 text-[10px] font-medium",
+                fitStatus === "fit"
+                  ? "bg-primary/10 text-primary"
+                  : fitStatus === "no-time"
+                    ? "bg-muted text-muted-foreground"
+                    : "bg-caution-soft text-caution-foreground",
+              )}
+            >
+              {fitStatus === "fit"
+                ? "可无冲突加入"
+                : fitStatus === "no-time"
+                  ? "时间待定"
+                  : fitStatus === "excluded"
+                    ? "与已选课互斥"
+                    : "时间冲突"}
+            </span>
+          )}
+        </p>
+        <p className="truncate text-sm" title={course.name}>
+          {course.name}
+        </p>
+        <p className="truncate text-xs tabular-nums text-muted-foreground">
+          {course.credits} 学分 · {course.language} · 名额 {course.quota}
+          {lecture ? ` · ${summarizeMeetings(lectureMeetings)}` : ""}
+        </p>
+      </div>
+      <Button
+        size="sm"
+        variant={selected ? "ghost" : "outline"}
+        disabled={selected}
+        aria-label={selected ? `${course.code} 已选` : `加入 ${course.code}`}
+        onClick={() => onAdd(course.code)}
+        className="shrink-0"
+      >
+        {selected ? (
+          "已选"
+        ) : (
+          <>
+            <Plus aria-hidden="true" />
+            加入
+          </>
+        )}
+      </Button>
+    </li>
+  );
+});
 
 export interface ControlPanelProps {
   /** Courses offered in the current term/level filter, i.e. the rows this panel lists. */
@@ -362,18 +473,25 @@ export const ControlPanel = memo(function ControlPanel({
     }
   }, [state.selections]);
 
-  const handleRemoveCourse = (code: string) => {
-    const index = state.selections.findIndex((s) => s.code === code);
-    if (index !== -1) {
-      if (state.selections.length > 1) {
-        const nextIndex = index < state.selections.length - 1 ? index + 1 : index - 1;
-        pendingFocusCodeRef.current = state.selections[nextIndex]!.code;
-      } else {
-        pendingFocusCodeRef.current = "EMPTY";
+  const selectionsRef = useRef(state.selections);
+  selectionsRef.current = state.selections;
+
+  const handleRemoveCourse = useCallback(
+    (code: string) => {
+      const selections = selectionsRef.current;
+      const index = selections.findIndex((s) => s.code === code);
+      if (index !== -1) {
+        if (selections.length > 1) {
+          const nextIndex = index < selections.length - 1 ? index + 1 : index - 1;
+          pendingFocusCodeRef.current = selections[nextIndex]!.code;
+        } else {
+          pendingFocusCodeRef.current = "EMPTY";
+        }
       }
-    }
-    onRemove(code);
-  };
+      onRemove(code);
+    },
+    [onRemove],
+  );
 
   const [visibleLimit, setVisibleLimit] = useState(LIST_STEP);
   useEffect(() => {
@@ -1042,96 +1160,19 @@ export const ControlPanel = memo(function ControlPanel({
         ) : (
           <>
             <ul className="grid gap-2">
-              {filtered.slice(0, visibleLimit).map((course) => {
-                const selected = selectedCodes.has(course.code);
-                const fit = fitMap.get(course.code);
-                const fitStatus = fit?.status ?? "fit";
-                const entry = searchIndex.get(course.code);
-                // 摘要显示点「加入」后真正会用的班别；没有可用班别时仅在当前学期班别内退回，绝不混入另一学期时间。
-                const termSections = sectionsForTerm(course, selectedTerm);
-                const lecture =
-                  (fit?.picks?.LEC
-                    ? termSections.find((s) => s.id === fit.picks?.LEC)
-                    : undefined) ??
-                  (selectedTerm === "ALL"
-                    ? entry?.defaultLecture
-                    : entry?.defaultLectureByTerm[selectedTerm]) ??
-                  termSections.find(
-                    (s) =>
-                      s.type === "LEC" &&
-                      getEffectiveMeetings(course.code, s, state.overrides).some(isUsableMeeting),
-                  ) ??
-                  termSections.find((s) =>
-                    getEffectiveMeetings(course.code, s, state.overrides).some(isUsableMeeting),
-                  ) ??
-                  termSections.find((s) => s.type === "LEC") ??
-                  termSections[0];
-                const lectureMeetings = lecture
-                  ? getEffectiveMeetings(course.code, lecture, state.overrides).filter(
-                      isUsableMeeting,
-                    )
-                  : [];
-                return (
-                  <li
-                    key={course.code}
-                    data-testid={`available-${course.code}`}
-                    className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2.5 rounded-lg border border-border bg-card p-2.5 sm:p-3"
-                  >
-                    <div className="min-w-0">
-                      <p className="flex flex-wrap items-center gap-1.5">
-                        <span className="font-semibold tabular-nums">{course.code}</span>
-                        <span className="rounded bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-secondary-foreground">
-                          {course.school}
-                        </span>
-                        {!selected && (state.selections.length > 0 || fitStatus === "no-time") && (
-                          <span
-                            className={cn(
-                              "rounded px-1.5 py-0.5 text-[10px] font-medium",
-                              fitStatus === "fit"
-                                ? "bg-primary/10 text-primary"
-                                : fitStatus === "no-time"
-                                  ? "bg-muted text-muted-foreground"
-                                  : "bg-caution-soft text-caution-foreground",
-                            )}
-                          >
-                            {fitStatus === "fit"
-                              ? "可无冲突加入"
-                              : fitStatus === "no-time"
-                                ? "时间待定"
-                                : fitStatus === "excluded"
-                                  ? "与已选课互斥"
-                                  : "时间冲突"}
-                          </span>
-                        )}
-                      </p>
-                      <p className="truncate text-sm" title={course.name}>
-                        {course.name}
-                      </p>
-                      <p className="truncate text-xs tabular-nums text-muted-foreground">
-                        {course.credits} 学分 · {course.language} · 名额 {course.quota}
-                        {lecture ? ` · ${summarizeMeetings(lectureMeetings)}` : ""}
-                      </p>
-                    </div>
-                    <Button
-                      size="sm"
-                      variant={selected ? "ghost" : "outline"}
-                      disabled={selected}
-                      aria-label={selected ? `${course.code} 已选` : `加入 ${course.code}`}
-                      onClick={() => onAdd(course.code)}
-                      className="shrink-0"
-                    >
-                      {selected ? (
-                        "已选"
-                      ) : (
-                        <>
-                          <Plus aria-hidden="true" />
-                          加入
-                        </>
-                      )}
-                    </Button>
-                  </li>
-                );
-              })}
+              {filtered.slice(0, visibleLimit).map((course) => (
+                <AvailableCourseRow
+                  key={course.code}
+                  course={course}
+                  entry={searchIndex.get(course.code)}
+                  selected={selectedCodes.has(course.code)}
+                  fit={fitMap.get(course.code)}
+                  selectedTerm={selectedTerm}
+                  courseOverrides={state.overrides[course.code]}
+                  hasSelections={state.selections.length > 0}
+                  onAdd={onAdd}
+                />
+              ))}
             </ul>
             {filtered.length > visibleLimit && (
               <Button

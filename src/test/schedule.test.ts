@@ -1302,3 +1302,37 @@ describe("keyboard shortcut helpers", () => {
     }
   });
 });
+
+describe("indexed catalog hot paths", () => {
+  it("produces identical results for indexed vs unindexed evaluateCourseFits and filterCourses", () => {
+    const catalog = buildCourseCatalog(FIXTURES);
+    const state = addCourse(EMPTY_STATE, ALPHA);
+
+    const alphaEntry = catalog.indexByCode.get("ALPHA1000");
+    expect(alphaEntry?.sectionsByTypeByTerm.FALL.LEC).toHaveLength(2);
+    expect(alphaEntry?.sectionsByTypeByTerm.SPRING.LEC).toHaveLength(0);
+    expect(alphaEntry?.sectionsByTypeByTerm.FALL.TUT).toHaveLength(1);
+    expect(alphaEntry?.sectionsByTypeByTerm.SPRING.TUT).toHaveLength(0);
+
+    for (const term of ["ALL", "FALL", "SPRING"] as const) {
+      const baseline = evaluateCourseFits(FIXTURES, FIXTURES, state, term);
+      const indexed = evaluateCourseFits(FIXTURES, FIXTURES, state, term, {
+        byCode: catalog.byCode,
+        indexByCode: catalog.indexByCode,
+        exclusionIndex: catalog.exclusionIndex,
+      });
+      expect(indexed).toEqual(baseline);
+
+      const criteria = {
+        school: ALL_FILTER,
+        keyword: "beta",
+        onlyAvailableNoConflict: false,
+        selectedDays: [2],
+        selectedTimeSlot: "MORNING" as const,
+      };
+      expect(filterCourses(FIXTURES, state, indexed, criteria, catalog.indexByCode)).toEqual(
+        filterCourses(FIXTURES, state, baseline, criteria),
+      );
+    }
+  });
+});
