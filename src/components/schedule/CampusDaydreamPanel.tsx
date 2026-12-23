@@ -153,18 +153,16 @@ export function CampusDaydreamPanel({
   );
 
   const toggleQuest = (questId: string, code: string, xp: number) => {
-    setCompletedQuestIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(questId)) {
-        next.delete(questId);
-        setLiveStatus(`已取消打卡 ${code} 任务`);
-      } else {
-        next.add(questId);
-        setLiveStatus(`已完成 ${code} 任务，获得 ${xp} 经验值`);
-      }
-      saveCompletedQuestIds(scheduleId, selectedTerm, next);
-      return next;
-    });
+    const next = new Set(completedQuestIds);
+    if (next.has(questId)) {
+      next.delete(questId);
+      setLiveStatus(`已取消打卡 ${code} 任务`);
+    } else {
+      next.add(questId);
+      setLiveStatus(`已完成 ${code} 任务，获得 ${xp} 经验值`);
+    }
+    setCompletedQuestIds(next);
+    saveCompletedQuestIds(scheduleId, selectedTerm, next);
   };
 
   const handleResetQuests = () => {
@@ -178,7 +176,7 @@ export function CampusDaydreamPanel({
   const handleApplyFriendLink = () => {
     setActiveFriendPresetId(null);
     if (!friendInput.trim()) {
-      setFriendError("请先粘贴好友的课表分享链接（包含 ?s=... 参数）");
+      setFriendError("请先粘贴好友的课表分享链接（支持 ?plan=... 或 ?s=...）");
       return;
     }
     const parsed = parseFriendScheduleInput(friendInput, courseByCode);
@@ -690,9 +688,10 @@ export function CampusDaydreamPanel({
                     value={friendInput}
                     onChange={(e) => {
                       setFriendInput(e.target.value);
+                      if (activeFriendPresetId !== null) setActiveFriendPresetId(null);
                       if (friendError) setFriendError(null);
                     }}
-                    placeholder="粘贴包含 ?s=... 的课表链接"
+                    placeholder="粘贴好友的分享链接（支持 ?plan=... 或 ?s=...）"
                     className="h-9 min-w-0 flex-1 rounded-md border border-input bg-background px-3 text-xs focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                   />
                   <Button type="button" size="sm" onClick={handleApplyFriendLink}>

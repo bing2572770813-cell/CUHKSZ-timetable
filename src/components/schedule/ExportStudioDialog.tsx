@@ -123,11 +123,13 @@ export function ExportStudioDialog({
   const exportTitle = `${scheduleName}${termSuffix}`;
   const presetSpec = WALLPAPER_PRESETS[preset];
 
-  // Sync semester start default when term changes and dialog reopens.
+  // Sync tab, theme, and status feedback whenever dialog opens.
   useEffect(() => {
     if (!open) return;
     setStatusMessage("");
-  }, [open]);
+    setActiveTab(initialTab);
+    setTheme(detectDocumentTheme());
+  }, [open, initialTab]);
 
   useEffect(() => {
     setSemesterDateInput(formatDateInputValue(getDefaultSemesterMonday(selectedTerm)));

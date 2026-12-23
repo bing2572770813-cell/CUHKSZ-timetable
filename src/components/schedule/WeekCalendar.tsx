@@ -111,13 +111,17 @@ export function WeekCalendar({
     return map;
   }, [state]);
 
+  const presentCodes = useMemo(() => new Set(blocks.map((block) => block.code)), [blocks]);
+
   const activeCourseCode = useMemo(
     () => blocks.find((block) => block.key === activeBlockKey)?.code ?? null,
     [blocks, activeBlockKey],
   );
 
-  const effectiveHighlightedCode =
+  const rawHighlightedCode =
     activeCourseCode ?? hoveredCode ?? focusedCode ?? highlightedCode ?? null;
+  const effectiveHighlightedCode =
+    rawHighlightedCode !== null && presentCodes.has(rawHighlightedCode) ? rawHighlightedCode : null;
 
   const conflictDetailsByKey = useMemo(() => indexConflictsByBlockKey(blocks), [blocks]);
 
@@ -609,7 +613,7 @@ export function WeekCalendar({
                                     {showColors ? "收起配色" : "切换配色"}
                                   </button>
                                   <div
-                                    className="flex items-center gap-1"
+                                    className="flex items-center gap-1.5"
                                     role="group"
                                     aria-label={`${b.code} 快速配色`}
                                   >
@@ -628,7 +632,7 @@ export function WeekCalendar({
                                             onColors(b.code, { bg: preset.bg, fg: preset.fg })
                                           }
                                           className={cn(
-                                            "size-5 cursor-pointer rounded-full border transition-transform hover:scale-110 sm:size-4",
+                                            "size-6 cursor-pointer rounded-full border transition-transform hover:scale-110",
                                             active
                                               ? "border-foreground ring-2 ring-ring"
                                               : "border-foreground/20",

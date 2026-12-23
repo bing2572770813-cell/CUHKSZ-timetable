@@ -121,9 +121,21 @@ export function clampIcsWeeks(weeks: number | undefined): number {
 }
 
 function formatLocalDateTime(date: Date, minutes: number): string {
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
-  return `${date.getFullYear()}${pad2(date.getMonth() + 1)}${pad2(date.getDate())}T${pad2(h)}${pad2(m)}00`;
+  const safeMinutes = Math.max(0, Math.floor(minutes));
+  const dayOffset = Math.floor(safeMinutes / 1440);
+  const rem = safeMinutes % 1440;
+  const target =
+    dayOffset > 0
+      ? new Date(date.getFullYear(), date.getMonth(), date.getDate() + dayOffset)
+      : date;
+  const h = Math.floor(rem / 60);
+  const m = rem % 60;
+  return `${target.getFullYear()}${pad2(target.getMonth() + 1)}${pad2(target.getDate())}T${pad2(h)}${pad2(m)}00`;
+}
+
+function sanitizeIcsTimezone(value: string | undefined): string {
+  const cleaned = (value ?? "").replace(/[\r\n;:"\\]/g, "").trim();
+  return cleaned || DEFAULT_ICS_TIMEZONE;
 }
 
 function formatUtcStamp(date: Date): string {
@@ -160,7 +172,7 @@ export function generateScheduleIcs(
   courses: readonly Course[],
   options: ScheduleIcsOptions = {},
 ): string {
-  const timezone = options.timezone?.trim() || DEFAULT_ICS_TIMEZONE;
+  const timezone = sanitizeIcsTimezone(options.timezone);
   const weeks = clampIcsWeeks(options.weeks);
   const stampDate = options.dtStamp ?? new Date();
   const baseMonday = options.semesterStart

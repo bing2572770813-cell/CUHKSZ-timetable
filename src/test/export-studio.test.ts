@@ -297,6 +297,36 @@ describe("RFC 5545 .ics calendar generator (exportIcs.ts)", () => {
     expect(ics).toContain("END:VCALENDAR\r\n");
     expect(ics.match(/BEGIN:VEVENT/g)).toBeNull();
   });
+
+  it("rolls over 24:00 end times to next-day 00:00:00 and sanitizes TZID values", () => {
+    const midnightBlock: Block = {
+      key: "CSC3050:X:0",
+      code: "CSC3050",
+      sectionId: "X",
+      term: "FALL",
+      label: "自定义",
+      day: 1,
+      start: 23 * 60 + 30,
+      end: 24 * 60,
+      location: "Library",
+      instructor: "",
+      bg: "#2f6f5e",
+      fg: "#ffffff",
+    };
+
+    const ics = generateScheduleIcs([midnightBlock], SAMPLE_COURSES, {
+      calendarName: "Midnight Test",
+      semesterStart: "2026-08-31",
+      timezone: "Asia/Shanghai\r\nX-INJECT:1;foo",
+      dtStamp: new Date(Date.UTC(2026, 8, 1, 0, 0, 0)),
+    });
+
+    const unfolded = ics.replace(/\r\n /g, "");
+    expect(unfolded).toContain("DTSTART;TZID=Asia/ShanghaiX-INJECT1foo:20260831T233000\r\n");
+    expect(unfolded).toContain("DTEND;TZID=Asia/ShanghaiX-INJECT1foo:20260901T000000\r\n");
+    expect(unfolded).not.toContain("T240000");
+    expect(unfolded).not.toContain("\r\nX-INJECT:");
+  });
 });
 
 describe("High-DPI Canvas 2D wallpaper renderer (exportWallpaper.ts)", () => {

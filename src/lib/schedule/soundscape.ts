@@ -92,7 +92,7 @@ export class SoundscapeEngine {
       return false;
     }
 
-    if (!this.ctx) {
+    if (!this.ctx || this.ctx.state === "closed") {
       this.ctx = new AudioCtx();
     }
     const ctx = this.ctx;
@@ -159,6 +159,10 @@ export class SoundscapeEngine {
         env.gain.exponentialRampToValueAtTime(0.0001, now + 2.4);
         osc.connect(env);
         env.connect(masterGain);
+        osc.onended = () => {
+          osc.disconnect();
+          env.disconnect();
+        };
         osc.start(now);
         osc.stop(now + 2.5);
       }, 2800);
