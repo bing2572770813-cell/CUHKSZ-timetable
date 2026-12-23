@@ -685,14 +685,25 @@ describe("optimized fit checking & color-change invariance", () => {
     }
 
     // 1. Schedule edit pipeline (resolve geometry + sweep-line conflicts + layout + merged intervals + O(selected) exclusions)
-    const editStart = performance.now();
-    const geom = resolveScheduleBlocks(sig, state.overrides, catalog.byCode, "ALL");
-    const conflicts = findConflicts(geom);
-    const slots = layoutBlocks(geom);
-    const occupied = groupMeetingsByDay(geom);
-    const exclusions = findExclusions(selectedList, catalog.byCode);
-    const excluded = getExcludedCodes(selectedList, catalog.exclusionIndex);
-    const editMs = performance.now() - editStart;
+    // Measure median of 5 runs so a single GC or CI-runner scheduler pause does not cause spurious flakes.
+    const editSamples: number[] = [];
+    let geom = warmBlocks;
+    let conflicts = findConflicts(warmBlocks);
+    let slots = layoutBlocks(warmBlocks);
+    let occupied = warmOcc;
+    let exclusions = findExclusions(selectedList, catalog.byCode);
+    let excluded = warmExcluded;
+    for (let i = 0; i < 5; i += 1) {
+      const editStart = performance.now();
+      geom = resolveScheduleBlocks(sig, state.overrides, catalog.byCode, "ALL");
+      conflicts = findConflicts(geom);
+      slots = layoutBlocks(geom);
+      occupied = groupMeetingsByDay(geom);
+      exclusions = findExclusions(selectedList, catalog.byCode);
+      excluded = getExcludedCodes(selectedList, catalog.exclusionIndex);
+      editSamples.push(performance.now() - editStart);
+    }
+    const editMs = [...editSamples].sort((a, b) => a - b)[2]!;
 
     expect(geom.length).toBeGreaterThan(0);
     expect(slots.size).toBe(geom.length);
@@ -701,21 +712,26 @@ describe("optimized fit checking & color-change invariance", () => {
     expect(editMs).toBeLessThan(5);
 
     // 2. Visible window fitMap (60 rows against merged intervals & pre-indexed sections)
-    const fitStart = performance.now();
+    const fitSamples: number[] = [];
     let evaluated = 0;
-    for (const c of catalog.courses.slice(0, 60)) {
-      evaluateCourseFit(
-        c,
-        state.overrides,
-        selectedSet,
-        excluded,
-        occupied,
-        undefined,
-        catalog.indexByCode.get(c.code),
-      );
-      evaluated += 1;
+    for (let i = 0; i < 5; i += 1) {
+      const fitStart = performance.now();
+      evaluated = 0;
+      for (const c of catalog.courses.slice(0, 60)) {
+        evaluateCourseFit(
+          c,
+          state.overrides,
+          selectedSet,
+          excluded,
+          occupied,
+          undefined,
+          catalog.indexByCode.get(c.code),
+        );
+        evaluated += 1;
+      }
+      fitSamples.push(performance.now() - fitStart);
     }
-    const fitMs = performance.now() - fitStart;
+    const fitMs = [...fitSamples].sort((a, b) => a - b)[2]!;
     expect(evaluated).toBe(60);
     expect(fitMs).toBeLessThan(5);
 
