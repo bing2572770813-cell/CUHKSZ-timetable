@@ -44,7 +44,27 @@ async function assertNoHorizontalOverflow(page: Page, contextLabel: string): Pro
   ).toBeLessThanOrEqual(metrics.innerWidth);
 }
 
+async function waitForAnimationsToSettle(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    // Allow one frame for newly triggered CSS transitions/animations to start.
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    const finiteAnimations = document
+      .getAnimations()
+      .filter(
+        (animation) =>
+          animation.playState === "running" &&
+          animation.effect?.getComputedTiming().iterations !== Infinity,
+      );
+    await Promise.allSettled(finiteAnimations.map((animation) => animation.finished));
+    // Ensure styles are committed after transitions finish.
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    );
+  });
+}
+
 async function assertZeroAxeViolations(page: Page, viewLabel: string): Promise<void> {
+  await waitForAnimationsToSettle(page);
   // Note: ScheduleSwitcher trigger ([data-testid="schedule-switcher-trigger"]) has a pre-existing
   // WCAG 2.1 SC 2.5.3 (label-content-name-mismatch) issue in src/components/schedule/ScheduleSwitcher.tsx
   // where aria-label="切换或管理课表方案" does not contain the visible schedule name ("方案 1").
