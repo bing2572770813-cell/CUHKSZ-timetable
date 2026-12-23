@@ -6,7 +6,112 @@ import {
   type Section,
   type SectionType,
   type Term,
+  type TermFilter,
 } from "./types";
+
+const PLACEHOLDER_INSTRUCTOR = "待定";
+
+/**
+ * Splits a raw section instructor string on `;`, trims whitespace, and drops empty values
+ * and the `"待定"` placeholder.
+ */
+export function parseInstructorNames(raw: string): string[] {
+  if (!raw) return [];
+  const names: string[] = [];
+  for (const part of raw.split(";")) {
+    const trimmed = part.trim();
+    if (trimmed !== "" && trimmed !== PLACEHOLDER_INSTRUCTOR) {
+      names.push(trimmed);
+    }
+  }
+  return names;
+}
+
+/**
+ * Matches a lowercased instructor name against a trimmed, lowercased search keyword via
+ * direct substring inclusion or all whitespace-separated query tokens matching within that name.
+ */
+export function matchesInstructorName(
+  instructorLower: string,
+  keyword: string,
+  tokens?: readonly string[],
+): boolean {
+  if (keyword === "") return false;
+  if (instructorLower.includes(keyword)) return true;
+  const queryTokens = tokens ?? keyword.split(/\s+/).filter(Boolean);
+  if (queryTokens.length <= 1) return false;
+  return queryTokens.every((token) => instructorLower.includes(token));
+}
+
+function collectFallbackInstructors(
+  course: Course,
+  selectedTerm: TermFilter,
+): { display: string[]; lower: string[] } {
+  const display: string[] = [];
+  const lower: string[] = [];
+  const seen = new Set<string>();
+  for (const section of course.sections) {
+    if (selectedTerm !== "ALL" && section.term !== selectedTerm) continue;
+    for (const name of parseInstructorNames(section.instructor)) {
+      const nameLower = name.toLowerCase();
+      if (!seen.has(nameLower)) {
+        seen.add(nameLower);
+        display.push(name);
+        lower.push(nameLower);
+      }
+    }
+  }
+  return { display, lower };
+}
+
+/** Returns whether any term-scoped instructor on the course matches the search keyword. */
+export function matchesCourseInstructor(
+  course: Course,
+  keyword: string,
+  selectedTerm: TermFilter,
+  entry?: CourseIndexEntry,
+  tokens?: readonly string[],
+): boolean {
+  if (keyword === "") return false;
+  const instructorsLower = entry
+    ? selectedTerm === "ALL"
+      ? entry.instructorsLower
+      : entry.instructorsLowerByTerm[selectedTerm]
+    : collectFallbackInstructors(course, selectedTerm).lower;
+  for (const nameLower of instructorsLower) {
+    if (matchesInstructorName(nameLower, keyword, tokens)) return true;
+  }
+  return false;
+}
+
+/** Returns deduplicated display names of term-scoped instructors matching the search keyword. */
+export function getMatchedInstructors(
+  course: Course,
+  keyword: string,
+  selectedTerm: TermFilter,
+  entry?: CourseIndexEntry,
+  tokens?: readonly string[],
+): string[] {
+  if (keyword === "") return [];
+  let display: readonly string[];
+  let lower: readonly string[];
+  if (entry) {
+    display = selectedTerm === "ALL" ? entry.instructors : entry.instructorsByTerm[selectedTerm];
+    lower =
+      selectedTerm === "ALL" ? entry.instructorsLower : entry.instructorsLowerByTerm[selectedTerm];
+  } else {
+    const fallback = collectFallbackInstructors(course, selectedTerm);
+    display = fallback.display;
+    lower = fallback.lower;
+  }
+  const matched: string[] = [];
+  for (let i = 0; i < lower.length; i += 1) {
+    if (matchesInstructorName(lower[i]!, keyword, tokens)) {
+      matched.push(display[i]!);
+    }
+  }
+  return matched;
+}
 
 /** Verified catalog courses loaded by the "example timetable" button, all with valid meetings. */
 export const EXAMPLE_CODES: readonly string[] = ["STA2001", "MAT2040", "DDA3020", "ACT3141"];
@@ -57,6 +162,16 @@ export function buildCourseSearchIndex(courses: readonly Course[]): Map<string, 
     const springThe: Section[] = [];
     const springSem: Section[] = [];
 
+    const instructors: string[] = [];
+    const instructorsLower: string[] = [];
+    const seenInstructors = new Set<string>();
+    const fallInstructors: string[] = [];
+    const fallInstructorsLower: string[] = [];
+    const seenFallInstructors = new Set<string>();
+    const springInstructors: string[] = [];
+    const springInstructorsLower: string[] = [];
+    const seenSpringInstructors = new Set<string>();
+
     let dayMask = 0;
     let slotMask = 0;
     let hasDefaultUsableTime = false;
@@ -76,6 +191,25 @@ export function buildCourseSearchIndex(courses: readonly Course[]): Map<string, 
 
     for (const section of course.sections) {
       const isFall = section.term === "FALL";
+      for (const name of parseInstructorNames(section.instructor)) {
+        const lower = name.toLowerCase();
+        if (!seenInstructors.has(lower)) {
+          seenInstructors.add(lower);
+          instructors.push(name);
+          instructorsLower.push(lower);
+        }
+        if (isFall) {
+          if (!seenFallInstructors.has(lower)) {
+            seenFallInstructors.add(lower);
+            fallInstructors.push(name);
+            fallInstructorsLower.push(lower);
+          }
+        } else if (!seenSpringInstructors.has(lower)) {
+          seenSpringInstructors.add(lower);
+          springInstructors.push(name);
+          springInstructorsLower.push(lower);
+        }
+      }
       switch (section.type) {
         case "LEC":
           lec.push(section);
@@ -183,6 +317,10 @@ export function buildCourseSearchIndex(courses: readonly Course[]): Map<string, 
     indexByCode.set(course.code, {
       codeLower: course.code.toLowerCase(),
       nameLower: course.name.toLowerCase(),
+      instructors,
+      instructorsLower,
+      instructorsByTerm: { FALL: fallInstructors, SPRING: springInstructors },
+      instructorsLowerByTerm: { FALL: fallInstructorsLower, SPRING: springInstructorsLower },
       sectionsByType,
       sectionsByTypeByTerm,
       dayMask,

@@ -24,7 +24,13 @@ import {
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { buildCourseIndex, buildCourseSearchIndex } from "@/lib/schedule/catalog";
+import {
+  buildCourseIndex,
+  buildCourseSearchIndex,
+  getMatchedInstructors,
+  matchesCourseInstructor,
+  parseInstructorNames,
+} from "@/lib/schedule/catalog";
 import { ALL_FILTER, formatTerm, isUsableMeeting, type LevelFilter } from "@/lib/schedule/filters";
 import { hasOpenModalDialog, isSearchShortcut } from "@/lib/schedule/keyboard";
 import {
@@ -146,9 +152,63 @@ function Chips({
   );
 }
 
+function HighlightedInstructorName({ name, keyword }: { name: string; keyword: string }) {
+  if (!keyword) return <>{name}</>;
+  const lower = name.toLowerCase();
+  const terms = lower.includes(keyword) ? [keyword] : keyword.split(/\s+/).filter(Boolean);
+  const ranges: Array<[number, number]> = [];
+  for (const term of terms) {
+    if (!term) continue;
+    let from = 0;
+    while (from < lower.length) {
+      const idx = lower.indexOf(term, from);
+      if (idx === -1) break;
+      ranges.push([idx, idx + term.length]);
+      from = idx + term.length;
+    }
+  }
+  if (ranges.length === 0) return <>{name}</>;
+  ranges.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+  const merged: Array<[number, number]> = [];
+  for (const [start, end] of ranges) {
+    const prev = merged[merged.length - 1];
+    if (prev && start <= prev[1]) {
+      prev[1] = Math.max(prev[1], end);
+    } else {
+      merged.push([start, end]);
+    }
+  }
+  const parts: Array<{ text: string; match: boolean; key: number }> = [];
+  let cursor = 0;
+  for (const [start, end] of merged) {
+    if (start > cursor) {
+      parts.push({ text: name.slice(cursor, start), match: false, key: cursor });
+    }
+    parts.push({ text: name.slice(start, end), match: true, key: start });
+    cursor = end;
+  }
+  if (cursor < name.length) {
+    parts.push({ text: name.slice(cursor), match: false, key: cursor });
+  }
+  return (
+    <>
+      {parts.map((part) =>
+        part.match ? (
+          <span key={part.key} className="font-semibold text-foreground">
+            {part.text}
+          </span>
+        ) : (
+          <span key={part.key}>{part.text}</span>
+        ),
+      )}
+    </>
+  );
+}
+
 const AvailableCourseRow = memo(function AvailableCourseRow({
   course,
   entry,
+  keyword,
   selected,
   fit,
   selectedTerm,
@@ -158,6 +218,7 @@ const AvailableCourseRow = memo(function AvailableCourseRow({
 }: {
   course: Course;
   entry: CourseIndexEntry | undefined;
+  keyword: string;
   selected: boolean;
   fit: CourseFitResult | undefined;
   selectedTerm: TermFilter;
@@ -194,6 +255,18 @@ const AvailableCourseRow = memo(function AvailableCourseRow({
   const lectureMeetings = rawMeetings.some((m) => !isUsableMeeting(m))
     ? rawMeetings.filter(isUsableMeeting)
     : rawMeetings;
+  const matchedInstructors =
+    keyword !== "" ? getMatchedInstructors(course, keyword, selectedTerm, entry) : [];
+  const primaryInstructors = lecture ? parseInstructorNames(lecture.instructor) : [];
+  const metadataSummary = [
+    `${course.credits} 学分`,
+    course.language,
+    `名额 ${course.quota}`,
+    ...(lecture ? [summarizeMeetings(lectureMeetings)] : []),
+    ...(matchedInstructors.length === 0 && primaryInstructors.length > 0
+      ? [primaryInstructors.join("、")]
+      : []),
+  ].join(" · ");
 
   return (
     <li
@@ -206,6 +279,11 @@ const AvailableCourseRow = memo(function AvailableCourseRow({
           <span className="rounded bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-secondary-foreground">
             {course.school}
           </span>
+          {matchedInstructors.length > 0 && (
+            <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+              教师匹配
+            </span>
+          )}
           {!selected && (hasSelections || fitStatus === "no-time") && (
             <span
               className={cn(
@@ -230,9 +308,22 @@ const AvailableCourseRow = memo(function AvailableCourseRow({
         <p className="truncate text-sm" title={course.name}>
           {course.name}
         </p>
-        <p className="truncate text-xs tabular-nums text-muted-foreground">
-          {course.credits} 学分 · {course.language} · 名额 {course.quota}
-          {lecture ? ` · ${summarizeMeetings(lectureMeetings)}` : ""}
+        {matchedInstructors.length > 0 && (
+          <p
+            className="truncate text-xs text-muted-foreground"
+            title={`教师：${matchedInstructors.join("、")}`}
+          >
+            教师：
+            {matchedInstructors.map((name, index) => (
+              <span key={name}>
+                {index > 0 ? "、" : null}
+                <HighlightedInstructorName name={name} keyword={keyword} />
+              </span>
+            ))}
+          </p>
+        )}
+        <p className="truncate text-xs tabular-nums text-muted-foreground" title={metadataSummary}>
+          {metadataSummary}
         </p>
       </div>
       <Button
@@ -521,6 +612,7 @@ export const ControlPanel = memo(function ControlPanel({
     const hasDayFilter = selectedDayMask !== 0;
     const slotBit = activeSlotConfig?.bit ?? 0;
     const hasSlotFilter = slotBit !== 0;
+    const keywordTokens = keyword === "" ? [] : keyword.split(/\s+/).filter(Boolean);
     return courses.filter((c) => {
       if (school !== ALL_FILTER && c.school !== school) return false;
       const entry = searchIndex.get(c.code);
@@ -532,7 +624,12 @@ export const ControlPanel = memo(function ControlPanel({
           const nameMatch = entry
             ? entry.nameLower.includes(keyword)
             : c.name.toLowerCase().includes(keyword);
-          if (!nameMatch) return false;
+          if (
+            !nameMatch &&
+            !matchesCourseInstructor(c, keyword, selectedTerm, entry, keywordTokens)
+          ) {
+            return false;
+          }
         }
       }
 
@@ -663,7 +760,7 @@ export const ControlPanel = memo(function ControlPanel({
             aria-label="搜索课程"
             aria-keyshortcuts="/ Control+K Meta+K"
             title="按 / 或 ⌘K 快速搜索，Esc 清空或退出"
-            placeholder="按课号或中文课名搜索，如 STA2001"
+            placeholder="按课号、课名或教师搜索，如 STA2001"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
@@ -1129,7 +1226,7 @@ export const ControlPanel = memo(function ControlPanel({
           </div>
         ) : !hasCriteria ? (
           <div className="rounded-lg border border-dashed border-border bg-card/60 p-4 text-sm text-muted-foreground">
-            <p>输入课号或课名开始，也可以先挑一个学院。</p>
+            <p>输入课号、课名或教师开始，也可以先挑一个学院。</p>
             <div className="mt-3 flex flex-wrap gap-2">
               {topSchools.map(([name, count]) => (
                 <button
@@ -1165,6 +1262,7 @@ export const ControlPanel = memo(function ControlPanel({
                   key={course.code}
                   course={course}
                   entry={searchIndex.get(course.code)}
+                  keyword={keyword}
                   selected={selectedCodes.has(course.code)}
                   fit={fitMap.get(course.code)}
                   selectedTerm={selectedTerm}

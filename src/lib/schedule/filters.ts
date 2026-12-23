@@ -1,3 +1,4 @@
+import { matchesCourseInstructor } from "./catalog";
 import {
   blocksForTerm,
   fittingPicks,
@@ -218,6 +219,7 @@ export function filterCourses(
   indexByCode?: ReadonlyMap<string, CourseIndexEntry>,
 ): Course[] {
   const keyword = criteria.keyword.trim().toLowerCase();
+  const keywordTokens = keyword === "" ? [] : keyword.split(/\s+/).filter(Boolean);
   let selectedDayMask = 0;
   for (const day of criteria.selectedDays) {
     if (day >= 1 && day <= 6) selectedDayMask |= 1 << day;
@@ -237,7 +239,9 @@ export function filterCourses(
         const nameMatch = entry
           ? entry.nameLower.includes(keyword)
           : course.name.toLowerCase().includes(keyword);
-        if (!nameMatch) return false;
+        if (!nameMatch && !matchesCourseInstructor(course, keyword, "ALL", entry, keywordTokens)) {
+          return false;
+        }
       }
     }
     if (criteria.onlyAvailableNoConflict && fitMap.get(course.code)?.status !== "fit") {
