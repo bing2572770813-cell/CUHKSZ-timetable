@@ -48,12 +48,16 @@ import {
   hasIntervalOverlap,
   resolveBlocks,
   resolveOccupiedByDayFromSignature,
+  resolvePreviewBlocks,
   resolveScheduleBlocks,
   scheduleSignature,
+  setAllCoursesHidden,
   setColors,
   setMeetings,
   setPick,
+  toggleCourseHidden,
 } from "@/lib/schedule/state";
+import { decodeSharePlan, encodeSharePlan } from "@/lib/schedule/shareLink";
 import {
   createDefaultStore,
   createSchedule,
@@ -65,6 +69,7 @@ import {
   loadScheduleStore,
   parseScheduleStore,
   renameSchedule,
+  sanitizePlanState,
   saveScheduleStore,
   STORAGE_KEY,
   STORAGE_VERSION,
@@ -1334,5 +1339,85 @@ describe("indexed catalog hot paths", () => {
         filterCourses(FIXTURES, state, baseline, criteria),
       );
     }
+  });
+});
+
+describe("per-course hide toggle, persistence, and ghost previews", () => {
+  it("hides and restores a course without losing picks, colors, or meeting overrides", () => {
+    let state: PlanState = addCourse(addCourse(EMPTY_STATE, ALPHA), BETA);
+    state = setPick(state, "ALPHA1000", "LEC", "FALL_L03");
+    state = setColors(state, "ALPHA1000", { bg: "#123456", fg: "#ffffff" });
+    state = setMeetings(state, "ALPHA1000", "FALL_L03", [
+      { day: 4, start: 600, end: 680, location: "Room 404" },
+    ]);
+
+    const hiddenState = toggleCourseHidden(state, "ALPHA1000");
+    expect(hiddenState.selections[0]?.hidden).toBe(true);
+    expect(hiddenState.selections[0]?.picks).toEqual(state.selections[0]?.picks);
+    expect(hiddenState.selections[0]?.bg).toBe("#123456");
+    expect(hiddenState.selections[0]?.fg).toBe("#ffffff");
+    expect(hiddenState.overrides["ALPHA1000"]).toEqual(state.overrides["ALPHA1000"]);
+    expect(arePlanStatesEqual(state, hiddenState)).toBe(false);
+
+    // Hidden course is excluded from scheduleSignature and resolveBlocks
+    expect(scheduleSignature(hiddenState.selections)).not.toContain("ALPHA1000");
+    expect(scheduleSignature(hiddenState.selections)).toContain("BETA2000");
+    expect(resolveBlocks(hiddenState, FIXTURES).map((b) => b.code)).toEqual(["BETA2000"]);
+
+    // Ghost preview resolves blocks only for hidden selections, honoring overrides and colors
+    const preview = resolvePreviewBlocks(hiddenState, "ALPHA1000", FIXTURES);
+    expect(preview.length).toBeGreaterThan(0);
+    expect(preview.every((b) => b.code === "ALPHA1000" && b.bg === "#123456")).toBe(true);
+    expect(preview.some((b) => b.location === "Room 404")).toBe(true);
+    expect(resolvePreviewBlocks(hiddenState, "BETA2000", FIXTURES)).toEqual([]);
+
+    // Restoring removes the hidden flag and brings back exact picks, colors, and overrides
+    const restoredState = toggleCourseHidden(hiddenState, "ALPHA1000");
+    expect(restoredState.selections[0]?.hidden).toBeUndefined();
+    expect(arePlanStatesEqual(state, restoredState)).toBe(true);
+    expect(resolveBlocks(restoredState, FIXTURES)).toEqual(resolveBlocks(state, FIXTURES));
+  });
+
+  it("supports bulk hiding and showing all courses in one step", () => {
+    const state = addCourse(addCourse(EMPTY_STATE, ALPHA), BETA);
+    const allHidden = setAllCoursesHidden(state, true);
+    expect(allHidden.selections.every((s) => s.hidden === true)).toBe(true);
+    expect(scheduleSignature(allHidden.selections)).toBe("");
+    expect(resolveBlocks(allHidden, FIXTURES)).toEqual([]);
+
+    const allVisible = setAllCoursesHidden(allHidden, false);
+    expect(allVisible.selections.every((s) => s.hidden === undefined)).toBe(true);
+    expect(arePlanStatesEqual(allVisible, state)).toBe(true);
+  });
+
+  it("round-trips hidden flags through URL state, storage sanitization, and share links while staying backward-compatible", () => {
+    let state: PlanState = addCourse(addCourse(EMPTY_STATE, ALPHA), BETA);
+    state = toggleCourseHidden(state, "ALPHA1000");
+
+    // URL state round-trip
+    const encoded = encodeState(state);
+    expect(encoded.s).toContain("-h~");
+    expect(encoded.s).not.toMatch(/-h$/);
+    const decoded = decodeState(encoded, FIXTURES);
+    expect(decoded).toEqual(state);
+    expect(decoded.selections[0]?.hidden).toBe(true);
+    expect(decoded.selections[1]?.hidden).toBeUndefined();
+
+    // Backward compatibility: older links without trailing flag decode as visible
+    const legacyDecoded = decodeState(
+      { s: "ALPHA1000-FALL_L01.FALL_T01-dff0e7-174a35~BETA2000-FALL_L02-fcecd0-6e4710" },
+      FIXTURES,
+    );
+    expect(legacyDecoded.selections[0]?.hidden).toBeUndefined();
+    expect(legacyDecoded.selections[1]?.hidden).toBeUndefined();
+
+    // Storage sanitization round-trip
+    const sanitized = sanitizePlanState(state, FIXTURES);
+    expect(sanitized).toEqual(state);
+
+    // Share link round-trip
+    const token = encodeSharePlan(state, "Plan A");
+    const shared = decodeSharePlan(token, FIXTURES);
+    expect(shared?.state).toEqual(state);
   });
 });

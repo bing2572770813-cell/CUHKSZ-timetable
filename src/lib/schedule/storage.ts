@@ -88,16 +88,24 @@ export function sanitizePlanState(raw: unknown, courses: CourseLookup): PlanStat
   const candidate = stripDangerousKeys(raw) as Partial<PlanState>;
   if (!Array.isArray(candidate.selections)) return EMPTY_STATE;
   const safeCandidate: PlanState = {
-    selections: candidate.selections.filter(
-      (item): item is PlanState["selections"][number] =>
-        Boolean(item) &&
-        typeof item === "object" &&
-        typeof item.code === "string" &&
-        typeof item.bg === "string" &&
-        typeof item.fg === "string" &&
-        Boolean(item.picks) &&
-        typeof item.picks === "object",
-    ),
+    selections: candidate.selections
+      .filter(
+        (item): item is PlanState["selections"][number] =>
+          Boolean(item) &&
+          typeof item === "object" &&
+          typeof item.code === "string" &&
+          typeof item.bg === "string" &&
+          typeof item.fg === "string" &&
+          Boolean(item.picks) &&
+          typeof item.picks === "object",
+      )
+      .map((item) => ({
+        code: item.code,
+        picks: item.picks,
+        bg: item.bg,
+        fg: item.fg,
+        ...(item.hidden === true ? { hidden: true } : {}),
+      })),
     overrides:
       candidate.overrides && typeof candidate.overrides === "object" ? candidate.overrides : {},
   };

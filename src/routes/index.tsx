@@ -64,11 +64,14 @@ import {
   removeCourse,
   resetMeetings,
   resolveBlocks,
+  resolvePreviewBlocks,
   resolveScheduleBlocks,
   scheduleSignature,
+  setAllCoursesHidden,
   setColors,
   setMeetings,
   setPick,
+  toggleCourseHidden,
 } from "@/lib/schedule/state";
 import type {
   Block,
@@ -401,11 +404,16 @@ function Index() {
     void loadCampusDaydreamPanel();
   }, []);
 
-  // 【2 的位置】从 state.selections 提取当前已选课程代码，传给修读进度组件做“本学期拟选”双色预览
-  const selectedCodesKey = state.selections.map((s) => s.code).join("\0");
+  // 仅统计未隐藏的课程作为当前激活选课，用于互斥检查、学分汇总与修读进度双色预览。
+  const activeSelections = useMemo(
+    () => state.selections.filter((s) => !s.hidden),
+    [state.selections],
+  );
+  const hiddenCount = state.selections.length - activeSelections.length;
+  const activeCodesKey = activeSelections.map((s) => s.code).join("\0");
   const plannedCourseCodes = useMemo(
-    () => (selectedCodesKey ? selectedCodesKey.split("\0") : []),
-    [selectedCodesKey],
+    () => (activeCodesKey ? activeCodesKey.split("\0") : []),
+    [activeCodesKey],
   );
 
   const visibleCourses = useMemo(
@@ -483,14 +491,27 @@ function Index() {
   const displayedCourseCodes = useMemo(
     () =>
       selectedTerm === "ALL"
-        ? state.selections.map((s) => s.code)
+        ? activeSelections.map((s) => s.code)
         : Array.from(new Set(blocks.map((b) => b.code))),
-    [selectedTerm, state.selections, blocks],
+    [selectedTerm, activeSelections, blocks],
   );
   const displayedCredits = useMemo(
     () =>
       displayedCourseCodes.reduce((sum, code) => sum + (courseByCode.get(code)?.credits ?? 0), 0),
     [displayedCourseCodes, courseByCode],
+  );
+  const previewBlocks = useMemo(
+    () =>
+      highlightedCode
+        ? resolvePreviewBlocks(
+            state,
+            highlightedCode,
+            courseByCode,
+            selectedTerm,
+            courseIndexByCode,
+          )
+        : [],
+    [highlightedCode, state, courseByCode, selectedTerm, courseIndexByCode],
   );
 
   // Keep latest values in refs so memoized child components receive stable callback identities
@@ -550,12 +571,13 @@ function Index() {
       // 状态更新仍走函数式，连续点击不会互相覆盖。
       setState((prev) => (prev === currentState ? preview : addByCode(prev, code)));
       if (preview === currentState) return;
-      const nextCredits = preview.selections.reduce(
+      const nextActive = preview.selections.filter((sel) => !sel.hidden);
+      const nextCredits = nextActive.reduce(
         (sum, sel) => sum + (byCode.get(sel.code)?.credits ?? 0),
         0,
       );
       setLiveAnnouncement(
-        `已加入 ${code}，当前已选 ${preview.selections.length} 门课程，共 ${nextCredits} 学分`,
+        `已加入 ${code}，当前已选 ${nextActive.length} 门课程，共 ${nextCredits} 学分`,
       );
       // 目录里有大量没有上课时间的班别：加进去课表是空的，必须当场说清楚。
       const hasVisibleBlocks =
@@ -606,14 +628,15 @@ function Index() {
       const removed = currentState.selections[index]!;
       const removedOverrides = currentState.overrides[code];
       const nextState = removeCourse(currentState, code);
-      const nextCredits = nextState.selections.reduce(
+      const nextActive = nextState.selections.filter((sel) => !sel.hidden);
+      const nextCredits = nextActive.reduce(
         (sum, sel) => sum + (byCode.get(sel.code)?.credits ?? 0),
         0,
       );
       setHighlightedCode((curr) => (curr === code ? null : curr));
       setState((prev) => removeCourse(prev, code));
       setLiveAnnouncement(
-        `已移除 ${code}，当前已选 ${nextState.selections.length} 门课程，共 ${nextCredits} 学分`,
+        `已移除 ${code}，当前已选 ${nextActive.length} 门课程，共 ${nextCredits} 学分`,
       );
       toast(`已移除 ${code}`, {
         action: {
@@ -662,6 +685,48 @@ function Index() {
   const handleResetMeetings = useCallback(
     (code: string, sectionId: string) => {
       setState((prev) => resetMeetings(prev, code, sectionId));
+    },
+    [setState],
+  );
+
+  const handleToggleHidden = useCallback(
+    (code: string) => {
+      const currentState = stateRef.current;
+      const target = currentState.selections.find((sel) => sel.code === code);
+      if (!target) return;
+      const nextHidden = !target.hidden;
+      const nextState = toggleCourseHidden(currentState, code);
+      const byCode = courseByCodeRef.current;
+      const nextActive = nextState.selections.filter((sel) => !sel.hidden);
+      const nextCredits = nextActive.reduce(
+        (sum, sel) => sum + (byCode.get(sel.code)?.credits ?? 0),
+        0,
+      );
+      setState((prev) => toggleCourseHidden(prev, code));
+      setLiveAnnouncement(
+        nextHidden
+          ? `已隐藏 ${code}，当前显示 ${nextActive.length} 门课程，共 ${nextCredits} 学分`
+          : `已显示 ${code}，当前显示 ${nextActive.length} 门课程，共 ${nextCredits} 学分`,
+      );
+    },
+    [setState],
+  );
+
+  const handleSetAllHidden = useCallback(
+    (hidden: boolean) => {
+      const currentState = stateRef.current;
+      if (currentState.selections.length === 0) return;
+      const byCode = courseByCodeRef.current;
+      const totalCredits = currentState.selections.reduce(
+        (sum, sel) => sum + (byCode.get(sel.code)?.credits ?? 0),
+        0,
+      );
+      setState((prev) => setAllCoursesHidden(prev, hidden));
+      setLiveAnnouncement(
+        hidden
+          ? `已隐藏全部 ${currentState.selections.length} 门课程`
+          : `已显示全部 ${currentState.selections.length} 门课程，共 ${totalCredits} 学分`,
+      );
     },
     [setState],
   );
@@ -833,6 +898,8 @@ function Index() {
       onColors={handleColors}
       onMeetings={handleMeetings}
       onResetMeetings={handleResetMeetings}
+      onToggleHidden={handleToggleHidden}
+      onSetAllHidden={handleSetAllHidden}
       onLoadExample={handleLoadExample}
       onOpenMobileCalendar={handleOpenMobileCalendar}
       searchInputRef={searchInputRef}
@@ -850,6 +917,8 @@ function Index() {
       conflicts={conflicts}
       termLabel={termLabel}
       hasSelections={state.selections.length > 0}
+      allHidden={state.selections.length > 0 && activeSelections.length === 0}
+      previewBlocks={previewBlocks}
       courses={allCourses}
       courseByCode={courseByCode}
       state={state}
@@ -897,8 +966,9 @@ function Index() {
               className="mr-0.5 text-xs tabular-nums text-muted-foreground sm:mr-1 sm:text-sm"
               data-testid="summary"
             >
-              已选 <span className="font-semibold text-foreground">{state.selections.length}</span>{" "}
+              已选 <span className="font-semibold text-foreground">{activeSelections.length}</span>{" "}
               门 · <span className="font-semibold text-foreground">{credits}</span> 学分
+              {hiddenCount > 0 && <span>（已隐藏 {hiddenCount} 门）</span>}
             </p>
             <ExportMenu
               scheduleName={activePlan.name}

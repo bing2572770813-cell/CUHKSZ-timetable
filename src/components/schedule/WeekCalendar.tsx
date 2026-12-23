@@ -61,6 +61,10 @@ export interface WeekCalendarProps {
   termLabel?: string | undefined;
   /** 已选课程不为空时，空周历的原因和「还没选课」是两回事。 */
   hasSelections?: boolean;
+  /** 是否所有已选课程均处于隐藏状态。 */
+  allHidden?: boolean;
+  /** 桌面端悬停/聚焦隐藏课程卡片时的半透明虚线预览块（不影响计划状态与冲突计算）。 */
+  previewBlocks?: readonly Block[];
   /** 课程目录与当前状态：传入后可在课表块弹层里查看详情、切换班别/配色或移除课程。 */
   courses?: readonly Course[];
   /** 可选预建课程索引 Map，传入后可避免在组件内重复遍历全量课程目录。 */
@@ -83,6 +87,8 @@ export const WeekCalendar = memo(function WeekCalendar({
   conflictKeys,
   termLabel,
   hasSelections = false,
+  allHidden = false,
+  previewBlocks,
   courses,
   courseByCode,
   conflicts,
@@ -100,14 +106,23 @@ export const WeekCalendar = memo(function WeekCalendar({
   const [focusedCode, setFocusedCode] = useState<string | null>(null);
   const [showColors, setShowColors] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
+  const [isDesktop, setIsDesktop] = useState(true);
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
     const mq = window.matchMedia("(max-width: 639px)");
-    const sync = () => setIsMobile(mq.matches);
+    const narrowMq = window.matchMedia("(max-width: 1023px)");
+    const sync = () => {
+      setIsMobile(mq.matches);
+      setIsDesktop(!narrowMq.matches);
+    };
     sync();
     mq.addEventListener("change", sync);
-    return () => mq.removeEventListener("change", sync);
+    narrowMq.addEventListener("change", sync);
+    return () => {
+      mq.removeEventListener("change", sync);
+      narrowMq.removeEventListener("change", sync);
+    };
   }, []);
 
   const courseMap = useMemo(() => {
@@ -123,9 +138,15 @@ export const WeekCalendar = memo(function WeekCalendar({
     return map;
   }, [state]);
 
-  const { presentCodes, blocksByDay, fitted, hidden } = useMemo(() => {
+  const effectivePreviewBlocks = useMemo(
+    () => (isDesktop && previewBlocks && previewBlocks.length > 0 ? previewBlocks : []),
+    [isDesktop, previewBlocks],
+  );
+
+  const { presentCodes, blocksByDay, previewByDay, fitted, hidden } = useMemo(() => {
     const codes = new Set<string>();
     const byDay: Block[][] = [[], [], [], [], [], [], []];
+    const ghostByDay: Block[][] = [[], [], [], [], [], [], []];
     let first = Infinity;
     let last = -Infinity;
     let outOfRange = 0;
@@ -140,15 +161,33 @@ export const WeekCalendar = memo(function WeekCalendar({
       if (block.end <= DAY_START || block.start >= DAY_END) outOfRange += 1;
     }
 
+    for (const block of effectivePreviewBlocks) {
+      if (block.day >= 1 && block.day <= 6) {
+        ghostByDay[block.day]!.push(block);
+      }
+      if (block.start < first) first = block.start;
+      if (block.end > last) last = block.end;
+    }
+
     let fittedRange = { start: DAY_START, end: DAY_END };
-    if (blocks.length > 0 && Number.isFinite(first) && Number.isFinite(last)) {
+    if (
+      (blocks.length > 0 || effectivePreviewBlocks.length > 0) &&
+      Number.isFinite(first) &&
+      Number.isFinite(last)
+    ) {
       const start = Math.max(DAY_START, Math.floor((first - SNAP) / SNAP) * SNAP);
       const end = Math.min(DAY_END, Math.ceil((last + SNAP) / SNAP) * SNAP);
       fittedRange = { start, end: Math.max(end, start + 2 * SNAP) };
     }
 
-    return { presentCodes: codes, blocksByDay: byDay, fitted: fittedRange, hidden: outOfRange };
-  }, [blocks]);
+    return {
+      presentCodes: codes,
+      blocksByDay: byDay,
+      previewByDay: ghostByDay,
+      fitted: fittedRange,
+      hidden: outOfRange,
+    };
+  }, [blocks, effectivePreviewBlocks]);
 
   const activeCourseCode = useMemo(
     () => blocks.find((block) => block.key === activeBlockKey)?.code ?? null,
@@ -165,8 +204,9 @@ export const WeekCalendar = memo(function WeekCalendar({
     [conflicts, blocks],
   );
 
-  const rangeStart = fullDay || blocks.length === 0 ? DAY_START : fitted.start;
-  const rangeEnd = fullDay || blocks.length === 0 ? DAY_END : fitted.end;
+  const hasRenderedBlocks = blocks.length > 0 || effectivePreviewBlocks.length > 0;
+  const rangeStart = fullDay || !hasRenderedBlocks ? DAY_START : fitted.start;
+  const rangeEnd = fullDay || !hasRenderedBlocks ? DAY_END : fitted.end;
   const span = rangeEnd - rangeStart;
   const height = Math.min(MAX_HEIGHT_PX, Math.max(MIN_HEIGHT_PX, span));
 
@@ -722,16 +762,69 @@ export const WeekCalendar = memo(function WeekCalendar({
                     </Popover>
                   );
                 })}
+                {(previewByDay[day] ?? []).map((b) => {
+                  const start = Math.max(b.start, rangeStart);
+                  const end = Math.min(b.end, rangeEnd);
+                  if (end <= start) return null;
+                  const minutes = end - start;
+                  const range = formatRange(b.start, b.end);
+                  return (
+                    <div
+                      key={`preview:${b.key}`}
+                      data-testid="cal-preview-block"
+                      data-code={b.code}
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-0 z-10 p-px"
+                      style={{
+                        top: percent(start),
+                        height: `${(minutes / span) * 100}%`,
+                      }}
+                    >
+                      <div
+                        className="h-full overflow-hidden rounded-md border-[1.5px] border-dashed px-1 py-0.5 text-[10px] leading-[1.2] backdrop-blur-[1px] sm:px-1.5 sm:py-1 sm:text-[11px] sm:leading-[1.25]"
+                        style={{
+                          backgroundColor: `color-mix(in srgb, ${b.bg} 58%, transparent)`,
+                          borderColor: `color-mix(in srgb, ${b.bg} 70%, ${b.fg})`,
+                          color: b.fg,
+                        }}
+                      >
+                        <div className="flex items-start justify-between gap-1 overflow-hidden">
+                          <div className="flex min-w-0 items-baseline gap-0.5 overflow-hidden sm:gap-1">
+                            <span className="min-w-0 truncate font-semibold tabular-nums sm:shrink-0 sm:overflow-visible">
+                              {b.code}
+                            </span>
+                            <span className="hidden truncate font-normal opacity-85 sm:inline">
+                              {b.label}
+                            </span>
+                          </div>
+                          <span
+                            className="shrink-0 rounded px-1 py-0.5 text-[9px] font-semibold leading-none"
+                            style={{
+                              backgroundColor: "color-mix(in srgb, currentColor 12%, transparent)",
+                            }}
+                          >
+                            预览
+                          </span>
+                        </div>
+                        {minutes >= 40 && (
+                          <p className="truncate opacity-80 tabular-nums">{range}</p>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             ))}
 
-            {blocks.length === 0 && (
+            {blocks.length === 0 && effectivePreviewBlocks.length === 0 && (
               <p className="pointer-events-none col-[2/8] row-start-1 self-center text-center text-sm text-muted-foreground">
                 {!hasSelections
                   ? "从左侧加入课程，课表会显示在这里"
-                  : termLabel
-                    ? `已选课程没有${termLabel}班别，换一个学期或改选班别后显示`
-                    : "已选课程没有可显示的班别，先确认所选班别是否有上课时间"}
+                  : allHidden
+                    ? "当前已选课程均已隐藏，点击「全部显示」或课程卡片上的眼睛图标恢复显示"
+                    : termLabel
+                      ? `已选课程没有${termLabel}班别，换一个学期或改选班别后显示`
+                      : "已选课程没有可显示的班别，先确认所选班别是否有上课时间"}
               </p>
             )}
           </div>

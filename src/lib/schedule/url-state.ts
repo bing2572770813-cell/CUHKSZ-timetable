@@ -14,7 +14,7 @@ import {
 
 /**
  * Query parameters carrying the whole timetable.
- * s: courses joined by "~", each "CODE-L1.T2-bgHex-fgHex" (only characters a URL leaves as is).
+ * s: courses joined by "~", each "CODE-L1.T2-bgHex-fgHex" with optional "-h" when hidden.
  * Section ids look like "SPRING_L01", so the course separator must not be "_"; "~" is the one
  * separator character that appears in neither course codes nor section ids.
  * o: present only after the user edits time slots; base64url of {code: {sectionId: [[day,start,end,location]]}}.
@@ -84,6 +84,7 @@ export function encodeState(state: PlanState): PlanSearch {
           .join("."),
         sel.bg.replace("#", "").toLowerCase(),
         sel.fg.replace("#", "").toLowerCase(),
+        ...(sel.hidden ? ["h"] : []),
       ].join("-"),
     )
     .join(SELECTION_SEPARATOR);
@@ -160,7 +161,7 @@ export function decodeState(search: PlanSearch, courses: CourseLookup): PlanStat
     : new Map(courses.map((course) => [course.code, course]));
   const chunks = splitSelections(raw, byCode).slice(0, MAX_SELECTIONS);
   for (const chunk of chunks) {
-    const [code, sectionPart, bgPart, fgPart] = chunk.split("-");
+    const [code, sectionPart, bgPart, fgPart, flagPart] = chunk.split("-");
     const course = code ? byCode.get(code) : undefined;
     if (!course || selectedSet.has(course.code)) continue;
     const ids = (sectionPart ?? "").split(".");
@@ -173,6 +174,7 @@ export function decodeState(search: PlanSearch, courses: CourseLookup): PlanStat
     const preset = presetAt(selected.length);
     const bg = `#${bgPart ?? ""}`.toLowerCase();
     const fg = `#${fgPart ?? ""}`.toLowerCase();
+    const hidden = flagPart === "h";
     selected.push(course);
     selectedSet.add(course.code);
     state.selections.push({
@@ -180,6 +182,7 @@ export function decodeState(search: PlanSearch, courses: CourseLookup): PlanStat
       picks,
       bg: isHexColor(bg) ? bg : preset.bg,
       fg: isHexColor(fg) ? fg : preset.fg,
+      ...(hidden ? { hidden: true } : {}),
     });
   }
   state.overrides = parseOverrides(search.o, selected);

@@ -401,3 +401,193 @@ describe("keyboard-first course search shortcuts", () => {
     externalInput.remove();
   });
 });
+
+describe("per-course hide toggle, bulk hide/show, and desktop ghost preview", () => {
+  const sampleCourse: Course = {
+    code: "STA2001",
+    name: "概率论与数理统计",
+    credits: 3,
+    language: "English",
+    quota: 80,
+    school: "SDS",
+    level: "UG",
+    terms: ["FALL"],
+    prerequisites: [],
+    exclusions: [],
+    note: "",
+    sections: [
+      {
+        id: "FALL_L01",
+        term: "FALL",
+        type: "LEC",
+        label: "LEC 01",
+        instructor: "Prof. Wang",
+        meetings: [{ day: 1, start: 840, end: 920, location: "TB 101" }],
+      },
+    ],
+  };
+
+  it("renders eye toggle, 已隐藏 badge, and suppresses conflict/exclusion badges on hidden cards", () => {
+    const onToggleHidden = vi.fn();
+    const hiddenState: PlanState = {
+      selections: [
+        {
+          code: "STA2001",
+          picks: { LEC: "FALL_L01" },
+          bg: "#efeaf8",
+          fg: "#4a336e",
+          hidden: true,
+        },
+      ],
+      overrides: {},
+    };
+
+    render(
+      <SelectedCourseCard
+        course={sampleCourse}
+        selection={hiddenState.selections[0]!}
+        state={hiddenState}
+        hasConflict={true}
+        hasExclusion={true}
+        onPick={handler}
+        onColors={handler}
+        onMeetings={handler}
+        onResetMeetings={handler}
+        onToggleHidden={onToggleHidden}
+        onRemove={handler}
+      />,
+    );
+
+    const card = screen.getByTestId("selected-STA2001");
+    expect(card.getAttribute("data-hidden")).toBe("true");
+    expect(screen.getByTestId("hidden-badge-STA2001").textContent).toBe("已隐藏");
+    expect(screen.queryByText("时间冲突")).toBeNull();
+    expect(screen.queryByText("互斥")).toBeNull();
+
+    const toggleBtn = screen.getByRole("button", { name: "显示 STA2001" });
+    expect(toggleBtn.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(toggleBtn);
+    expect(onToggleHidden).toHaveBeenCalledTimes(1);
+  });
+
+  it("toggles between 全部隐藏 and 全部显示 in ControlPanel header", () => {
+    const onSetAllHidden = vi.fn();
+    const visibleState: PlanState = {
+      selections: [{ code: "STA2001", picks: { LEC: "FALL_L01" }, bg: "#efeaf8", fg: "#4a336e" }],
+      overrides: {},
+    };
+
+    const { rerender } = render(
+      <ControlPanel
+        courses={[sampleCourse]}
+        allCourses={[sampleCourse]}
+        selectedTerm="ALL"
+        onSelectTerm={handler}
+        selectedLevel="ALL"
+        onSelectLevel={handler}
+        state={visibleState}
+        conflictCodes={new Set()}
+        exclusionCodes={new Set()}
+        onAdd={handler}
+        onRemove={handler}
+        onPick={handler}
+        onColors={handler}
+        onMeetings={handler}
+        onResetMeetings={handler}
+        onSetAllHidden={onSetAllHidden}
+        onLoadExample={handler}
+      />,
+    );
+
+    const hideAllBtn = screen.getByTestId("toggle-hide-all");
+    expect(hideAllBtn.textContent).toContain("全部隐藏");
+    fireEvent.click(hideAllBtn);
+    expect(onSetAllHidden).toHaveBeenCalledWith(true);
+
+    const allHiddenState: PlanState = {
+      selections: [
+        {
+          code: "STA2001",
+          picks: { LEC: "FALL_L01" },
+          bg: "#efeaf8",
+          fg: "#4a336e",
+          hidden: true,
+        },
+      ],
+      overrides: {},
+    };
+
+    rerender(
+      <ControlPanel
+        courses={[sampleCourse]}
+        allCourses={[sampleCourse]}
+        selectedTerm="ALL"
+        onSelectTerm={handler}
+        selectedLevel="ALL"
+        onSelectLevel={handler}
+        state={allHiddenState}
+        conflictCodes={new Set()}
+        exclusionCodes={new Set()}
+        onAdd={handler}
+        onRemove={handler}
+        onPick={handler}
+        onColors={handler}
+        onMeetings={handler}
+        onResetMeetings={handler}
+        onSetAllHidden={onSetAllHidden}
+        onLoadExample={handler}
+      />,
+    );
+
+    expect(screen.getByTestId("toggle-hide-all").textContent).toContain("全部显示");
+    fireEvent.click(screen.getByTestId("toggle-hide-all"));
+    expect(onSetAllHidden).toHaveBeenLastCalledWith(false);
+  });
+
+  it("renders dashed ghost preview blocks on WeekCalendar and shows all-hidden empty state when not previewing", () => {
+    const previewBlock: Block = {
+      key: "STA2001:FALL_L01:0",
+      code: "STA2001",
+      sectionId: "FALL_L01",
+      term: "FALL",
+      label: "LEC 01",
+      day: 1,
+      start: 840,
+      end: 920,
+      location: "TB 101",
+      instructor: "Prof. Wang",
+      bg: "#efeaf8",
+      fg: "#4a336e",
+    };
+
+    const { rerender } = render(
+      <WeekCalendar
+        blocks={[]}
+        slots={new Map()}
+        conflictKeys={new Set()}
+        hasSelections
+        allHidden
+        previewBlocks={[previewBlock]}
+      />,
+    );
+
+    const ghost = screen.getByTestId("cal-preview-block");
+    expect(ghost.getAttribute("data-code")).toBe("STA2001");
+    expect(ghost.textContent).toContain("STA2001");
+    expect(ghost.textContent).toContain("预览");
+
+    rerender(
+      <WeekCalendar
+        blocks={[]}
+        slots={new Map()}
+        conflictKeys={new Set()}
+        hasSelections
+        allHidden
+        previewBlocks={[]}
+      />,
+    );
+
+    expect(screen.queryByTestId("cal-preview-block")).toBeNull();
+    expect(screen.getByText(/当前已选课程均已隐藏/)).toBeTruthy();
+  });
+});

@@ -3,6 +3,8 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Eye,
+  EyeOff,
   Loader2,
   Plus,
   RotateCcw,
@@ -290,6 +292,8 @@ export interface ControlPanelProps {
   onColors: (code: string, colors: Partial<Pick<Selection, "bg" | "fg">>) => void;
   onMeetings: (code: string, sectionId: string, meetings: Meeting[]) => void;
   onResetMeetings: (code: string, sectionId: string) => void;
+  onToggleHidden?: (code: string) => void;
+  onSetAllHidden?: (hidden: boolean) => void;
   onLoadExample: () => void;
   onOpenMobileCalendar?: () => void;
   /** Optional external ref for the course search input (used by global keyboard shortcuts). */
@@ -325,6 +329,8 @@ export const ControlPanel = memo(function ControlPanel({
   onColors,
   onMeetings,
   onResetMeetings,
+  onToggleHidden,
+  onSetAllHidden,
   onLoadExample,
   onOpenMobileCalendar,
   searchInputRef,
@@ -405,6 +411,17 @@ export const ControlPanel = memo(function ControlPanel({
   );
   const selectedCodes = useMemo(() => new Set(selectedCodeList), [selectedCodeList]);
 
+  const activeCodesKey = state.selections
+    .filter((s) => !s.hidden)
+    .map((s) => s.code)
+    .join("\0");
+  const activeCodeList = useMemo(
+    () => (activeCodesKey ? activeCodesKey.split("\0") : []),
+    [activeCodesKey],
+  );
+  const allHidden =
+    state.selections.length > 0 && state.selections.every((selection) => Boolean(selection.hidden));
+
   const scheduleKey = scheduleSignature(state.selections);
   const effectiveOccupiedByDay = useMemo<OccupiedByDay>(
     () =>
@@ -413,10 +430,10 @@ export const ControlPanel = memo(function ControlPanel({
     [occupiedByDay, scheduleKey, state.overrides, courseIndex, selectedTerm],
   );
 
-  // 与已选课程互为互斥的课程代码（O(已选数)，基于预建对称互斥索引）。
+  // 与已选且未隐藏课程互为互斥的课程代码（O(已选数)，基于预建对称互斥索引）。
   const excludedBySelection = useMemo(
-    () => getExcludedCodes(selectedCodeList, exclusionIndex),
-    [selectedCodeList, exclusionIndex],
+    () => getExcludedCodes(activeCodeList, exclusionIndex),
+    [activeCodeList, exclusionIndex],
   );
 
   // 统计高级筛选抽屉里当前激活的条件数量（用于在折叠态展示角标）
@@ -999,19 +1016,44 @@ export const ControlPanel = memo(function ControlPanel({
               {state.selections.length} 门
             </span>
           </h2>
-          {onOpenMobileCalendar && state.selections.length > 0 && (
-            <button
-              type="button"
-              onClick={onOpenMobileCalendar}
-              className={cn(
-                "inline-flex min-h-7 cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-primary hover:bg-accent/60 hover:underline lg:hidden",
-                FOCUS_RING,
-              )}
-            >
-              <CalendarDays className="size-3.5" aria-hidden="true" />
-              查看课表
-            </button>
-          )}
+          <div className="flex items-center gap-1">
+            {onSetAllHidden && state.selections.length > 0 && (
+              <button
+                type="button"
+                data-testid="toggle-hide-all"
+                onClick={() => onSetAllHidden(!allHidden)}
+                className={cn(
+                  "inline-flex min-h-7 cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground",
+                  FOCUS_RING,
+                )}
+              >
+                {allHidden ? (
+                  <>
+                    <Eye className="size-3.5" aria-hidden="true" />
+                    全部显示
+                  </>
+                ) : (
+                  <>
+                    <EyeOff className="size-3.5" aria-hidden="true" />
+                    全部隐藏
+                  </>
+                )}
+              </button>
+            )}
+            {onOpenMobileCalendar && state.selections.length > 0 && (
+              <button
+                type="button"
+                onClick={onOpenMobileCalendar}
+                className={cn(
+                  "inline-flex min-h-7 cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-primary hover:bg-accent/60 hover:underline lg:hidden",
+                  FOCUS_RING,
+                )}
+              >
+                <CalendarDays className="size-3.5" aria-hidden="true" />
+                查看课表
+              </button>
+            )}
+          </div>
         </div>
         {state.selections.length === 0 ? (
           <div
@@ -1060,6 +1102,7 @@ export const ControlPanel = memo(function ControlPanel({
                   onColors={(colors) => onColors(course.code, colors)}
                   onMeetings={(sectionId, meetings) => onMeetings(course.code, sectionId, meetings)}
                   onResetMeetings={(sectionId) => onResetMeetings(course.code, sectionId)}
+                  {...(onToggleHidden ? { onToggleHidden: () => onToggleHidden(course.code) } : {})}
                   onRemove={() => handleRemoveCourse(course.code)}
                   isHighlighted={highlightedCode === course.code}
                   onHighlight={(active) => onHighlightCourse?.(active ? course.code : null)}

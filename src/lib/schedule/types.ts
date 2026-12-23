@@ -51,6 +51,7 @@ export interface Selection {
   picks: Partial<Record<SectionType, string>>;
   bg: string;
   fg: string;
+  hidden?: boolean;
 }
 
 /** course code -> section id -> meetings replacing the built-in ones. */
