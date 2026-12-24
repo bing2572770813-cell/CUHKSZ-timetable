@@ -106,10 +106,13 @@ describe("calendar blocks are reachable without a mouse", () => {
   };
   const slots = new Map<string, Slot>([["CSC3050:FALL_L01:0", { col: 0, cols: 1 }]]);
 
-  it("is focusable and announces code, time, term and place", () => {
+  it("is focusable as a native button and announces code, time, term and place", () => {
     render(<WeekCalendar blocks={[block]} slots={slots} conflictKeys={new Set()} hasSelections />);
-    const item = screen.getByRole("group", { name: /CSC3050 LEC 01/ });
-    expect(item.getAttribute("tabindex")).toBe("0");
+    const item = screen.getByRole("button", { name: /CSC3050 LEC 01/ });
+    expect(item.tagName).toBe("BUTTON");
+    expect((item as HTMLButtonElement).tabIndex).toBe(0);
+    expect(item.getAttribute("aria-haspopup")).toBe("dialog");
+    expect(item.getAttribute("aria-expanded")).toBe("false");
     const label = item.getAttribute("aria-label") ?? "";
     expect(label).toContain("周一 9:00–10:20");
     expect(label).toContain("秋季");
@@ -125,7 +128,7 @@ describe("calendar blocks are reachable without a mouse", () => {
         hasSelections
       />,
     );
-    expect(screen.getByRole("group", { name: /时间冲突/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /时间冲突/ })).toBeTruthy();
   });
 
   it("opens an inspector popover on click and supports switching section, color, focus, and removal", () => {
@@ -184,7 +187,7 @@ describe("calendar blocks are reachable without a mouse", () => {
       />,
     );
 
-    const item = screen.getByRole("group", { name: /CSC3050 LEC 01/ });
+    const item = screen.getByRole("button", { name: /CSC3050 LEC 01/ });
     fireEvent.click(item);
 
     const popover = screen.getByTestId("cal-block-popover");
@@ -207,8 +210,8 @@ describe("calendar blocks are reachable without a mouse", () => {
     fireEvent.click(screen.getByRole("button", { name: /在列表定位/ }));
     expect(onFocusCourse).toHaveBeenCalledWith("CSC3050");
 
-    // Reopen via keyboard Enter and remove course
-    fireEvent.keyDown(item, { key: "Enter" });
+    // Reopen via native button click and remove course
+    fireEvent.click(item);
     expect(screen.getByTestId("cal-block-popover")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /移除课程/ }));
     expect(onRemove).toHaveBeenCalledWith("CSC3050");
@@ -239,8 +242,8 @@ describe("calendar blocks are reachable without a mouse", () => {
       />,
     );
 
-    const item = screen.getByRole("group", { name: /CSC3050 LEC 01/ });
-    fireEvent.keyDown(item, { key: " " });
+    const item = screen.getByRole("button", { name: /CSC3050 LEC 01/ });
+    fireEvent.click(item);
 
     const popover = screen.getByTestId("cal-block-popover");
     expect(popover.textContent).toContain("时间冲突");
@@ -289,9 +292,9 @@ describe("calendar blocks are reachable without a mouse", () => {
       />,
     );
 
-    const lecEl = screen.getByRole("group", { name: /CSC3050 LEC 01/ });
-    const tutEl = screen.getByRole("group", { name: /CSC3050 TUT 01/ });
-    const otherEl = screen.getByRole("group", { name: /MAT2041 LEC 01/ });
+    const lecEl = screen.getByRole("button", { name: /CSC3050 LEC 01/ });
+    const tutEl = screen.getByRole("button", { name: /CSC3050 TUT 01/ });
+    const otherEl = screen.getByRole("button", { name: /MAT2041 LEC 01/ });
 
     // Hover highlights both LEC and TUT of CSC3050 and dims MAT2041
     fireEvent.mouseEnter(lecEl);
@@ -365,13 +368,18 @@ describe("keyboard-first course search shortcuts", () => {
     );
   }
 
-  it("focuses search on / and Cmd/Ctrl+K, ignores / inside text inputs, and clears then blurs on Escape", () => {
+  it("focuses search on Cmd/Ctrl+K, ignores unmodified /, and clears then blurs on Escape", () => {
     renderPanel();
     const searchInput = screen.getByLabelText("搜索课程") as HTMLInputElement;
-    expect(screen.getByTestId("search-shortcut-hint").textContent).toBe("/");
+    expect(screen.getByTestId("search-shortcut-hint").textContent).toBe("Ctrl/⌘K");
+    expect(searchInput.getAttribute("aria-keyshortcuts")).toBe("Control+K Meta+K");
 
-    // Pressing `/` on window focuses search input
+    // Pressing unmodified `/` on window must NOT move focus (WCAG 2.2 SC 2.1.4)
     fireEvent.keyDown(window, { key: "/" });
+    expect(document.activeElement).not.toBe(searchInput);
+
+    // Pressing Cmd+K focuses search input
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
     expect(document.activeElement).toBe(searchInput);
 
     // Typing a query replaces the shortcut hint with a clear button
@@ -388,14 +396,13 @@ describe("keyboard-first course search shortcuts", () => {
     fireEvent.keyDown(searchInput, { key: "Escape" });
     expect(document.activeElement).not.toBe(searchInput);
 
-    // Pressing `/` inside another input does NOT steal focus
+    // Pressing Ctrl+K focuses search even from another input
     const externalInput = document.createElement("input");
     document.body.appendChild(externalInput);
     externalInput.focus();
     fireEvent.keyDown(externalInput, { key: "/" });
     expect(document.activeElement).toBe(externalInput);
 
-    // Pressing Ctrl+K focuses search even from another input
     fireEvent.keyDown(externalInput, { key: "k", ctrlKey: true });
     expect(document.activeElement).toBe(searchInput);
     externalInput.remove();

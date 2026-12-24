@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { CalendarDays, Columns2, GraduationCap, ListChecks, Loader2, Sparkles } from "lucide-react";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { ConflictBanner } from "@/components/schedule/ConflictBanner";
@@ -13,6 +13,7 @@ import { SharedPlanBanner } from "@/components/schedule/SharedPlanBanner";
 import { ThemeToggle } from "@/components/schedule/ThemeToggle";
 import { WeekCalendar } from "@/components/schedule/WeekCalendar";
 import { Button } from "@/components/ui/button";
+import { useRovingTablist } from "@/components/ui/use-roving-tablist";
 import { computeScheduleInsights } from "@/lib/schedule/analytics";
 import {
   EXAMPLE_CODES,
@@ -225,6 +226,15 @@ function Index() {
   const [selectedTerm, setSelectedTerm] = useState<TermFilter>("ALL");
   const [selectedLevel, setSelectedLevel] = useState<LevelFilter>("ALL");
   const [mobileTab, setMobileTab] = useState<"panel" | "calendar">("panel");
+  const { getTabProps: getMobileTabProps, getPanelProps: getMobilePanelProps } = useRovingTablist<
+    "panel" | "calendar"
+  >({
+    items: ["panel", "calendar"],
+    activeId: mobileTab,
+    onSelect: setMobileTab,
+  });
+  const planPanelId = useId();
+  const planTabPrefix = useId();
   const [mainView, setMainView] = useState<MainView>("schedule");
   const [highlightedCode, setHighlightedCode] = useState<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -789,7 +799,7 @@ function Index() {
     setMobileTab("panel");
   }, []);
 
-  // When viewing Degree Progress or Daydream Mode alone, `/` or `Cmd/Ctrl+K` switches back to schedule and focuses search.
+  // When viewing Degree Progress or Daydream Mode alone, `Cmd/Ctrl+K` switches back to schedule and focuses search.
   useEffect(() => {
     if (mainView !== "progress" && mainView !== "daydream") return;
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -992,6 +1002,8 @@ function Index() {
                 plans={store.plans}
                 activeId={store.activeId}
                 courses={courseByCode}
+                panelId={planPanelId}
+                tabIdPrefix={planTabPrefix}
                 onSelect={handleSelectPlan}
                 onCreate={handleCreatePlan}
                 onDuplicate={handleDuplicatePlan}
@@ -1013,8 +1025,7 @@ function Index() {
             >
               <button
                 type="button"
-                role="tab"
-                aria-selected={mobileTab === "panel"}
+                {...getMobileTabProps("panel")}
                 onClick={() => setMobileTab("panel")}
                 className={cn(
                   "flex min-h-9 cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
@@ -1028,8 +1039,7 @@ function Index() {
               </button>
               <button
                 type="button"
-                role="tab"
-                aria-selected={mobileTab === "calendar"}
+                {...getMobileTabProps("calendar")}
                 onClick={() => setMobileTab("calendar")}
                 className={cn(
                   "flex min-h-9 cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
@@ -1064,54 +1074,66 @@ function Index() {
           <LoadInsightsStrip insights={insights} />
         )}
 
-        {mainView === "schedule" && (
-          <div className="grid items-start gap-4 sm:gap-5 lg:grid-cols-[380px_minmax(0,1fr)]">
-            <div className={cn("min-w-0", mobileTab !== "panel" && "hidden lg:block")}>
-              {controlPanel}
-            </div>
-
-            <div className={cn("min-w-0", mobileTab !== "calendar" && "hidden lg:block")}>
-              {weekCalendar}
-            </div>
-          </div>
-        )}
-
-        {mainView === "progress" && (
+        {mainView === "progress" ? (
           <Suspense fallback={<DegreeProgressFallback />}>
             <DegreeProgressPanel plannedCourseCodes={plannedCourseCodes} />
           </Suspense>
-        )}
-
-        {mainView === "split" && (
+        ) : (
           <div
-            data-testid="split-view"
-            className="grid items-start gap-4 lg:grid-cols-[300px_minmax(0,1fr)] xl:grid-cols-[290px_minmax(0,1.25fr)_minmax(0,1fr)] 2xl:grid-cols-[340px_minmax(0,1.25fr)_minmax(0,1fr)]"
+            id={planPanelId}
+            role="tabpanel"
+            aria-labelledby={`${planTabPrefix}-tab-${activePlan.id}`}
           >
-            <div className="min-w-0">{controlPanel}</div>
-            <div className="min-w-0 xl:sticky xl:top-4">{weekCalendar}</div>
-            <div className="min-w-0 lg:col-start-2 xl:col-start-auto">
-              <Suspense fallback={<DegreeProgressFallback />}>
-                <DegreeProgressPanel plannedCourseCodes={plannedCourseCodes} />
-              </Suspense>
-            </div>
-          </div>
-        )}
+            {mainView === "schedule" && (
+              <div className="grid items-start gap-4 sm:gap-5 lg:grid-cols-[380px_minmax(0,1fr)]">
+                <div
+                  {...getMobilePanelProps("panel")}
+                  className={cn("min-w-0", mobileTab !== "panel" && "hidden lg:block")}
+                >
+                  {controlPanel}
+                </div>
 
-        {mainView === "daydream" && (
-          <Suspense fallback={<DaydreamFallback />}>
-            <CampusDaydreamPanel
-              blocks={blocks}
-              courseByCode={courseByCode}
-              credits={displayedCredits}
-              conflictCount={conflicts.length}
-              scheduleId={activePlan.id}
-              scheduleName={activePlan.name}
-              selectedTerm={selectedTerm}
-              termLabel={termLabel}
-              onLoadExample={handleLoadExample}
-              onReturnToSchedule={handleReturnToSchedule}
-            />
-          </Suspense>
+                <div
+                  {...getMobilePanelProps("calendar")}
+                  className={cn("min-w-0", mobileTab !== "calendar" && "hidden lg:block")}
+                >
+                  {weekCalendar}
+                </div>
+              </div>
+            )}
+
+            {mainView === "split" && (
+              <div
+                data-testid="split-view"
+                className="grid items-start gap-4 lg:grid-cols-[300px_minmax(0,1fr)] xl:grid-cols-[290px_minmax(0,1.25fr)_minmax(0,1fr)] 2xl:grid-cols-[340px_minmax(0,1.25fr)_minmax(0,1fr)]"
+              >
+                <div className="min-w-0">{controlPanel}</div>
+                <div className="min-w-0 xl:sticky xl:top-4">{weekCalendar}</div>
+                <div className="min-w-0 lg:col-start-2 xl:col-start-auto">
+                  <Suspense fallback={<DegreeProgressFallback />}>
+                    <DegreeProgressPanel plannedCourseCodes={plannedCourseCodes} />
+                  </Suspense>
+                </div>
+              </div>
+            )}
+
+            {mainView === "daydream" && (
+              <Suspense fallback={<DaydreamFallback />}>
+                <CampusDaydreamPanel
+                  blocks={blocks}
+                  courseByCode={courseByCode}
+                  credits={displayedCredits}
+                  conflictCount={conflicts.length}
+                  scheduleId={activePlan.id}
+                  scheduleName={activePlan.name}
+                  selectedTerm={selectedTerm}
+                  termLabel={termLabel}
+                  onLoadExample={handleLoadExample}
+                  onReturnToSchedule={handleReturnToSchedule}
+                />
+              </Suspense>
+            )}
+          </div>
         )}
       </main>
 

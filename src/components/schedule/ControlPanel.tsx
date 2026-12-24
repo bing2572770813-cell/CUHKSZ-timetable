@@ -24,6 +24,7 @@ import {
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { StatusMessage } from "@/components/ui/status-message";
 import { buildCourseIndex, buildCourseSearchIndex } from "@/lib/schedule/catalog";
 import { ALL_FILTER, formatTerm, isUsableMeeting, type LevelFilter } from "@/lib/schedule/filters";
 import { hasOpenModalDialog, isSearchShortcut } from "@/lib/schedule/keyboard";
@@ -343,7 +344,7 @@ export const ControlPanel = memo(function ControlPanel({
   const [selectedDays, setSelectedDays] = useState<number[]>([]);
   const [selectedTimeSlot, setSelectedTimeSlot] = useState<TimeSlotId>("ALL");
 
-  // 键盘快捷键：`/` 或 `Cmd/Ctrl+K` 立即聚焦搜索框；`Escape` 在未打开弹层时收起高级筛选抽屉。
+  // 键盘快捷键：`Cmd/Ctrl+K` 立即聚焦搜索框；`Escape` 在未打开弹层时收起高级筛选抽屉。
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (isSearchShortcut(event)) {
@@ -661,8 +662,8 @@ export const ControlPanel = memo(function ControlPanel({
             ref={effectiveSearchRef}
             type="search"
             aria-label="搜索课程"
-            aria-keyshortcuts="/ Control+K Meta+K"
-            title="按 / 或 ⌘K 快速搜索，Esc 清空或退出"
+            aria-keyshortcuts="Control+K Meta+K"
+            title="按 Ctrl+K 或 ⌘K 快速搜索，Esc 清空或退出"
             placeholder="按课号或中文课名搜索，如 STA2001"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -678,7 +679,7 @@ export const ControlPanel = memo(function ControlPanel({
             }}
             className={cn(
               "pl-8 [&::-webkit-search-cancel-button]:hidden",
-              query !== "" ? "pr-10" : "pr-3 sm:pr-10",
+              query !== "" ? "pr-10" : "pr-3 sm:pr-16",
             )}
           />
           {query !== "" ? (
@@ -704,7 +705,7 @@ export const ControlPanel = memo(function ControlPanel({
               className="pointer-events-none absolute right-2 top-1/2 hidden -translate-y-1/2 items-center gap-0.5 sm:inline-flex"
             >
               <kbd className="rounded border border-border bg-muted/80 px-1.5 py-0.5 font-mono text-[10px] font-medium leading-none text-muted-foreground shadow-[0_1px_0_var(--border)]">
-                /
+                Ctrl/⌘K
               </kbd>
             </span>
           )}
@@ -977,14 +978,16 @@ export const ControlPanel = memo(function ControlPanel({
                 {courses.length} 门课程
               </span>
               {hasAnyFilterActive && (
-                <button
+                <Button
                   type="button"
+                  variant="inline-action"
+                  size="inline"
                   onClick={resetAllFilters}
-                  className="inline-flex cursor-pointer items-center gap-1 font-medium text-primary hover:underline"
+                  className="text-[11px] [&_svg]:size-3"
                 >
-                  <RotateCcw className="size-3" />
+                  <RotateCcw className="size-3" aria-hidden="true" />
                   清空筛选
-                </button>
+                </Button>
               )}
             </div>
           </div>
@@ -1120,7 +1123,9 @@ export const ControlPanel = memo(function ControlPanel({
           </div>
         ) : catalogError ? (
           <div className="rounded-lg border border-dashed border-destructive/40 bg-card/60 p-4 text-sm text-muted-foreground">
-            <p>课程目录加载失败：{catalogError}</p>
+            <StatusMessage variant="alert">
+              <p>课程目录加载失败：{catalogError}</p>
+            </StatusMessage>
             {onRetryCatalog && (
               <Button variant="outline" size="sm" className="mt-2.5" onClick={onRetryCatalog}>
                 重试加载
