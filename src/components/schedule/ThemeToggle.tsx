@@ -61,7 +61,7 @@ export const ThemeToggle = memo(function ThemeToggle() {
       aria-pressed={isDark}
       title={isDark ? "切换到浅色模式" : "切换到深色模式"}
       data-testid="theme-toggle"
-      className="size-8 shrink-0"
+      className="size-9 shrink-0 md:size-8"
     >
       {isDark ? (
         <Sun className="size-3.5" aria-hidden="true" />

@@ -1,4 +1,4 @@
-import { dayLabel, DAYS } from "./time";
+import { dayLabel, DAYS, WEEKDAYS } from "./time";
 import type { Block } from "./types";
 
 /** Standard CUHK-Shenzhen passing interval between consecutive periods is 10 minutes. */
@@ -7,7 +7,16 @@ export const DEFAULT_MAX_GAP_MINUTES = 15;
 export const DEFAULT_WARNING_STREAK_COUNT = 3;
 export const DEFAULT_WARNING_STREAK_MINUTES = 180;
 
-const WEEKDAYS: readonly number[] = [1, 2, 3, 4, 5];
+/** Returns weekdays (Mon–Fri) that have zero valid scheduled class blocks. */
+export function computeFreeWeekdays(blocks: readonly Block[]): number[] {
+  const activeWeekdays = new Set<number>();
+  for (const block of blocks) {
+    if (block.day >= 1 && block.day <= 5 && block.end > block.start) {
+      activeWeekdays.add(block.day);
+    }
+  }
+  return WEEKDAYS.filter((day) => !activeWeekdays.has(day));
+}
 
 export interface DayLoad {
   day: number;
@@ -223,8 +232,7 @@ export function computeScheduleInsights(
       streak.count >= warningStreakCount || streak.durationMinutes >= warningStreakMinutes,
   );
 
-  const activeSet = new Set(activeDays);
-  const freeDays = WEEKDAYS.filter((day) => !activeSet.has(day));
+  const freeDays = computeFreeWeekdays(blocks);
 
   return {
     totalMinutes,

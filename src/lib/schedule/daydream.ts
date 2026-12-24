@@ -1,7 +1,8 @@
 import { sanitizeSearchParam } from "@/lib/security";
 
+import { computeFreeWeekdays } from "./analytics";
 import { decodeSharePlan, extractShareTokenFromUrl } from "./shareLink";
-import { DAYS, DAY_END, DAY_START, dayLabel, formatRange } from "./time";
+import { DAYS, DAY_END, DAY_START, dayLabel, formatRange, WEEKDAYS } from "./time";
 import type { Block, Course, PlanState, SectionType, TimeInterval } from "./types";
 import { decodeState, type PlanSearch } from "./url-state";
 
@@ -279,7 +280,7 @@ export function analyzeSemesterPersona(
         weeklyHours: 0,
         earlyMorningCount: 0,
         eveningCount: 0,
-        freeDays: [...DAYS],
+        freeDays: [...WEEKDAYS],
         busiestDay: null,
         earliestStart: null,
         latestEnd: null,
@@ -296,12 +297,11 @@ export function analyzeSemesterPersona(
   let latestEnd: number | null = null;
   let busiestDay: number | null = null;
   let maxDayMinutes = -1;
-  const freeDays: number[] = [];
+  const freeDays = computeFreeWeekdays(blocks);
 
   for (const day of DAYS) {
     const dayBlocks = byDay.get(day) ?? [];
     if (dayBlocks.length === 0) {
-      freeDays.push(day);
       continue;
     }
     const merged = mergeIntervals(dayBlocks);
@@ -524,7 +524,6 @@ export function buildRpgWeek(
   let earlyCount = 0;
   let eveningCount = 0;
   let marathonDays = 0;
-  let freeDayCount = 0;
 
   for (const day of DAYS) {
     const dayBlocks = byDay.get(day) ?? [];
@@ -533,7 +532,6 @@ export function buildRpgWeek(
     const modifiers: string[] = [];
 
     if (dayBlocks.length === 0) {
-      freeDayCount += 1;
       daily.push({
         day,
         label: dayLabel(day),
@@ -648,11 +646,9 @@ export function buildRpgWeek(
       });
     }
 
-    if (freeDayCount > 0) {
-      const freeNames = daily
-        .filter((d) => d.classCount === 0)
-        .map((d) => d.label)
-        .join("、");
+    const freeWeekdays = computeFreeWeekdays(blocks);
+    if (freeWeekdays.length > 0) {
+      const freeNames = freeWeekdays.map(dayLabel).join("、");
       modifiers.push({
         id: "free-days",
         name: "神仙空日结界",
