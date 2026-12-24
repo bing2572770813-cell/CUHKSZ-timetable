@@ -377,8 +377,8 @@ describe("calendar blocks are reachable without a mouse", () => {
     // Zero popovers mounted before any block is activated
     expect(screen.queryAllByTestId("cal-block-popover")).toHaveLength(0);
 
-    const firstEl = screen.getByRole("group", { name: /CSC3050 LEC 01/ });
-    const secondEl = screen.getByRole("group", { name: /MAT2041 LEC 02/ });
+    const firstEl = screen.getByRole("button", { name: /CSC3050 LEC 01/ });
+    const secondEl = screen.getByRole("button", { name: /MAT2041 LEC 02/ });
 
     // Mock anchor near right viewport edge to exercise viewport clamping
     vi.spyOn(secondEl, "getBoundingClientRect").mockReturnValue(
@@ -406,8 +406,8 @@ describe("calendar blocks are reachable without a mouse", () => {
     expect(screen.queryAllByTestId("cal-block-popover")).toHaveLength(0);
     expect(document.activeElement).toBe(secondEl);
 
-    // Reopen via keyboard Space and dismiss via outside pointerdown
-    fireEvent.keyDown(firstEl, { key: " " });
+    // Reopen native button trigger and dismiss via outside pointerdown
+    fireEvent.click(firstEl);
     expect(screen.getAllByTestId("cal-block-popover")).toHaveLength(1);
     fireEvent.pointerDown(document.body);
     expect(screen.queryAllByTestId("cal-block-popover")).toHaveLength(0);
