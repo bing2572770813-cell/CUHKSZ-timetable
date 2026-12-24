@@ -1,7 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { CalendarDays, Columns2, GraduationCap, ListChecks, Loader2, Sparkles } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { toast } from "sonner";
+
+import { toast } from "@/components/ui/sonner";
 
 import { ConflictBanner } from "@/components/schedule/ConflictBanner";
 import { ControlPanel } from "@/components/schedule/ControlPanel";
@@ -15,6 +16,7 @@ import { WeekCalendar } from "@/components/schedule/WeekCalendar";
 import { Button } from "@/components/ui/button";
 import { computeScheduleInsights } from "@/lib/schedule/analytics";
 import {
+  COURSE_CATALOG_URL,
   EXAMPLE_CODES,
   getLoadedCourseCatalog,
   loadCourseCatalog,
@@ -30,6 +32,7 @@ import {
 import { isSearchShortcut } from "@/lib/schedule/keyboard";
 import {
   clearPlan,
+  createDebouncedPlansPersister,
   createDefaultPlansStore,
   createPlan,
   deletePlan,
@@ -41,9 +44,9 @@ import {
   parsePlansStore,
   PLAN_STORAGE_KEY,
   renamePlan,
-  savePlansStore,
   switchPlan,
   updateActivePlanState,
+  type DebouncedPlansPersister,
   type PlansStore,
 } from "@/lib/schedule/plans";
 import {
@@ -187,9 +190,23 @@ export const Route = createFileRoute("/")({
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
     ],
+    links: [
+      {
+        rel: "preload",
+        href: COURSE_CATALOG_URL,
+        as: "fetch",
+        crossOrigin: "anonymous",
+      },
+    ],
   }),
   component: Index,
 });
+
+// Start fetching and decoding the preloaded compact catalog as soon as the `/` route
+// initializes on the client so it runs in parallel with React hydration instead of after.
+if (typeof window !== "undefined" && !import.meta.env["VITEST"]) {
+  void loadCourseCatalog().catch(() => {});
+}
 
 function sameSearch(a: IndexSearch, b: IndexSearch): boolean {
   return (
@@ -209,16 +226,16 @@ function Index() {
   const navigate = Route.useNavigate();
   const initialSearchRef = useRef(search);
 
-  const [catalog, setCatalog] = useState<CourseCatalog | null>(() => getLoadedCourseCatalog());
+  // Always start with null catalog on initial render to match SSR HTML (even when the
+  // preloaded catalog has already resolved before hydrateRoot), then adopt the cached or
+  // in-flight catalog immediately in the mount effect.
+  const [catalog, setCatalog] = useState<CourseCatalog | null>(null);
   const [catalogError, setCatalogError] = useState<string | null>(null);
   const [catalogAttempt, setCatalogAttempt] = useState(0);
-  // Initial SSR/first-render state comes from URL query once catalog is ready; client mount
-  // restores saved localStorage plans (migrating legacy single-schedule data into Plan A)
+  // Initial SSR/first-render state is empty to match SSR HTML; client mount restores
+  // saved localStorage plans (migrating legacy single-schedule data into Plan A)
   // and surfaces any incoming shared permalink in a non-destructive preview banner.
-  const [store, setStore] = useState<PlansStore>(() => {
-    const preloaded = getLoadedCourseCatalog();
-    return createDefaultPlansStore(preloaded ? decodeState(search, preloaded.byCode) : EMPTY_STATE);
-  });
+  const [store, setStore] = useState<PlansStore>(() => createDefaultPlansStore(EMPTY_STATE));
   const [pendingSharedPlan, setPendingSharedPlan] = useState<SharedPlanPayload | null>(null);
   const [ready, setReady] = useState(false);
   const [hydrated, setHydrated] = useState(false);
@@ -229,7 +246,10 @@ function Index() {
   const [highlightedCode, setHighlightedCode] = useState<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const lastSyncedRef = useRef<IndexSearch>(search);
-  const lastPersistedJsonRef = useRef<string | null>(null);
+  const persisterRef = useRef<DebouncedPlansPersister | null>(null);
+  if (persisterRef.current === null) {
+    persisterRef.current = createDebouncedPlansPersister();
+  }
   const hydratedOnceRef = useRef(false);
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
 
@@ -248,6 +268,11 @@ function Index() {
 
   useEffect(() => {
     if (catalog) return;
+    const preloaded = getLoadedCourseCatalog();
+    if (preloaded) {
+      setCatalog(preloaded);
+      return;
+    }
     let cancelled = false;
     setCatalogError(null);
     void loadCourseCatalog()
@@ -269,9 +294,9 @@ function Index() {
     if (!catalog || hydratedOnceRef.current) return;
     hydratedOnceRef.current = true;
     try {
-      lastPersistedJsonRef.current = window.localStorage.getItem(PLAN_STORAGE_KEY);
+      persisterRef.current?.setLastPersistedJson(window.localStorage.getItem(PLAN_STORAGE_KEY));
     } catch {
-      lastPersistedJsonRef.current = null;
+      persisterRef.current?.setLastPersistedJson(null);
     }
     const saved = loadPlansStore(catalog.byCode);
     const initialSearch = initialSearchRef.current;
@@ -338,14 +363,33 @@ function Index() {
     return () => window.removeEventListener("hashchange", handleHashChange);
   }, [hydrated, catalog]);
 
-  // Persist plan changes to localStorage automatically after client hydration.
+  // Persist plan changes to localStorage with a 150 ms debounce after client hydration,
+  // serializing once per write and flushing synchronously before tab exit.
   useEffect(() => {
     if (!hydrated) return;
-    const serialized = JSON.stringify(store);
-    if (serialized === lastPersistedJsonRef.current) return;
-    lastPersistedJsonRef.current = serialized;
-    savePlansStore(store);
+    persisterRef.current?.schedule(store);
   }, [store, hydrated]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    const handleFlush = () => {
+      persisterRef.current?.flush();
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        persisterRef.current?.flush();
+      }
+    };
+    window.addEventListener("pagehide", handleFlush);
+    window.addEventListener("beforeunload", handleFlush);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      window.removeEventListener("pagehide", handleFlush);
+      window.removeEventListener("beforeunload", handleFlush);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      persisterRef.current?.flush();
+    };
+  }, [hydrated]);
 
   // Sync plan changes made in other browser tabs via the storage event.
   useEffect(() => {
@@ -354,7 +398,8 @@ function Index() {
       if (event.key !== PLAN_STORAGE_KEY || !event.newValue) return;
       const incoming = parsePlansStore(event.newValue, catalog.byCode);
       if (incoming) {
-        lastPersistedJsonRef.current = JSON.stringify(incoming);
+        persisterRef.current?.cancel();
+        persisterRef.current?.setLastPersistedJson(JSON.stringify(incoming));
         setStore(incoming);
       }
     };

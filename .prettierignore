@@ -7,4 +7,5 @@ package-lock.json
 bun.lock
 routeTree.gen.ts
 src/lib/schedule/courses.ts
+src/lib/schedule/courses.compact.json
 src/lib/degreeRequirements.generated.ts
