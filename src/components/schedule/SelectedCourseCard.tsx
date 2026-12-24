@@ -18,6 +18,7 @@ import {
 import { cn } from "@/lib/utils";
 
 import { ColorPicker } from "./ColorPicker";
+import { useCourseHighlightStore, useIsCourseHighlighted } from "./highlightStore";
 import { SectionEditor } from "./SectionEditor";
 
 export interface SelectedCourseCardProps {
@@ -73,6 +74,8 @@ export const SelectedCourseCard = memo(function SelectedCourseCard({
 }: SelectedCourseCardProps) {
   const [editing, setEditing] = useState(false);
   const [showColors, setShowColors] = useState(false);
+  const highlightStore = useCourseHighlightStore();
+  const highlighted = useIsCourseHighlighted(course.code, highlightStore, isHighlighted);
 
   const picked = SECTION_TYPES.flatMap((type) => {
     const rawOfType = indexEntry
@@ -116,19 +119,29 @@ export const SelectedCourseCard = memo(function SelectedCourseCard({
   return (
     <li
       data-testid={`selected-${course.code}`}
-      data-highlighted={isHighlighted}
-      onMouseEnter={() => onHighlight?.(true)}
-      onMouseLeave={() => onHighlight?.(false)}
-      onFocus={() => onHighlight?.(true)}
+      data-highlighted={highlighted}
+      onMouseEnter={() => {
+        highlightStore?.setHovered(course.code);
+        onHighlight?.(true);
+      }}
+      onMouseLeave={() => {
+        highlightStore?.clearHovered(course.code);
+        onHighlight?.(false);
+      }}
+      onFocus={() => {
+        highlightStore?.setFocused(course.code);
+        onHighlight?.(true);
+      }}
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          highlightStore?.clearFocused(course.code);
           onHighlight?.(false);
         }
       }}
       className={cn(
         "rounded-lg border bg-card p-2.5 shadow-xs transition-[box-shadow,border-color] duration-150 sm:p-3",
         hasConflict ? "border-conflict" : hasExclusion ? "border-caution" : "border-border",
-        isHighlighted && "ring-2 ring-ring/50 shadow-sm",
+        highlighted && "ring-2 ring-ring/50 shadow-sm",
       )}
     >
       <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-2">

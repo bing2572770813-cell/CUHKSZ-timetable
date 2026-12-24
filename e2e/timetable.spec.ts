@@ -339,4 +339,84 @@ test.describe("CUHKSZ Timetable E2E & WCAG 2.2 Accessibility", () => {
 
     expect(errors.pageErrors, "Expected 0 uncaught page errors").toEqual([]);
   });
+
+  test("enables horizontal scrolling with sticky time rail on mobile and fits 6 columns on desktop", async ({
+    page,
+  }, testInfo) => {
+    const errors = trackPageErrors(page);
+    const isMobile = testInfo.project.name === "mobile";
+
+    await gotoAndWaitForCatalog(page);
+    await page.getByRole("button", { name: "载入示例课表" }).click();
+    await expect(page.getByRole("banner")).toContainText("已选 4 门");
+
+    if (isMobile) {
+      await page.getByRole("tab", { name: /周课表/ }).click();
+      await expect(page.getByTestId("cal-block").first()).toBeVisible();
+      await assertNoHorizontalOverflow(page, "mobile calendar horizontal scroll");
+
+      const scrollRegion = page.getByRole("region", { name: "周历课程表横向滚动区域" });
+      const metrics = await scrollRegion.evaluate((el) => ({
+        scrollWidth: el.scrollWidth,
+        clientWidth: el.clientWidth,
+      }));
+      expect(metrics.scrollWidth).toBeGreaterThan(metrics.clientWidth);
+
+      // Every single-track block must measure at least 110px wide on 390px screens.
+      const singleWidths = await page
+        .getByTestId("cal-block")
+        .evaluateAll((els) => els.map((el) => el.getBoundingClientRect().width));
+      expect(singleWidths.length).toBeGreaterThan(0);
+      for (const width of singleWidths) {
+        expect(width).toBeGreaterThanOrEqual(110);
+      }
+
+      // Scroll hint is visible initially, sticky time rail stays fixed during scroll, and hint hides at right edge.
+      await expect(page.getByTestId("calendar-scroll-hint")).toBeVisible();
+      const railBefore = await page.getByTestId("calendar-time-rail").boundingBox();
+      await scrollRegion.evaluate((el) => {
+        el.scrollLeft = el.scrollWidth;
+      });
+      await expect(page.getByTestId("calendar-scroll-hint")).toBeHidden();
+      const railAfter = await page.getByTestId("calendar-time-rail").boundingBox();
+      expect(railBefore).not.toBeNull();
+      expect(railAfter).not.toBeNull();
+      expect(Math.abs((railAfter?.x ?? 0) - (railBefore?.x ?? 0))).toBeLessThanOrEqual(1);
+
+      // Add conflicting course STA2001H and verify conflict blocks are >= 54px wide with readable popover.
+      await page.getByRole("tab", { name: /选课与已选/ }).click();
+      await searchAndAddCourse(page, "STA2001H");
+      await page.getByRole("tab", { name: /周课表/ }).click();
+      await scrollRegion.evaluate((el) => {
+        el.scrollLeft = 0;
+      });
+
+      const conflictBlocks = page.locator('[data-testid="cal-block"][data-conflict="true"]');
+      await expect(conflictBlocks.first()).toBeVisible();
+      const conflictWidths = await conflictBlocks.evaluateAll((els) =>
+        els.map((el) => el.getBoundingClientRect().width),
+      );
+      expect(conflictWidths.length).toBeGreaterThanOrEqual(2);
+      for (const width of conflictWidths) {
+        expect(width).toBeGreaterThanOrEqual(54);
+      }
+
+      await conflictBlocks.first().click();
+      const popover = page.getByTestId("cal-block-popover");
+      await expect(popover).toBeVisible();
+      const box = await popover.boundingBox();
+      expect(box).not.toBeNull();
+      expect(box!.x).toBeGreaterThanOrEqual(0);
+      expect(box!.x + box!.width).toBeLessThanOrEqual(390);
+    } else {
+      const scrollRegion = page.getByRole("region", { name: "周历课程表横向滚动区域" });
+      const metrics = await scrollRegion.evaluate((el) => ({
+        scrollWidth: el.scrollWidth,
+        clientWidth: el.clientWidth,
+      }));
+      expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth);
+    }
+
+    errors.assertNoErrors();
+  });
 });

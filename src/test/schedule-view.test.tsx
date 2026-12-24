@@ -1,7 +1,12 @@
 import { fireEvent, render, screen } from "@testing-library/react";
+import { Profiler } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { ControlPanel } from "@/components/schedule/ControlPanel";
+import {
+  CourseHighlightContext,
+  createCourseHighlightStore,
+} from "@/components/schedule/highlightStore";
 import { SelectedCourseCard } from "@/components/schedule/SelectedCourseCard";
 import { WeekCalendar } from "@/components/schedule/WeekCalendar";
 import type { Slot } from "@/lib/schedule/conflicts";
@@ -338,6 +343,195 @@ describe("calendar blocks are reachable without a mouse", () => {
     const rendered = screen.getByTestId("cal-block");
     expect(rendered.getAttribute("data-dimmed")).toBe("false");
     expect(rendered.getAttribute("data-highlighted")).toBe("false");
+  });
+
+  it("mounts zero popover portals when closed, switches between blocks, restores focus on Escape, dismisses on outside click, and clamps to viewport", () => {
+    const secondBlock: Block = {
+      ...block,
+      key: "MAT2041:FALL_L01:0",
+      code: "MAT2041",
+      label: "LEC 02",
+      day: 5,
+      start: 600,
+      end: 680,
+      location: "Teaching A 102",
+      instructor: "Lin ZHANG",
+    };
+    const multiSlots = new Map<string, Slot>([
+      [block.key, { col: 0, cols: 1 }],
+      [secondBlock.key, { col: 0, cols: 1 }],
+    ]);
+
+    render(
+      <WeekCalendar
+        blocks={[block, secondBlock]}
+        slots={multiSlots}
+        conflictKeys={new Set()}
+        hasSelections
+      />,
+    );
+
+    // Zero popovers mounted before any block is activated
+    expect(screen.queryAllByTestId("cal-block-popover")).toHaveLength(0);
+
+    const firstEl = screen.getByRole("group", { name: /CSC3050 LEC 01/ });
+    const secondEl = screen.getByRole("group", { name: /MAT2041 LEC 02/ });
+
+    // Mock anchor near right viewport edge to exercise viewport clamping
+    vi.spyOn(secondEl, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(window.innerWidth - 40, window.innerHeight - 30, 120, 60),
+    );
+
+    // Click first block -> mounts exactly one dialog popover
+    fireEvent.click(firstEl);
+    expect(screen.getAllByTestId("cal-block-popover")).toHaveLength(1);
+    expect(screen.getByTestId("cal-block-popover").getAttribute("role")).toBe("dialog");
+    expect(screen.getByTestId("cal-block-popover").textContent).toContain("CSC3050");
+
+    // Click second block -> switches single popover to second block and clamps inside viewport
+    fireEvent.click(secondEl);
+    const secondPopover = screen.getAllByTestId("cal-block-popover");
+    expect(secondPopover).toHaveLength(1);
+    expect(secondPopover[0]!.textContent).toContain("MAT2041");
+    const clampedLeft = Number.parseFloat(secondPopover[0]!.style.left);
+    const clampedTop = Number.parseFloat(secondPopover[0]!.style.top);
+    expect(clampedLeft).toBeGreaterThanOrEqual(12);
+    expect(clampedTop).toBeGreaterThanOrEqual(12);
+
+    // Escape closes popover and restores focus to triggering block
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryAllByTestId("cal-block-popover")).toHaveLength(0);
+    expect(document.activeElement).toBe(secondEl);
+
+    // Reopen via keyboard Space and dismiss via outside pointerdown
+    fireEvent.keyDown(firstEl, { key: " " });
+    expect(screen.getAllByTestId("cal-block-popover")).toHaveLength(1);
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryAllByTestId("cal-block-popover")).toHaveLength(0);
+  });
+
+  it("isolates course hover and focus highlight state so parent and unaffected cards do not re-render", () => {
+    const sampleCourses = COURSES.slice(0, 3);
+    const [c1, c2, c3] = sampleCourses;
+    if (!c1 || !c2 || !c3) throw new Error("Expected at least 3 catalog courses");
+    const course1: Course = c1;
+    const course2: Course = c2;
+    const course3: Course = c3;
+
+    const planState: PlanState = {
+      selections: [
+        { code: c1.code, picks: {}, bg: "#2f6f5e", fg: "#ffffff" },
+        { code: c2.code, picks: {}, bg: "#3b5998", fg: "#ffffff" },
+        { code: c3.code, picks: {}, bg: "#8a4f7d", fg: "#ffffff" },
+      ],
+      overrides: {},
+    };
+    const sampleBlocks: Block[] = [
+      { ...block, key: `${c1.code}:L01:0`, code: c1.code, day: 1 },
+      { ...block, key: `${c2.code}:L01:0`, code: c2.code, day: 2 },
+      { ...block, key: `${c3.code}:L01:0`, code: c3.code, day: 3 },
+    ];
+    const sampleSlots = new Map<string, Slot>(
+      sampleBlocks.map((b) => [b.key, { col: 0, cols: 1 }]),
+    );
+    const store = createCourseHighlightStore();
+    let hostRenders = 0;
+    const card1Renders = vi.fn();
+    const card2Renders = vi.fn();
+    const card3Renders = vi.fn();
+
+    function TestHost() {
+      hostRenders += 1;
+      return (
+        <CourseHighlightContext.Provider value={store}>
+          <ul>
+            <Profiler id="card-1" onRender={card1Renders}>
+              <SelectedCourseCard
+                course={course1}
+                selection={planState.selections[0]!}
+                state={planState}
+                hasConflict={false}
+                hasExclusion={false}
+                onPick={handler}
+                onColors={handler}
+                onMeetings={handler}
+                onResetMeetings={handler}
+                onRemove={handler}
+              />
+            </Profiler>
+            <Profiler id="card-2" onRender={card2Renders}>
+              <SelectedCourseCard
+                course={course2}
+                selection={planState.selections[1]!}
+                state={planState}
+                hasConflict={false}
+                hasExclusion={false}
+                onPick={handler}
+                onColors={handler}
+                onMeetings={handler}
+                onResetMeetings={handler}
+                onRemove={handler}
+              />
+            </Profiler>
+            <Profiler id="card-3" onRender={card3Renders}>
+              <SelectedCourseCard
+                course={course3}
+                selection={planState.selections[2]!}
+                state={planState}
+                hasConflict={false}
+                hasExclusion={false}
+                onPick={handler}
+                onColors={handler}
+                onMeetings={handler}
+                onResetMeetings={handler}
+                onRemove={handler}
+              />
+            </Profiler>
+          </ul>
+          <WeekCalendar
+            blocks={sampleBlocks}
+            slots={sampleSlots}
+            conflictKeys={new Set()}
+            hasSelections
+          />
+        </CourseHighlightContext.Provider>
+      );
+    }
+
+    render(<TestHost />);
+
+    const initialHostRenders = hostRenders;
+    const initialCard1 = card1Renders.mock.calls.length;
+    const initialCard2 = card2Renders.mock.calls.length;
+    const initialCard3 = card3Renders.mock.calls.length;
+
+    const card1 = screen.getByTestId(`selected-${c1.code}`);
+    const card2 = screen.getByTestId(`selected-${c2.code}`);
+    const card3 = screen.getByTestId(`selected-${c3.code}`);
+    const block1 = screen.getAllByTestId("cal-block").find((el) => el.dataset["code"] === c1.code)!;
+    const block2 = screen.getAllByTestId("cal-block").find((el) => el.dataset["code"] === c2.code)!;
+
+    // Hovering card 1 highlights card 1 + block 1 and dims other blocks without re-rendering host or cards 2/3
+    fireEvent.mouseEnter(card1);
+    expect(card1.getAttribute("data-highlighted")).toBe("true");
+    expect(card2.getAttribute("data-highlighted")).toBe("false");
+    expect(card3.getAttribute("data-highlighted")).toBe("false");
+    expect(block1.getAttribute("data-highlighted")).toBe("true");
+    expect(block2.getAttribute("data-dimmed")).toBe("true");
+    expect(hostRenders).toBe(initialHostRenders);
+    expect(card1Renders).toHaveBeenCalledTimes(initialCard1 + 1);
+    expect(card2Renders).toHaveBeenCalledTimes(initialCard2);
+    expect(card3Renders).toHaveBeenCalledTimes(initialCard3);
+
+    // Moving hover to calendar block 2 updates cross-panel highlight while card 3 still has 0 re-renders
+    fireEvent.mouseLeave(card1);
+    fireEvent.mouseEnter(block2);
+    expect(card1.getAttribute("data-highlighted")).toBe("false");
+    expect(card2.getAttribute("data-highlighted")).toBe("true");
+    expect(block2.getAttribute("data-highlighted")).toBe("true");
+    expect(block1.getAttribute("data-dimmed")).toBe("true");
+    expect(hostRenders).toBe(initialHostRenders);
+    expect(card3Renders).toHaveBeenCalledTimes(initialCard3);
   });
 });
 

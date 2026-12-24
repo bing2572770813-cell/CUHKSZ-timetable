@@ -11,13 +11,14 @@ import {
   User,
   X,
 } from "lucide-react";
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { AnchoredPopover } from "@/components/ui/popover";
 import {
   indexConflictsByBlockKey,
   indexConflictsFromList,
+  type BlockConflictDetail,
   type Conflict,
   type Slot,
 } from "@/lib/schedule/conflicts";
@@ -44,14 +45,23 @@ import {
 import { cn } from "@/lib/utils";
 
 import { ColorPicker } from "./ColorPicker";
+import {
+  createCourseHighlightStore,
+  useBlockHighlightState,
+  useCourseHighlightStore,
+  type CourseHighlightStore,
+} from "./highlightStore";
 
 const COLUMNS =
-  "grid grid-cols-[2.1rem_repeat(6,minmax(0,1fr))] sm:grid-cols-[2.85rem_repeat(6,minmax(0,1fr))]";
+  "grid grid-cols-[2.5rem_repeat(6,minmax(0,1fr))] sm:grid-cols-[2.85rem_repeat(6,minmax(0,1fr))]";
 /** Grid lines and the auto-fitted window both snap to half hours. */
 const SNAP = 30;
 /** One pixel per minute is too cramped for a short day, so the grid keeps a minimum height. */
 const MIN_HEIGHT_PX = 460;
 const MAX_HEIGHT_PX = 780;
+
+const DEFAULT_SLOT: Slot = { col: 0, cols: 1 };
+const EMPTY_CONFLICTS: readonly BlockConflictDetail[] = [];
 
 export interface WeekCalendarProps {
   blocks: Block[];
@@ -72,10 +82,198 @@ export interface WeekCalendarProps {
   onColors?: (code: string, colors: Partial<Pick<Selection, "bg" | "fg">>) => void;
   onRemove?: (code: string) => void;
   onFocusCourse?: (code: string) => void;
-  /** 外部联动高亮的课程代码（例如在左侧已选列表悬停/聚焦时）。 */
+  /** 外部联动高亮的课程代码（用于独立渲染或测试回退）。 */
   highlightedCode?: string | null;
   onHighlightCourse?: (code: string | null) => void;
 }
+
+interface CalendarBlockProps {
+  block: Block;
+  rangeStart: number;
+  rangeEnd: number;
+  span: number;
+  slot: Slot;
+  conflict: boolean;
+  blockConflicts: readonly BlockConflictDetail[];
+  isOpen: boolean;
+  activeCourseCode: string | null;
+  highlightedCode: string | null;
+  presentCodes: ReadonlySet<string>;
+  highlightStore: CourseHighlightStore;
+  onHighlightCourse?: ((code: string | null) => void) | undefined;
+  onTogglePopover: (key: string, anchor: HTMLElement) => void;
+}
+
+const CalendarBlock = memo(function CalendarBlock({
+  block: b,
+  rangeStart,
+  rangeEnd,
+  span,
+  slot,
+  conflict,
+  blockConflicts,
+  isOpen,
+  activeCourseCode,
+  highlightedCode,
+  presentCodes,
+  highlightStore,
+  onHighlightCourse,
+  onTogglePopover,
+}: CalendarBlockProps) {
+  const highlightState = useBlockHighlightState(
+    b.code,
+    highlightStore,
+    activeCourseCode,
+    highlightedCode,
+    presentCodes,
+  );
+
+  const start = Math.max(b.start, rangeStart);
+  const end = Math.min(b.end, rangeEnd);
+  if (end <= start) return null;
+
+  const conflictSummary =
+    blockConflicts.length > 0
+      ? `时间冲突：${blockConflicts
+          .map(
+            (item) =>
+              `${dayLabel(item.day)} ${formatRange(item.start, item.end)} 与 ${item.other.code} ${item.other.label} 重叠`,
+          )
+          .join("；")}`
+      : conflict
+        ? "时间冲突"
+        : "";
+  const collidingCodes = Array.from(new Set(blockConflicts.map((item) => item.other.code)));
+  const minutes = end - start;
+  const range = formatRange(b.start, b.end);
+  const termText = b.term ? formatTerm(b.term) : "";
+  const details = [
+    `${b.code} ${b.label}`,
+    `${dayLabel(b.day)} ${range}`,
+    termText,
+    b.location,
+    b.instructor,
+    conflictSummary,
+  ].filter(Boolean);
+  const ariaNameParts = [
+    `${b.code} ${b.label}`,
+    `${dayLabel(b.day)} ${range}`,
+    termText,
+    b.location,
+    b.instructor,
+    conflict ? "时间冲突" : "",
+  ].filter(Boolean);
+
+  const isCourseHighlighted = highlightState === "highlighted";
+  const isSiblingHighlighted = !isOpen && isCourseHighlighted;
+  const isDimmed = highlightState === "dimmed";
+
+  return (
+    <div
+      data-testid="cal-block"
+      data-code={b.code}
+      data-conflict={conflict}
+      data-highlighted={isCourseHighlighted}
+      data-dimmed={isDimmed}
+      title={details.join("\n")}
+      role="group"
+      tabIndex={0}
+      aria-haspopup="dialog"
+      aria-expanded={isOpen}
+      aria-label={ariaNameParts.join("，")}
+      aria-description={conflictSummary || undefined}
+      onClick={(e) => onTogglePopover(b.key, e.currentTarget)}
+      onMouseEnter={() => {
+        highlightStore.setHovered(b.code);
+        onHighlightCourse?.(b.code);
+      }}
+      onMouseLeave={() => {
+        highlightStore.clearHovered(b.code);
+        onHighlightCourse?.(null);
+      }}
+      onFocus={() => {
+        highlightStore.setFocused(b.code);
+        onHighlightCourse?.(b.code);
+      }}
+      onBlur={() => {
+        highlightStore.clearFocused(b.code);
+        onHighlightCourse?.(null);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onTogglePopover(b.key, e.currentTarget);
+        } else if (e.key === "Escape" && !isOpen) {
+          e.preventDefault();
+          highlightStore.clearFocused(b.code);
+          onHighlightCourse?.(null);
+          e.currentTarget.blur();
+        }
+      }}
+      className={cn(
+        "absolute cursor-pointer p-px focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
+        isOpen ? "z-20" : isSiblingHighlighted && "z-10",
+      )}
+      style={{
+        top: `${((start - rangeStart) / span) * 100}%`,
+        height: `${(minutes / span) * 100}%`,
+        left: `${(slot.col / slot.cols) * 100}%`,
+        width: `${100 / slot.cols}%`,
+      }}
+    >
+      <div
+        className={cn(
+          "h-full overflow-hidden rounded-md px-1.5 py-1 text-[11px] leading-[1.25] shadow-sm transition-all duration-150 hover:shadow-md hover:brightness-[0.97]",
+          conflict
+            ? "border-[2px] border-conflict px-1 py-0.5 sm:border-[3px] sm:px-1"
+            : "border border-foreground/10",
+          isOpen && "ring-2 ring-ring ring-offset-1 ring-offset-card shadow-md",
+          isSiblingHighlighted &&
+            "scale-[1.01] ring-2 ring-ring/80 ring-offset-1 ring-offset-card shadow-md",
+          isDimmed && "opacity-85 saturate-50",
+        )}
+        style={{ backgroundColor: b.bg, color: b.fg }}
+      >
+        {conflict && (
+          <div className="mb-0.5 flex flex-nowrap items-center gap-1 overflow-hidden">
+            <span
+              data-testid="conflict-badge"
+              aria-hidden="true"
+              className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded bg-conflict px-1 py-0.5 text-[10px] font-semibold leading-none text-background ring-1 ring-background/85 shadow-xs"
+            >
+              <AlertTriangle className="size-2.5 shrink-0" aria-hidden="true" />
+              <span>冲突</span>
+            </span>
+            {collidingCodes.length > 0 && minutes >= 50 && (
+              <span
+                aria-hidden="true"
+                className="hidden min-w-0 truncate rounded bg-background/90 px-1 py-0.5 text-[9px] font-semibold leading-none text-conflict-foreground xl:inline-block"
+              >
+                撞 {collidingCodes.join("/")}
+              </span>
+            )}
+          </div>
+        )}
+        <div className="flex items-baseline gap-1 overflow-hidden">
+          <span
+            className={cn(
+              "font-semibold tabular-nums",
+              slot.cols > 1 ? "min-w-0 truncate sm:shrink-0 sm:overflow-visible" : "shrink-0",
+            )}
+          >
+            {b.code}
+          </span>
+          <span className={cn("truncate font-normal", slot.cols > 1 ? "hidden sm:inline" : "")}>
+            {b.label}
+          </span>
+        </div>
+        {minutes >= 40 && <p className="truncate tabular-nums">{range}</p>}
+        {minutes >= 60 && b.location && <p className="truncate">{b.location}</p>}
+        {minutes >= 80 && b.instructor && <p className="truncate">{b.instructor}</p>}
+      </div>
+    </div>
+  );
+});
 
 export const WeekCalendar = memo(function WeekCalendar({
   blocks,
@@ -95,11 +293,18 @@ export const WeekCalendar = memo(function WeekCalendar({
   onHighlightCourse,
 }: WeekCalendarProps) {
   const [fullDay, setFullDay] = useState(false);
-  const [activeBlockKey, setActiveBlockKey] = useState<string | null>(null);
-  const [hoveredCode, setHoveredCode] = useState<string | null>(null);
-  const [focusedCode, setFocusedCode] = useState<string | null>(null);
+  const [activePopover, setActivePopover] = useState<{
+    key: string;
+    anchorEl: HTMLElement;
+  } | null>(null);
   const [showColors, setShowColors] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+
+  const contextStore = useCourseHighlightStore();
+  const [fallbackStore] = useState(() => createCourseHighlightStore());
+  const highlightStore = contextStore ?? fallbackStore;
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
@@ -109,6 +314,32 @@ export const WeekCalendar = memo(function WeekCalendar({
     mq.addEventListener("change", sync);
     return () => mq.removeEventListener("change", sync);
   }, []);
+
+  useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el || typeof window === "undefined") return;
+
+    const syncScrollHint = () => {
+      const remaining = el.scrollWidth - el.clientWidth - el.scrollLeft;
+      setCanScrollRight(remaining > 4);
+    };
+
+    syncScrollHint();
+    el.addEventListener("scroll", syncScrollHint, { passive: true });
+    window.addEventListener("resize", syncScrollHint, { passive: true });
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      resizeObserver = new ResizeObserver(syncScrollHint);
+      resizeObserver.observe(el);
+    }
+
+    return () => {
+      el.removeEventListener("scroll", syncScrollHint);
+      window.removeEventListener("resize", syncScrollHint);
+      resizeObserver?.disconnect();
+    };
+  }, [blocks.length]);
 
   const courseMap = useMemo(() => {
     if (courseByCode) return courseByCode;
@@ -150,15 +381,12 @@ export const WeekCalendar = memo(function WeekCalendar({
     return { presentCodes: codes, blocksByDay: byDay, fitted: fittedRange, hidden: outOfRange };
   }, [blocks]);
 
-  const activeCourseCode = useMemo(
-    () => blocks.find((block) => block.key === activeBlockKey)?.code ?? null,
-    [blocks, activeBlockKey],
+  const activeBlock = useMemo(
+    () =>
+      activePopover ? (blocks.find((block) => block.key === activePopover.key) ?? null) : null,
+    [blocks, activePopover],
   );
-
-  const rawHighlightedCode =
-    activeCourseCode ?? hoveredCode ?? focusedCode ?? highlightedCode ?? null;
-  const effectiveHighlightedCode =
-    rawHighlightedCode !== null && presentCodes.has(rawHighlightedCode) ? rawHighlightedCode : null;
+  const activeCourseCode = activeBlock?.code ?? null;
 
   const conflictDetailsByKey = useMemo(
     () => (conflicts ? indexConflictsFromList(conflicts) : indexConflictsByBlockKey(blocks)),
@@ -188,6 +416,37 @@ export const WeekCalendar = memo(function WeekCalendar({
 
   const percent = (minutes: number) => `${((minutes - rangeStart) / span) * 100}%`;
 
+  const handleTogglePopover = useCallback((key: string, anchor: HTMLElement) => {
+    setShowColors(false);
+    setActivePopover((current) => (current?.key === key ? null : { key, anchorEl: anchor }));
+  }, []);
+
+  const handleClosePopover = useCallback((open: boolean) => {
+    if (!open) {
+      setActivePopover(null);
+      setShowColors(false);
+    }
+  }, []);
+
+  const activeConflict = activeBlock ? conflictKeys.has(activeBlock.key) : false;
+  const activeBlockConflicts = activeBlock
+    ? activeConflict
+      ? (conflictDetailsByKey.get(activeBlock.key) ?? EMPTY_CONFLICTS)
+      : EMPTY_CONFLICTS
+    : EMPTY_CONFLICTS;
+  const activeCourse = activeBlock ? courseMap.get(activeBlock.code) : undefined;
+  const activeSelection = activeBlock ? selectionMap.get(activeBlock.code) : undefined;
+  const activeRange = activeBlock ? formatRange(activeBlock.start, activeBlock.end) : "";
+  const activeTermText = activeBlock?.term ? formatTerm(activeBlock.term) : "";
+  const activePicked =
+    activeBlock && activeCourse && activeSelection
+      ? SECTION_TYPES.flatMap((type) => {
+          const ofType = activeCourse.sections.filter((s) => s.type === type);
+          const current = ofType.find((s) => s.id === activeSelection.picks[type]) ?? ofType[0];
+          return current ? [{ type, ofType, current }] : [];
+        })
+      : [];
+
   return (
     <section
       aria-labelledby="calendar-heading"
@@ -211,532 +470,412 @@ export const WeekCalendar = memo(function WeekCalendar({
             </span>
           )}
         </p>
-        {blocks.length > 0 && (
-          <button
-            type="button"
-            aria-pressed={fullDay}
-            onClick={() => setFullDay((open) => !open)}
-            className="inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-md px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:min-h-7"
-          >
-            {fullDay ? (
-              <>
-                <ChevronUp className="size-3.5" aria-hidden="true" />
-                收起到有课时间
-              </>
-            ) : (
-              <>
-                <ChevronDown className="size-3.5" aria-hidden="true" />
-                显示全天
-              </>
-            )}
-          </button>
+        <div className="flex items-center gap-2">
+          {canScrollRight && (
+            <span
+              data-testid="calendar-scroll-hint"
+              className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground sm:hidden"
+            >
+              左右滑动查看整周 →
+            </span>
+          )}
+          {blocks.length > 0 && (
+            <button
+              type="button"
+              aria-pressed={fullDay}
+              onClick={() => setFullDay((open) => !open)}
+              className="inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-md px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:min-h-7"
+            >
+              {fullDay ? (
+                <>
+                  <ChevronUp className="size-3.5" aria-hidden="true" />
+                  收起到有课时间
+                </>
+              ) : (
+                <>
+                  <ChevronDown className="size-3.5" aria-hidden="true" />
+                  显示全天
+                </>
+              )}
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="relative">
+        <div
+          ref={scrollContainerRef}
+          tabIndex={0}
+          role="region"
+          aria-label="周历课程表横向滚动区域"
+          className="snap-x snap-proximity scroll-pl-[2.5rem] overflow-x-auto rounded-b-xl focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:snap-none sm:scroll-pl-0"
+        >
+          <div className="min-w-[740px] pb-4 pl-0 pr-1 pt-2 sm:min-w-0 sm:px-2">
+            <div className={cn(COLUMNS, "border-b border-border pb-2")}>
+              <div
+                aria-hidden="true"
+                className="sticky left-0 z-30 border-r border-grid-line/70 bg-card sm:static sm:z-auto sm:border-r-0 sm:bg-transparent"
+              />
+              {DAYS.map((day) => (
+                <div
+                  key={day}
+                  className="text-center font-display text-xs font-semibold sm:text-sm"
+                >
+                  {dayLabel(day)}
+                </div>
+              ))}
+            </div>
+
+            <div className={cn(COLUMNS, "relative mt-3")} style={{ height }}>
+              <div
+                data-testid="calendar-time-rail"
+                className="sticky left-0 z-30 col-start-1 row-start-1 border-r border-grid-line/70 bg-card sm:relative sm:z-auto sm:border-r-0 sm:bg-transparent"
+              >
+                {hourMarks.map((mark) => (
+                  <span
+                    key={mark}
+                    className="absolute right-1.5 -translate-y-1/2 text-[10px] tabular-nums text-muted-foreground sm:text-[11px]"
+                    style={{ top: percent(mark) }}
+                  >
+                    {formatTime(mark)}
+                  </span>
+                ))}
+              </div>
+
+              <div className="pointer-events-none relative col-[2/8] row-start-1">
+                {hourMarks.map((mark) => (
+                  <div
+                    key={mark}
+                    className="absolute inset-x-0 border-t border-grid-line"
+                    style={{ top: percent(mark) }}
+                  />
+                ))}
+                {halfMarks.map((mark) => (
+                  <div
+                    key={mark}
+                    className="absolute inset-x-0 border-t border-dashed border-grid-line/60"
+                    style={{ top: percent(mark) }}
+                  />
+                ))}
+              </div>
+
+              {DAYS.map((day) => (
+                <div
+                  key={day}
+                  data-testid={`day-${day}`}
+                  className="relative row-start-1 snap-start border-l border-grid-line"
+                  style={{ gridColumnStart: day + 1 }}
+                >
+                  {(blocksByDay[day] ?? []).map((b) => {
+                    const conflict = conflictKeys.has(b.key);
+                    return (
+                      <CalendarBlock
+                        key={b.key}
+                        block={b}
+                        rangeStart={rangeStart}
+                        rangeEnd={rangeEnd}
+                        span={span}
+                        slot={slots.get(b.key) ?? DEFAULT_SLOT}
+                        conflict={conflict}
+                        blockConflicts={
+                          conflict
+                            ? (conflictDetailsByKey.get(b.key) ?? EMPTY_CONFLICTS)
+                            : EMPTY_CONFLICTS
+                        }
+                        isOpen={activeBlock?.key === b.key}
+                        activeCourseCode={activeCourseCode}
+                        highlightedCode={highlightedCode}
+                        presentCodes={presentCodes}
+                        highlightStore={highlightStore}
+                        onHighlightCourse={onHighlightCourse}
+                        onTogglePopover={handleTogglePopover}
+                      />
+                    );
+                  })}
+                </div>
+              ))}
+
+              {blocks.length === 0 && (
+                <p className="pointer-events-none col-[2/8] row-start-1 self-center text-center text-sm text-muted-foreground">
+                  {!hasSelections
+                    ? "从左侧加入课程，课表会显示在这里"
+                    : termLabel
+                      ? `已选课程没有${termLabel}班别，换一个学期或改选班别后显示`
+                      : "已选课程没有可显示的班别，先确认所选班别是否有上课时间"}
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {canScrollRight && (
+          <div
+            aria-hidden="true"
+            data-testid="calendar-scroll-fade"
+            className="pointer-events-none absolute inset-y-0 right-0 z-30 w-8 rounded-br-xl bg-gradient-to-l from-card via-card/75 to-transparent sm:hidden"
+          />
         )}
       </div>
 
-      <div
-        tabIndex={0}
-        role="region"
-        aria-label="周历课程表横向滚动区域"
-        className="overflow-x-auto rounded-b-xl focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-      >
-        <div className="min-w-0 px-1 pb-4 pt-2 sm:px-2">
-          <div className={cn(COLUMNS, "border-b border-border pb-2")}>
-            <div />
-            {DAYS.map((day) => (
-              <div key={day} className="text-center font-display text-xs font-semibold sm:text-sm">
-                {dayLabel(day)}
-              </div>
-            ))}
-          </div>
+      {activeBlock && activePopover && (
+        <AnchoredPopover
+          open
+          anchorEl={activePopover.anchorEl}
+          onOpenChange={handleClosePopover}
+          side={isMobile ? "bottom" : activeBlock.day >= 5 ? "left" : "right"}
+          align={isMobile ? "center" : "start"}
+          collisionPadding={12}
+          data-testid="cal-block-popover"
+          aria-label={`${activeBlock.code} ${activeBlock.label} 课程详情`}
+          className="w-80 max-w-[calc(100vw-1.5rem)] overflow-hidden p-0"
+        >
+          {/* 顶部课程配色指示条 */}
+          <div aria-hidden className="h-1.5 w-full" style={{ backgroundColor: activeBlock.bg }} />
 
-          <div className={cn(COLUMNS, "relative mt-3")} style={{ height }}>
-            <div className="relative col-start-1 row-start-1">
-              {hourMarks.map((mark) => (
+          <div className="space-y-3 p-3.5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex min-w-0 items-start gap-2">
                 <span
-                  key={mark}
-                  className="absolute right-1 -translate-y-1/2 text-[10px] tabular-nums text-muted-foreground sm:right-1.5 sm:text-[11px]"
-                  style={{ top: percent(mark) }}
+                  aria-hidden
+                  className="mt-0.5 grid size-6 shrink-0 place-items-center rounded text-[10px] font-semibold shadow-2xs"
+                  style={{ backgroundColor: activeBlock.bg, color: activeBlock.fg }}
                 >
-                  {formatTime(mark)}
+                  Aa
                 </span>
-              ))}
-            </div>
-
-            <div className="pointer-events-none relative col-[2/8] row-start-1">
-              {hourMarks.map((mark) => (
-                <div
-                  key={mark}
-                  className="absolute inset-x-0 border-t border-grid-line"
-                  style={{ top: percent(mark) }}
-                />
-              ))}
-              {halfMarks.map((mark) => (
-                <div
-                  key={mark}
-                  className="absolute inset-x-0 border-t border-dashed border-grid-line/60"
-                  style={{ top: percent(mark) }}
-                />
-              ))}
-            </div>
-
-            {DAYS.map((day) => (
-              <div
-                key={day}
-                data-testid={`day-${day}`}
-                className="relative row-start-1 border-l border-grid-line"
-                style={{ gridColumnStart: day + 1 }}
-              >
-                {(blocksByDay[day] ?? []).map((b) => {
-                  const start = Math.max(b.start, rangeStart);
-                  const end = Math.min(b.end, rangeEnd);
-                  if (end <= start) return null;
-                  const slot = slots.get(b.key) ?? { col: 0, cols: 1 };
-                  const conflict = conflictKeys.has(b.key);
-                  const blockConflicts = conflict ? (conflictDetailsByKey.get(b.key) ?? []) : [];
-                  const conflictSummary =
-                    blockConflicts.length > 0
-                      ? `时间冲突：${blockConflicts
-                          .map(
-                            (item) =>
-                              `${dayLabel(item.day)} ${formatRange(item.start, item.end)} 与 ${item.other.code} ${item.other.label} 重叠`,
-                          )
-                          .join("；")}`
-                      : conflict
-                        ? "时间冲突"
-                        : "";
-                  const collidingCodes = Array.from(
-                    new Set(blockConflicts.map((item) => item.other.code)),
-                  );
-                  const minutes = end - start;
-                  const range = formatRange(b.start, b.end);
-                  const termText = b.term ? formatTerm(b.term) : "";
-                  const details = [
-                    `${b.code} ${b.label}`,
-                    `${dayLabel(b.day)} ${range}`,
-                    termText,
-                    b.location,
-                    b.instructor,
-                    conflictSummary,
-                  ].filter(Boolean);
-                  const ariaNameParts = [
-                    `${b.code} ${b.label}`,
-                    `${dayLabel(b.day)} ${range}`,
-                    termText,
-                    b.location,
-                    b.instructor,
-                    conflict ? "时间冲突" : "",
-                  ].filter(Boolean);
-                  const isOpen = activeBlockKey === b.key;
-                  const isCourseHighlighted = effectiveHighlightedCode === b.code;
-                  const isSiblingHighlighted = !isOpen && isCourseHighlighted;
-                  const isDimmed =
-                    effectiveHighlightedCode !== null && effectiveHighlightedCode !== b.code;
-                  const course = isOpen ? courseMap.get(b.code) : undefined;
-                  const selection = isOpen ? selectionMap.get(b.code) : undefined;
-                  const picked =
-                    isOpen && course && selection
-                      ? SECTION_TYPES.flatMap((type) => {
-                          const ofType = course.sections.filter((s) => s.type === type);
-                          const current =
-                            ofType.find((s) => s.id === selection.picks[type]) ?? ofType[0];
-                          return current ? [{ type, ofType, current }] : [];
-                        })
-                      : [];
-
-                  return (
-                    <Popover
-                      key={b.key}
-                      open={isOpen}
-                      onOpenChange={(open) => {
-                        setActiveBlockKey(open ? b.key : null);
-                        if (!open) setShowColors(false);
-                      }}
-                    >
-                      <PopoverTrigger asChild>
-                        <div
-                          data-testid="cal-block"
-                          data-code={b.code}
-                          data-conflict={conflict}
-                          data-highlighted={isCourseHighlighted}
-                          data-dimmed={isDimmed}
-                          title={details.join("\n")}
-                          role="group"
-                          tabIndex={0}
-                          aria-haspopup="dialog"
-                          aria-expanded={isOpen}
-                          aria-label={ariaNameParts.join("，")}
-                          aria-description={conflictSummary || undefined}
-                          onMouseEnter={() => {
-                            setHoveredCode(b.code);
-                            onHighlightCourse?.(b.code);
-                          }}
-                          onMouseLeave={() => {
-                            setHoveredCode((curr) => (curr === b.code ? null : curr));
-                            onHighlightCourse?.(null);
-                          }}
-                          onFocus={() => {
-                            setFocusedCode(b.code);
-                            onHighlightCourse?.(b.code);
-                          }}
-                          onBlur={() => {
-                            setFocusedCode((curr) => (curr === b.code ? null : curr));
-                            onHighlightCourse?.(null);
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter" || e.key === " ") {
-                              e.preventDefault();
-                              setShowColors(false);
-                              setActiveBlockKey((current) => (current === b.key ? null : b.key));
-                            } else if (e.key === "Escape" && !isOpen) {
-                              e.preventDefault();
-                              setFocusedCode(null);
-                              onHighlightCourse?.(null);
-                              e.currentTarget.blur();
-                            }
-                          }}
-                          className={cn(
-                            "absolute cursor-pointer p-px focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
-                            isOpen ? "z-20" : isSiblingHighlighted && "z-10",
-                          )}
-                          style={{
-                            top: percent(start),
-                            height: `${(minutes / span) * 100}%`,
-                            left: `${(slot.col / slot.cols) * 100}%`,
-                            width: `${100 / slot.cols}%`,
-                          }}
-                        >
-                          <div
-                            className={cn(
-                              "h-full overflow-hidden rounded-md px-1 py-0.5 text-[10px] leading-[1.2] shadow-sm transition-all duration-150 hover:shadow-md hover:brightness-[0.97] sm:px-1.5 sm:py-1 sm:text-[11px] sm:leading-[1.25]",
-                              conflict
-                                ? "border-[2px] border-conflict px-0.5 py-0.5 sm:border-[3px] sm:px-1"
-                                : "border border-foreground/10",
-                              isOpen && "ring-2 ring-ring ring-offset-1 ring-offset-card shadow-md",
-                              isSiblingHighlighted &&
-                                "scale-[1.01] ring-2 ring-ring/80 ring-offset-1 ring-offset-card shadow-md",
-                              isDimmed && "opacity-85 saturate-50",
-                            )}
-                            style={{ backgroundColor: b.bg, color: b.fg }}
-                          >
-                            {conflict && (
-                              <div className="mb-0.5 flex flex-nowrap items-center gap-1 overflow-hidden">
-                                <span
-                                  data-testid="conflict-badge"
-                                  aria-hidden="true"
-                                  className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded bg-conflict px-1 py-0.5 text-[10px] font-semibold leading-none text-background ring-1 ring-background/85 shadow-xs"
-                                >
-                                  <AlertTriangle className="size-2.5 shrink-0" aria-hidden="true" />
-                                  <span className={cn(slot.cols > 1 && "sr-only sm:not-sr-only")}>
-                                    冲突
-                                  </span>
-                                </span>
-                                {collidingCodes.length > 0 && minutes >= 50 && (
-                                  <span
-                                    aria-hidden="true"
-                                    className="hidden min-w-0 truncate rounded bg-background/90 px-1 py-0.5 text-[9px] font-semibold leading-none text-conflict-foreground xl:inline-block"
-                                  >
-                                    撞 {collidingCodes.join("/")}
-                                  </span>
-                                )}
-                              </div>
-                            )}
-                            <div className="flex items-baseline gap-0.5 overflow-hidden sm:gap-1">
-                              <span className="min-w-0 truncate font-semibold tabular-nums sm:shrink-0 sm:overflow-visible">
-                                {b.code}
-                              </span>
-                              <span className="hidden truncate font-normal sm:inline">
-                                {b.label}
-                              </span>
-                            </div>
-                            {minutes >= 40 && <p className="truncate tabular-nums">{range}</p>}
-                            {minutes >= 60 && b.location && (
-                              <p className="truncate">{b.location}</p>
-                            )}
-                            {minutes >= 80 && b.instructor && (
-                              <p className="truncate">{b.instructor}</p>
-                            )}
-                          </div>
-                        </div>
-                      </PopoverTrigger>
-                      {isOpen && (
-                        <PopoverContent
-                          side={isMobile ? "bottom" : day >= 5 ? "left" : "right"}
-                          align={isMobile ? "center" : "start"}
-                          collisionPadding={12}
-                          data-testid="cal-block-popover"
-                          className="w-80 max-w-[calc(100vw-1.5rem)] overflow-hidden p-0"
-                        >
-                          {/* 顶部课程配色指示条 */}
-                          <div
-                            aria-hidden
-                            className="h-1.5 w-full"
-                            style={{ backgroundColor: b.bg }}
-                          />
-
-                          <div className="space-y-3 p-3.5">
-                            <div className="flex items-start justify-between gap-2">
-                              <div className="flex min-w-0 items-start gap-2">
-                                <span
-                                  aria-hidden
-                                  className="mt-0.5 grid size-6 shrink-0 place-items-center rounded text-[10px] font-semibold shadow-2xs"
-                                  style={{ backgroundColor: b.bg, color: b.fg }}
-                                >
-                                  Aa
-                                </span>
-                                <div className="min-w-0">
-                                  <div className="flex flex-wrap items-center gap-1.5">
-                                    <span className="font-semibold tabular-nums">{b.code}</span>
-                                    {course && (
-                                      <span className="text-xs text-muted-foreground">
-                                        {course.credits} 学分
-                                      </span>
-                                    )}
-                                    {course && (
-                                      <span className="rounded bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-secondary-foreground">
-                                        {course.school}
-                                      </span>
-                                    )}
-                                  </div>
-                                  {course && (
-                                    <p
-                                      className="truncate text-xs text-muted-foreground"
-                                      title={course.name}
-                                    >
-                                      {course.name}
-                                    </p>
-                                  )}
-                                </div>
-                              </div>
-                              <button
-                                type="button"
-                                aria-label="关闭课程详情"
-                                title="关闭 (Esc)"
-                                onClick={() => {
-                                  setActiveBlockKey(null);
-                                  setShowColors(false);
-                                }}
-                                className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring sm:size-6"
-                              >
-                                <X className="size-3.5" />
-                              </button>
-                            </div>
-
-                            {conflict && (
-                              <div className="flex items-start gap-2 rounded-lg border border-conflict/35 bg-conflict-soft px-2.5 py-2 text-xs text-conflict-foreground">
-                                <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-conflict" />
-                                <div className="min-w-0 flex-1">
-                                  <p className="font-semibold">时间冲突</p>
-                                  {blockConflicts.length > 0 && (
-                                    <ul className="mt-1 grid gap-0.5 text-[11px] tabular-nums">
-                                      {blockConflicts.map((item) => (
-                                        <li key={`${item.other.key}-${item.start}-${item.end}`}>
-                                          <span className="font-semibold">
-                                            {dayLabel(item.day)} {formatRange(item.start, item.end)}
-                                          </span>{" "}
-                                          · 与 {item.other.code} {item.other.label} 重叠
-                                        </li>
-                                      ))}
-                                    </ul>
-                                  )}
-                                </div>
-                              </div>
-                            )}
-
-                            <dl className="grid gap-1.5 rounded-lg bg-muted/50 px-3 py-2.5 text-xs">
-                              <div className="flex items-center gap-2">
-                                <dt className="flex shrink-0 items-center gap-1 text-muted-foreground">
-                                  <BookOpen className="size-3.5" />
-                                  <span className="sr-only">班别</span>
-                                </dt>
-                                <dd className="min-w-0 truncate font-medium">
-                                  {b.label}
-                                  {termText ? ` · ${termText}` : ""}
-                                </dd>
-                              </div>
-                              <div className="flex items-center gap-2">
-                                <dt className="flex shrink-0 items-center gap-1 text-muted-foreground">
-                                  <Clock className="size-3.5" />
-                                  <span className="sr-only">时间</span>
-                                </dt>
-                                <dd className="tabular-nums">
-                                  {dayLabel(b.day)} {range}
-                                </dd>
-                              </div>
-                              {b.location && (
-                                <div className="flex items-center gap-2">
-                                  <dt className="flex shrink-0 items-center gap-1 text-muted-foreground">
-                                    <MapPin className="size-3.5" />
-                                    <span className="sr-only">地点</span>
-                                  </dt>
-                                  <dd className="min-w-0 truncate" title={b.location}>
-                                    {b.location}
-                                  </dd>
-                                </div>
-                              )}
-                              {b.instructor && (
-                                <div className="flex items-center gap-2">
-                                  <dt className="flex shrink-0 items-center gap-1 text-muted-foreground">
-                                    <User className="size-3.5" />
-                                    <span className="sr-only">教师</span>
-                                  </dt>
-                                  <dd className="min-w-0 truncate" title={b.instructor}>
-                                    {b.instructor}
-                                  </dd>
-                                </div>
-                              )}
-                            </dl>
-
-                            {course && state && onPick && picked.length > 0 && (
-                              <div className="grid gap-1.5">
-                                {picked.map(({ type, ofType, current }) => (
-                                  <label
-                                    key={type}
-                                    className="grid grid-cols-[2.25rem_minmax(0,1fr)] items-center gap-2"
-                                  >
-                                    <span className="text-xs font-semibold text-muted-foreground">
-                                      {type}
-                                    </span>
-                                    <div className="relative min-w-0">
-                                      <select
-                                        aria-label={`${course.code} ${type} 班别（课表）`}
-                                        value={current.id}
-                                        onChange={(e) => onPick(course.code, type, e.target.value)}
-                                        className="h-8 w-full min-w-0 cursor-pointer appearance-none rounded-md border border-input bg-background pl-2 pr-7 text-xs transition-colors hover:border-ring/60 focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
-                                      >
-                                        {ofType.map((section) => (
-                                          <option key={section.id} value={section.id}>
-                                            {section.term === "FALL" ? "秋季" : "春季"} ·{" "}
-                                            {section.label} ·{" "}
-                                            {summarizeMeetings(
-                                              getMeetings(state, course, section.id),
-                                            )}{" "}
-                                            · {section.instructor}
-                                          </option>
-                                        ))}
-                                      </select>
-                                      <ChevronDown
-                                        aria-hidden
-                                        className="pointer-events-none absolute right-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
-                                      />
-                                    </div>
-                                  </label>
-                                ))}
-                              </div>
-                            )}
-
-                            {selection && onColors && (
-                              <div className="space-y-2">
-                                <div className="flex items-center justify-between gap-2">
-                                  <button
-                                    type="button"
-                                    aria-expanded={showColors}
-                                    onClick={() => setShowColors((open) => !open)}
-                                    className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-primary hover:underline"
-                                  >
-                                    <Palette className="size-3.5" />
-                                    {showColors ? "收起配色" : "切换配色"}
-                                  </button>
-                                  <div
-                                    className="flex items-center gap-1.5"
-                                    role="group"
-                                    aria-label={`${b.code} 快速配色`}
-                                  >
-                                    {PRESETS.slice(0, 6).map((preset) => {
-                                      const active =
-                                        preset.bg === selection.bg.toLowerCase() &&
-                                        preset.fg === selection.fg.toLowerCase();
-                                      return (
-                                        <button
-                                          key={preset.name}
-                                          type="button"
-                                          title={preset.name}
-                                          aria-label={`快速配色 ${preset.name}`}
-                                          aria-pressed={active}
-                                          onClick={() =>
-                                            onColors(b.code, { bg: preset.bg, fg: preset.fg })
-                                          }
-                                          className={cn(
-                                            "size-6 cursor-pointer rounded-full border transition-transform hover:scale-110",
-                                            active
-                                              ? "border-foreground ring-2 ring-ring"
-                                              : "border-foreground/20",
-                                          )}
-                                          style={{ backgroundColor: preset.bg }}
-                                        />
-                                      );
-                                    })}
-                                  </div>
-                                </div>
-                                {showColors && (
-                                  <ColorPicker
-                                    code={b.code}
-                                    bg={selection.bg}
-                                    fg={selection.fg}
-                                    onChange={(colors) => onColors(b.code, colors)}
-                                  />
-                                )}
-                              </div>
-                            )}
-
-                            {(onFocusCourse || onRemove) && (
-                              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2.5">
-                                {onFocusCourse ? (
-                                  <Button
-                                    type="button"
-                                    variant="outline"
-                                    size="sm"
-                                    onClick={() => {
-                                      setActiveBlockKey(null);
-                                      setShowColors(false);
-                                      onFocusCourse(b.code);
-                                    }}
-                                    className="min-h-8 gap-1 px-2.5 text-xs sm:h-7 sm:min-h-0 sm:px-2"
-                                  >
-                                    <Focus className="size-3.5" />
-                                    在列表定位
-                                  </Button>
-                                ) : (
-                                  <span />
-                                )}
-                                {onRemove && (
-                                  <Button
-                                    type="button"
-                                    variant="destructive"
-                                    size="sm"
-                                    onClick={() => {
-                                      setActiveBlockKey(null);
-                                      setShowColors(false);
-                                      onRemove(b.code);
-                                    }}
-                                    className="min-h-8 gap-1 px-2.5 text-xs sm:h-7 sm:min-h-0 sm:px-2"
-                                  >
-                                    <Trash2 className="size-3.5" />
-                                    移除课程
-                                  </Button>
-                                )}
-                              </div>
-                            )}
-                          </div>
-                        </PopoverContent>
-                      )}
-                    </Popover>
-                  );
-                })}
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-semibold tabular-nums">{activeBlock.code}</span>
+                    {activeCourse && (
+                      <span className="text-xs text-muted-foreground">
+                        {activeCourse.credits} 学分
+                      </span>
+                    )}
+                    {activeCourse && (
+                      <span className="rounded bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-secondary-foreground">
+                        {activeCourse.school}
+                      </span>
+                    )}
+                  </div>
+                  {activeCourse && (
+                    <p className="truncate text-xs text-muted-foreground" title={activeCourse.name}>
+                      {activeCourse.name}
+                    </p>
+                  )}
+                </div>
               </div>
-            ))}
+              <button
+                type="button"
+                aria-label="关闭课程详情"
+                title="关闭 (Esc)"
+                onClick={() => {
+                  const anchor = activePopover.anchorEl;
+                  setActivePopover(null);
+                  setShowColors(false);
+                  if (anchor.isConnected) {
+                    anchor.focus({ preventScroll: true });
+                  }
+                }}
+                className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring sm:size-6"
+              >
+                <X className="size-3.5" />
+              </button>
+            </div>
 
-            {blocks.length === 0 && (
-              <p className="pointer-events-none col-[2/8] row-start-1 self-center text-center text-sm text-muted-foreground">
-                {!hasSelections
-                  ? "从左侧加入课程，课表会显示在这里"
-                  : termLabel
-                    ? `已选课程没有${termLabel}班别，换一个学期或改选班别后显示`
-                    : "已选课程没有可显示的班别，先确认所选班别是否有上课时间"}
-              </p>
+            {activeConflict && (
+              <div className="flex items-start gap-2 rounded-lg border border-conflict/35 bg-conflict-soft px-2.5 py-2 text-xs text-conflict-foreground">
+                <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-conflict" />
+                <div className="min-w-0 flex-1">
+                  <p className="font-semibold">时间冲突</p>
+                  {activeBlockConflicts.length > 0 && (
+                    <ul className="mt-1 grid gap-0.5 text-[11px] tabular-nums">
+                      {activeBlockConflicts.map((item) => (
+                        <li key={`${item.other.key}-${item.start}-${item.end}`}>
+                          <span className="font-semibold">
+                            {dayLabel(item.day)} {formatRange(item.start, item.end)}
+                          </span>{" "}
+                          · 与 {item.other.code} {item.other.label} 重叠
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <dl className="grid gap-1.5 rounded-lg bg-muted/50 px-3 py-2.5 text-xs">
+              <div className="flex items-center gap-2">
+                <dt className="flex shrink-0 items-center gap-1 text-muted-foreground">
+                  <BookOpen className="size-3.5" />
+                  <span className="sr-only">班别</span>
+                </dt>
+                <dd className="min-w-0 truncate font-medium">
+                  {activeBlock.label}
+                  {activeTermText ? ` · ${activeTermText}` : ""}
+                </dd>
+              </div>
+              <div className="flex items-center gap-2">
+                <dt className="flex shrink-0 items-center gap-1 text-muted-foreground">
+                  <Clock className="size-3.5" />
+                  <span className="sr-only">时间</span>
+                </dt>
+                <dd className="tabular-nums">
+                  {dayLabel(activeBlock.day)} {activeRange}
+                </dd>
+              </div>
+              {activeBlock.location && (
+                <div className="flex items-center gap-2">
+                  <dt className="flex shrink-0 items-center gap-1 text-muted-foreground">
+                    <MapPin className="size-3.5" />
+                    <span className="sr-only">地点</span>
+                  </dt>
+                  <dd className="min-w-0 truncate" title={activeBlock.location}>
+                    {activeBlock.location}
+                  </dd>
+                </div>
+              )}
+              {activeBlock.instructor && (
+                <div className="flex items-center gap-2">
+                  <dt className="flex shrink-0 items-center gap-1 text-muted-foreground">
+                    <User className="size-3.5" />
+                    <span className="sr-only">教师</span>
+                  </dt>
+                  <dd className="min-w-0 truncate" title={activeBlock.instructor}>
+                    {activeBlock.instructor}
+                  </dd>
+                </div>
+              )}
+            </dl>
+
+            {activeCourse && state && onPick && activePicked.length > 0 && (
+              <div className="grid gap-1.5">
+                {activePicked.map(({ type, ofType, current }) => (
+                  <label
+                    key={type}
+                    className="grid grid-cols-[2.25rem_minmax(0,1fr)] items-center gap-2"
+                  >
+                    <span className="text-xs font-semibold text-muted-foreground">{type}</span>
+                    <div className="relative min-w-0">
+                      <select
+                        aria-label={`${activeCourse.code} ${type} 班别（课表）`}
+                        value={current.id}
+                        onChange={(e) => onPick(activeCourse.code, type, e.target.value)}
+                        className="h-8 w-full min-w-0 cursor-pointer appearance-none rounded-md border border-input bg-background pl-2 pr-7 text-xs transition-colors hover:border-ring/60 focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
+                      >
+                        {ofType.map((section) => (
+                          <option key={section.id} value={section.id}>
+                            {section.term === "FALL" ? "秋季" : "春季"} · {section.label} ·{" "}
+                            {summarizeMeetings(getMeetings(state, activeCourse, section.id))} ·{" "}
+                            {section.instructor}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown
+                        aria-hidden
+                        className="pointer-events-none absolute right-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
+                      />
+                    </div>
+                  </label>
+                ))}
+              </div>
+            )}
+
+            {activeSelection && onColors && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    aria-expanded={showColors}
+                    onClick={() => setShowColors((open) => !open)}
+                    className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-primary hover:underline"
+                  >
+                    <Palette className="size-3.5" />
+                    {showColors ? "收起配色" : "切换配色"}
+                  </button>
+                  <div
+                    className="flex items-center gap-1.5"
+                    role="group"
+                    aria-label={`${activeBlock.code} 快速配色`}
+                  >
+                    {PRESETS.slice(0, 6).map((preset) => {
+                      const active =
+                        preset.bg === activeSelection.bg.toLowerCase() &&
+                        preset.fg === activeSelection.fg.toLowerCase();
+                      return (
+                        <button
+                          key={preset.name}
+                          type="button"
+                          title={preset.name}
+                          aria-label={`快速配色 ${preset.name}`}
+                          aria-pressed={active}
+                          onClick={() =>
+                            onColors(activeBlock.code, { bg: preset.bg, fg: preset.fg })
+                          }
+                          className={cn(
+                            "size-6 cursor-pointer rounded-full border transition-transform hover:scale-110",
+                            active ? "border-foreground ring-2 ring-ring" : "border-foreground/20",
+                          )}
+                          style={{ backgroundColor: preset.bg }}
+                        />
+                      );
+                    })}
+                  </div>
+                </div>
+                {showColors && (
+                  <ColorPicker
+                    code={activeBlock.code}
+                    bg={activeSelection.bg}
+                    fg={activeSelection.fg}
+                    onChange={(colors) => onColors(activeBlock.code, colors)}
+                  />
+                )}
+              </div>
+            )}
+
+            {(onFocusCourse || onRemove) && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2.5">
+                {onFocusCourse ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setActivePopover(null);
+                      setShowColors(false);
+                      onFocusCourse(activeBlock.code);
+                    }}
+                    className="min-h-8 gap-1 px-2.5 text-xs sm:h-7 sm:min-h-0 sm:px-2"
+                  >
+                    <Focus className="size-3.5" />
+                    在列表定位
+                  </Button>
+                ) : (
+                  <span />
+                )}
+                {onRemove && (
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    size="sm"
+                    onClick={() => {
+                      const code = activeBlock.code;
+                      setActivePopover(null);
+                      setShowColors(false);
+                      highlightStore.clearHovered(code);
+                      highlightStore.clearFocused(code);
+                      onRemove(code);
+                    }}
+                    className="min-h-8 gap-1 px-2.5 text-xs sm:h-7 sm:min-h-0 sm:px-2"
+                  >
+                    <Trash2 className="size-3.5" />
+                    移除课程
+                  </Button>
+                )}
+              </div>
             )}
           </div>
-        </div>
-      </div>
+        </AnchoredPopover>
+      )}
+
       {hidden > 0 && (
         <p className="border-t border-border px-4 py-2 text-xs text-muted-foreground">
           有 {hidden} 个时间段在 8:30–21:30 之外，未在周历中显示。
