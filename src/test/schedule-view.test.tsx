@@ -199,7 +199,7 @@ describe("calendar blocks are reachable without a mouse", () => {
 
     // Toggle color picker and pick a preset
     fireEvent.click(screen.getByRole("button", { name: /切换配色/ }));
-    const presetButtons = screen.getAllByRole("button", { name: /CSC3050 配色/ });
+    const presetButtons = screen.getAllByRole("radio", { name: /CSC3050 配色/ });
     fireEvent.click(presetButtons[1]!);
     expect(onColors).toHaveBeenCalledTimes(1);
 
