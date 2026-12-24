@@ -339,4 +339,65 @@ test.describe("CUHKSZ Timetable E2E & WCAG 2.2 Accessibility", () => {
 
     expect(errors.pageErrors, "Expected 0 uncaught page errors").toEqual([]);
   });
+
+  test("enforces per-request CSP nonces without unsafe-inline or browser CSP violations", async ({
+    page,
+  }) => {
+    const errors = trackPageErrors(page);
+
+    await page.addInitScript(() => {
+      const globalWithViolations = window as typeof window & {
+        __cspViolations?: Array<{ effectiveDirective: string; blockedURI: string }>;
+      };
+      globalWithViolations.__cspViolations = [];
+      document.addEventListener("securitypolicyviolation", (event) => {
+        globalWithViolations.__cspViolations?.push({
+          effectiveDirective: event.effectiveDirective,
+          blockedURI: event.blockedURI,
+        });
+      });
+    });
+
+    const response1 = await page.goto("/");
+    expect(response1).not.toBeNull();
+    const csp1 = response1!.headers()["content-security-policy"] ?? "";
+    const cacheControl1 = response1!.headers()["cache-control"] ?? "";
+    const html1 = await response1!.text();
+
+    const scriptSrc1 =
+      csp1
+        .split(";")
+        .map((part) => part.trim())
+        .find((part) => part.startsWith("script-src ")) ?? "";
+    expect(scriptSrc1).not.toContain("unsafe-inline");
+    const nonce1 = scriptSrc1.match(/'nonce-([A-Za-z0-9+/_-]+={0,2})'/)?.[1];
+    expect(nonce1).toBeTruthy();
+    expect(cacheControl1).toBe("private, no-store");
+
+    const inlineScriptTags = [...html1.matchAll(/<script\b([^>]*)>/gi)]
+      .map((match) => match[1] ?? "")
+      .filter((attrs) => !/\bsrc\s*=/i.test(attrs));
+    expect(inlineScriptTags.length).toBeGreaterThan(0);
+    for (const attrs of inlineScriptTags) {
+      expect(attrs).toContain(`nonce="${nonce1}"`);
+    }
+
+    const response2 = await page.request.get("/");
+    const csp2 = response2.headers()["content-security-policy"] ?? "";
+    const nonce2 = csp2.match(/script-src[^;]*'nonce-([A-Za-z0-9+/_-]+={0,2})'/)?.[1];
+    expect(nonce2).toBeTruthy();
+    expect(nonce2).not.toBe(nonce1);
+
+    await expect(page.getByRole("heading", { level: 1, name: "选课试排器" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "载入示例课表" })).toBeEnabled();
+
+    const cspViolations = await page.evaluate(() => {
+      const globalWithViolations = window as typeof window & {
+        __cspViolations?: Array<{ effectiveDirective: string; blockedURI: string }>;
+      };
+      return globalWithViolations.__cspViolations ?? [];
+    });
+    expect(cspViolations, "Expected 0 browser CSP violations").toEqual([]);
+    errors.assertNoErrors();
+  });
 });
