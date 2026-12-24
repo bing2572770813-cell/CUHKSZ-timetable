@@ -4,10 +4,10 @@ This project uses **TanStack Start** with **Nitro** (`cloudflare-module` preset)
 
 ## Automated CI/CD Workflows
 
-| Workflow   | File                           | Triggers                                     | Jobs & Behavior                                                                                                                                    |
-| ---------- | ------------------------------ | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **CI**     | `.github/workflows/ci.yml`     | `push` to `main`, `pull_request`, manual     | Runs three parallel jobs (`quality`: Prettier + ESLint + TypeScript; `test`: Vitest; `build`: Vite/Nitro + output check) with PR run cancellation  |
-| **Deploy** | `.github/workflows/deploy.yml` | `push` to `main`, manual `workflow_dispatch` | Runs full `verify` gate (format, lint, typecheck, test, build + SHA-256 checksums), then deploys to Cloudflare Workers (`preview` or `production`) |
+| Workflow   | File                           | Triggers                                     | Jobs & Behavior                                                                                                                                                                                                      |
+| ---------- | ------------------------------ | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **CI**     | `.github/workflows/ci.yml`     | `push` to `main`, `pull_request`, manual     | Runs four parallel jobs (`quality`: Prettier + ESLint + TypeScript; `test`: Vitest; `build`: Vite/Nitro + output check; `e2e`: Playwright E2E & WCAG 2.2 accessibility) with PR run cancellation                     |
+| **Deploy** | `.github/workflows/deploy.yml` | `push` to `main`, manual `workflow_dispatch` | Runs full `verify` gate (format, lint, typecheck, test, build + SHA-256 checksums for all `.output` files), verifies checksums and file-count parity, then deploys to Cloudflare Workers (`preview` or `production`) |
 
 Both workflows share `.github/actions/setup-node-ci` (which reads Node.js version from `.nvmrc` and caches `npm` dependencies) and enforce least-privilege `contents: read` permissions.
 
@@ -39,7 +39,7 @@ In **GitHub Repository Settings → Environments**, you can optionally add **Req
 
 ### Automated Production Deploy (Push to `main`)
 
-Every push to `main` automatically runs the `verify` job (`format:check`, `lint`, `typecheck`, `test`, `build`), verifies build artifact SHA-256 checksums, and deploys `.output/server` to Cloudflare Workers via `wrangler deploy`. Concurrent production deploys are serialized (`cancel-in-progress: false`).
+Every push to `main` automatically runs the `verify` job (`format:check`, `lint`, `typecheck`, `test`, `build`), generates and verifies SHA-256 checksums and file-count parity for all files under `.output` (including `.output/server` and `.output/public`), and deploys `.output/server` to Cloudflare Workers via `wrangler deploy`. Concurrent production deploys are serialized (`cancel-in-progress: false`).
 
 ### On-Demand Preview or Production Deploy (`workflow_dispatch`)
 
@@ -83,12 +83,13 @@ npm run prepare
 
 - Available quality scripts in `package.json`:
 
-| Script                 | Command                                              | Purpose                                   |
-| ---------------------- | ---------------------------------------------------- | ----------------------------------------- |
-| `npm run format`       | `prettier --write .`                                 | Auto-format all repository files          |
-| `npm run format:check` | `prettier --check .`                                 | Verify formatting without modifying files |
-| `npm run lint`         | `eslint . --max-warnings=0`                          | Run ESLint with zero-warning tolerance    |
-| `npm run lint:fix`     | `eslint . --fix --max-warnings=0`                    | Auto-fix lint issues where possible       |
-| `npm run typecheck`    | `tsc --noEmit`                                       | Run strict TypeScript typechecking        |
-| `npm run test`         | `vitest run`                                         | Run all unit & component tests once       |
-| `npm run check`        | `format:check && lint && typecheck && test && build` | Mirror full CI checks locally in one pass |
+| Script                 | Command                                              | Purpose                                           |
+| ---------------------- | ---------------------------------------------------- | ------------------------------------------------- |
+| `npm run format`       | `prettier --write .`                                 | Auto-format all repository files                  |
+| `npm run format:check` | `prettier --check .`                                 | Verify formatting without modifying files         |
+| `npm run lint`         | `eslint . --max-warnings=0`                          | Run ESLint with zero-warning tolerance            |
+| `npm run lint:fix`     | `eslint . --fix --max-warnings=0`                    | Auto-fix lint issues where possible               |
+| `npm run typecheck`    | `tsc --noEmit && tsc -p tsconfig.e2e.json --noEmit`  | Run strict TypeScript typechecking (app + E2E)    |
+| `npm run test`         | `vitest run`                                         | Run all unit & component tests once               |
+| `npm run test:e2e`     | `playwright test`                                    | Run Playwright E2E & WCAG 2.2 accessibility tests |
+| `npm run check`        | `format:check && lint && typecheck && test && build` | Mirror non-E2E CI checks locally in one pass      |
