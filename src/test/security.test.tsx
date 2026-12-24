@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { COURSES } from "@/lib/schedule/courses";
-import { decodeState } from "@/lib/schedule/url-state";
+import { decodeState, toBase64Url } from "@/lib/schedule/url-state";
 import {
   buildSafeCookieHeader,
   escapeHtml,
@@ -16,15 +16,6 @@ import {
   stripDangerousKeys,
   type SafeParseSchema,
 } from "@/lib/security";
-
-function toBase64Url(text: string): string {
-  const bytes = new TextEncoder().encode(text);
-  let binary = "";
-  bytes.forEach((b) => {
-    binary += String.fromCharCode(b);
-  });
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
 
 describe("Prototype pollution & JSON/storage deserialization defense", () => {
   it("identifies prototype-polluting keys", () => {

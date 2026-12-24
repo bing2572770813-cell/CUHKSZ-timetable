@@ -28,7 +28,7 @@ import {
   MAX_SHARE_TOKEN_LENGTH,
 } from "@/lib/schedule/shareLink";
 import { addCourse, EMPTY_STATE, setColors, setMeetings, setPick } from "@/lib/schedule/state";
-import { createDefaultStore, STORAGE_KEY, type StorageLike } from "@/lib/schedule/storage";
+import { STORAGE_KEY, type StorageLike } from "@/lib/schedule/storage";
 import {
   CUSTOM_SECTION_ID,
   type Block,
@@ -37,7 +37,12 @@ import {
   type Section,
   type SectionType,
 } from "@/lib/schedule/types";
-import { encodeState } from "@/lib/schedule/url-state";
+import {
+  encodeState,
+  fromBase64Url,
+  MAX_O_PARAM_LENGTH,
+  toBase64Url,
+} from "@/lib/schedule/url-state";
 
 function makeSection(id: string, type: SectionType, day: number, start = 540): Section {
   return {
@@ -155,7 +160,18 @@ describe("multi-plan state & persistence (plans.ts)", () => {
 
   it("migrates existing v1 schedules store (cuhksz-timetable:schedules:v1) into PlansStore", () => {
     const stateA = addCourse(EMPTY_STATE, CSC3050);
-    const v1Store = createDefaultStore(stateA, 1500);
+    const v1Store = {
+      version: 1,
+      activeId: "plan-default",
+      schedules: [
+        {
+          id: "plan-default",
+          name: "方案 1",
+          state: stateA,
+          updatedAt: 1500,
+        },
+      ],
+    };
     const storage = createMemoryStorage({
       [STORAGE_KEY]: JSON.stringify(v1Store),
     });
@@ -340,6 +356,29 @@ describe("shareable permalink encoding & decoding (shareLink.ts)", () => {
     const safeDecoded = decodeSharePlan(polluted, FIXTURE_COURSES);
     expect(safeDecoded?.courseCount).toBe(1);
     expect((Object.prototype as Record<string, unknown>)["isAdmin"]).toBeUndefined();
+  });
+
+  it("round-trips UTF-8 and all mod-4 padding lengths via shared base64url codec and enforces limits", () => {
+    expect(MAX_SHARE_TOKEN_LENGTH).toBe(MAX_O_PARAM_LENGTH);
+
+    // Covers byte lengths mod 3 === 0, 1, 2 (and base64 lengths mod 4 === 0, 2, 3) plus UTF-8 CJK/emoji
+    const samples = ["a", "ab", "abc", "abcd", "秋季课表 2026 🎓", '{"k":"值+/?="}'];
+    for (const sample of samples) {
+      const encoded = toBase64Url(sample);
+      expect(encoded).toMatch(/^[A-Za-z0-9_-]+$/);
+      expect(fromBase64Url(encoded)).toBe(sample);
+    }
+
+    expect(fromBase64Url("")).toBeNull();
+    expect(fromBase64Url("bad+char/=")).toBeNull();
+    expect(fromBase64Url("invalid!token")).toBeNull();
+    // Single-character base64 (len % 4 === 1) fails atob and must return null without throwing
+    expect(fromBase64Url("a")).toBeNull();
+
+    const encodedLong = toBase64Url("abcdefghij");
+    expect(fromBase64Url(encodedLong, encodedLong.length)).toBe("abcdefghij");
+    expect(fromBase64Url(encodedLong, encodedLong.length - 1)).toBeNull();
+    expect(fromBase64Url("a".repeat(MAX_O_PARAM_LENGTH + 1))).toBeNull();
   });
 });
 

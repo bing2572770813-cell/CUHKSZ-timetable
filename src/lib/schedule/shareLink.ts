@@ -2,13 +2,18 @@ import { safeJsonParse, sanitizePlainText, stripDangerousKeys } from "../securit
 import { MAX_PLAN_NAME_LENGTH } from "./plans";
 import { getCourse } from "./state";
 import type { CourseLookup, PlanState } from "./types";
-import { decodeState, encodeState, type PlanSearch } from "./url-state";
+import {
+  decodeState,
+  encodeState,
+  fromBase64Url,
+  MAX_O_PARAM_LENGTH,
+  toBase64Url,
+  type PlanSearch,
+} from "./url-state";
 
 export const SHARE_PARAM_KEY = "plan";
 export const SHARE_PAYLOAD_VERSION = 1 as const;
-export const MAX_SHARE_TOKEN_LENGTH = 16384;
-
-const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
+export const MAX_SHARE_TOKEN_LENGTH = MAX_O_PARAM_LENGTH;
 
 interface EncodedSharePayload {
   v: typeof SHARE_PAYLOAD_VERSION;
@@ -22,29 +27,6 @@ export interface SharedPlanPayload {
   state: PlanState;
   courseCount: number;
   credits: number;
-}
-
-function toBase64Url(text: string): string {
-  const bytes = new TextEncoder().encode(text);
-  let binary = "";
-  for (const byte of bytes) {
-    binary += String.fromCharCode(byte);
-  }
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-function fromBase64Url(token: string): string | null {
-  if (token.length === 0 || token.length > MAX_SHARE_TOKEN_LENGTH || !BASE64URL_RE.test(token)) {
-    return null;
-  }
-  try {
-    const base64 = token.replace(/-/g, "+").replace(/_/g, "/");
-    const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
-    const binary = atob(padded);
-    return new TextDecoder().decode(Uint8Array.from(binary, (char) => char.charCodeAt(0)));
-  } catch {
-    return null;
-  }
 }
 
 /**
@@ -77,7 +59,7 @@ export function decodeSharePlan(
 ): SharedPlanPayload | null {
   if (!token || typeof token !== "string") return null;
   const trimmed = token.trim();
-  const decodedJson = fromBase64Url(trimmed);
+  const decodedJson = fromBase64Url(trimmed, MAX_SHARE_TOKEN_LENGTH);
   if (!decodedJson) return null;
 
   const parsed = safeJsonParse<unknown>(decodedJson, { maxBytes: MAX_SHARE_TOKEN_LENGTH });

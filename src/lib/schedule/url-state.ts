@@ -28,7 +28,7 @@ const MAX_MEETINGS = 12;
 const MAX_LOCATION = 40;
 const MAX_SELECTIONS = 60;
 const MAX_S_PARAM_LENGTH = 4096;
-const MAX_O_PARAM_LENGTH = 16384;
+export const MAX_O_PARAM_LENGTH = 16384;
 const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
 
 /** Separates selections in `s`; "~" survives URLs untouched and occurs in no code or section id. */
@@ -51,7 +51,7 @@ function splitSelections(raw: string, byCode: ReadonlyMap<string, Course>): stri
   return looksLegacy ? legacy : [raw];
 }
 
-function toBase64Url(text: string): string {
+export function toBase64Url(text: string): string {
   let binary = "";
   new TextEncoder().encode(text).forEach((byte) => {
     binary += String.fromCharCode(byte);
@@ -59,8 +59,11 @@ function toBase64Url(text: string): string {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-function fromBase64Url(value: string): string | null {
-  if (value.length === 0 || value.length > MAX_O_PARAM_LENGTH || !BASE64URL_RE.test(value)) {
+export function fromBase64Url(
+  value: string,
+  maxLength: number = MAX_O_PARAM_LENGTH,
+): string | null {
+  if (value.length === 0 || value.length > maxLength || !BASE64URL_RE.test(value)) {
     return null;
   }
   try {

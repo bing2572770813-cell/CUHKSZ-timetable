@@ -1,3 +1,4 @@
+import { sanitizeFilenameStem, triggerBlobDownload } from "./exportHelpers";
 import {
   isCourseMap,
   type Block,
@@ -261,12 +262,8 @@ export function generateScheduleIcs(
 }
 
 function safeFilename(name: string, ext: string): string {
-  const cleaned = name
-    .trim()
-    .replace(/[\\/:*?"<>|]+/g, "-")
-    .replace(/\s+/g, "-")
-    .slice(0, 64);
-  return `${cleaned || "cuhksz-timetable"}.${ext}`;
+  const stem = sanitizeFilenameStem(name, "cuhksz-timetable", 64);
+  return `${stem}.${ext}`;
 }
 
 export function downloadScheduleIcs(
@@ -277,14 +274,6 @@ export function downloadScheduleIcs(
   const content = generateScheduleIcs(blocks, courses, options);
   const blob = new Blob([content], { type: "text/calendar;charset=utf-8" });
   const filename = safeFilename(options.calendarName ?? "cuhksz-timetable", "ics");
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  link.style.display = "none";
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  triggerBlobDownload(blob, filename);
   return filename;
 }

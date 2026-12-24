@@ -65,14 +65,7 @@ async function waitForAnimationsToSettle(page: Page): Promise<void> {
 
 async function assertZeroAxeViolations(page: Page, viewLabel: string): Promise<void> {
   await waitForAnimationsToSettle(page);
-  // Note: ScheduleSwitcher trigger ([data-testid="schedule-switcher-trigger"]) has a pre-existing
-  // WCAG 2.1 SC 2.5.3 (label-content-name-mismatch) issue in src/components/schedule/ScheduleSwitcher.tsx
-  // where aria-label="切换或管理课表方案" does not contain the visible schedule name ("方案 1").
-  // Excluded here to keep this PR strictly within test/CI file ownership; remove once fixed in src/.
-  const results = await new AxeBuilder({ page })
-    .withTags(WCAG_22_AA_TAGS)
-    .exclude('[data-testid="schedule-switcher-trigger"]')
-    .analyze();
+  const results = await new AxeBuilder({ page }).withTags(WCAG_22_AA_TAGS).analyze();
   const summary = results.violations.map((v) => ({
     id: v.id,
     impact: v.impact,
