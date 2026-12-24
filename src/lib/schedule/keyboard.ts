@@ -40,9 +40,9 @@ export function hasOpenModalDialog(): boolean {
 }
 
 /**
- * Matches `/` (outside editable fields, without modifier keys) or `Cmd/Ctrl+K`
- * (anywhere outside modal dialogs, unless IME composition is in progress) to focus
- * the course search input.
+ * Matches `Cmd/Ctrl+K` (anywhere outside modal dialogs, unless IME composition
+ * is in progress) to focus the course search input. Unmodified single-character
+ * shortcuts are avoided to satisfy WCAG 2.2 SC 2.1.4 (Character Key Shortcuts).
  */
 export function isSearchShortcut(event: KeyboardEventLike): boolean {
   if (event.isComposing) return false;
@@ -57,14 +57,6 @@ export function isSearchShortcut(event: KeyboardEventLike): boolean {
   }
   const hasPrimaryModifier = Boolean(event.metaKey || event.ctrlKey);
   if (hasPrimaryModifier && !event.altKey && event.key.toLowerCase() === "k") {
-    return true;
-  }
-  if (
-    event.key === "/" &&
-    !hasPrimaryModifier &&
-    !event.altKey &&
-    !isEditableTarget(event.target)
-  ) {
     return true;
   }
   return false;

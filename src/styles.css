@@ -155,7 +155,7 @@
   --destructive: oklch(0.52 0.21 25);
   --destructive-foreground: oklch(0.985 0.003 247.858);
   --border: oklch(1 0 0 / 14%);
-  --input: oklch(1 0 0 / 24%);
+  --input: oklch(0.54 0.02 250);
   --ring: oklch(0.72 0.095 165);
   --chart-1: oklch(0.488 0.243 264.376);
   --chart-2: oklch(0.696 0.17 162.48);

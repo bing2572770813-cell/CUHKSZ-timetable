@@ -115,12 +115,18 @@ test.describe("CUHKSZ Timetable E2E & WCAG 2.2 Accessibility", () => {
     await assertNoHorizontalOverflow(page, `${testInfo.project.name} after adding STA2001`);
 
     if (isMobile) {
-      await page.getByRole("tab", { name: /周课表/ }).click();
-      await expect(page.getByRole("group", { name: /STA2001/ }).first()).toBeVisible();
+      const panelTab = page.getByRole("tab", { name: /选课与已选/ });
+      const calendarTab = page.getByRole("tab", { name: /周课表/ });
+      // Verify roving tabindex arrow-key navigation on mobile tablist
+      await panelTab.focus();
+      await page.keyboard.press("ArrowRight");
+      await expect(calendarTab).toBeFocused();
+      await expect(calendarTab).toHaveAttribute("aria-selected", "true");
+      await expect(page.getByRole("button", { name: /STA2001/ }).first()).toBeVisible();
       await assertNoHorizontalOverflow(page, "mobile calendar tab with STA2001");
-      await page.getByRole("tab", { name: /选课与已选/ }).click();
+      await panelTab.click();
     } else {
-      await expect(page.getByRole("group", { name: /STA2001/ }).first()).toBeVisible();
+      await expect(page.getByRole("button", { name: /STA2001/ }).first()).toBeVisible();
     }
 
     await page.getByRole("button", { name: "移除 STA2001", exact: true }).click();
@@ -178,9 +184,29 @@ test.describe("CUHKSZ Timetable E2E & WCAG 2.2 Accessibility", () => {
     const exportDialog = page.getByRole("dialog");
     await expect(exportDialog).toBeVisible();
     await expect(exportDialog.getByRole("tab", { name: /日历导出 \(\.ics\)/ })).toBeVisible();
-    await expect(exportDialog.getByRole("tab", { name: /高清壁纸 \(\.png\)/ })).toBeVisible();
+    const wallpaperTab = exportDialog.getByRole("tab", { name: /高清壁纸 \(\.png\)/ });
+    await expect(wallpaperTab).toBeVisible();
 
     await assertNoHorizontalOverflow(page, `${testInfo.project.name} export studio dialog open`);
+
+    // Switch to wallpaper tab and verify pinned download CTA stays fully within viewport for both presets
+    await wallpaperTab.click();
+    const downloadWallpaperBtn = exportDialog.getByTestId("download-wallpaper-button");
+    await expect(downloadWallpaperBtn).toBeVisible();
+    const viewport = page.viewportSize()!;
+
+    const desktopBox = await downloadWallpaperBtn.boundingBox();
+    expect(desktopBox).not.toBeNull();
+    expect(desktopBox!.y).toBeGreaterThanOrEqual(0);
+    expect(desktopBox!.y + desktopBox!.height).toBeLessThanOrEqual(viewport.height);
+
+    await exportDialog.getByRole("button", { name: /手机锁屏/ }).click();
+    const phoneBox = await downloadWallpaperBtn.boundingBox();
+    expect(phoneBox).not.toBeNull();
+    expect(phoneBox!.y).toBeGreaterThanOrEqual(0);
+    expect(phoneBox!.y + phoneBox!.height).toBeLessThanOrEqual(viewport.height);
+
+    await assertNoHorizontalOverflow(page, `${testInfo.project.name} export studio wallpaper tab`);
 
     await page.keyboard.press("Escape");
     await expect(exportDialog).toBeHidden();
@@ -222,7 +248,7 @@ test.describe("CUHKSZ Timetable E2E & WCAG 2.2 Accessibility", () => {
 
     if (isMobile) {
       await page.getByRole("tab", { name: /周课表/ }).click();
-      await expect(page.getByRole("group", { name: /STA2001/ }).first()).toBeVisible();
+      await expect(page.getByRole("button", { name: /STA2001/ }).first()).toBeVisible();
       await assertZeroAxeViolations(page, "mobile week calendar tab");
     }
 
@@ -518,7 +544,7 @@ test.describe("CUHKSZ Timetable E2E & WCAG 2.2 Accessibility", () => {
 
     if (isMobile) {
       await page.getByRole("tab", { name: /周课表/ }).click();
-      await expect(page.getByRole("group", { name: /STA2001/ }).first()).toBeVisible();
+      await expect(page.getByRole("button", { name: /STA2001/ }).first()).toBeVisible();
 
       const calendarTop = await page.evaluate(() => {
         const calendar =

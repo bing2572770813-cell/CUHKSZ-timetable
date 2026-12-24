@@ -902,11 +902,11 @@ describe("keyboard shortcut helpers", () => {
     expect(isEditableTarget(null)).toBe(false);
   });
 
-  it("matches / outside editable elements and Cmd/Ctrl+K anywhere except during IME composition", () => {
+  it("matches Cmd/Ctrl+K outside modal dialogs and IME composition, and ignores unmodified /", () => {
     const bodyTarget = { tagName: "BODY", isContentEditable: false } as unknown as EventTarget;
     const inputTarget = { tagName: "INPUT" } as unknown as EventTarget;
 
-    expect(isSearchShortcut({ key: "/", target: bodyTarget })).toBe(true);
+    expect(isSearchShortcut({ key: "/", target: bodyTarget })).toBe(false);
     expect(isSearchShortcut({ key: "/", target: inputTarget })).toBe(false);
     expect(isSearchShortcut({ key: "/", ctrlKey: true, target: bodyTarget })).toBe(false);
     expect(isSearchShortcut({ key: "/", isComposing: true, target: bodyTarget })).toBe(false);
@@ -921,7 +921,7 @@ describe("keyboard shortcut helpers", () => {
     ).toBe(false);
   });
 
-  it("ignores / and Cmd/Ctrl+K while a modal dialog is open", () => {
+  it("ignores Cmd/Ctrl+K while a modal dialog is open", () => {
     const dialog = document.createElement("div");
     dialog.setAttribute("role", "dialog");
     dialog.setAttribute("aria-modal", "true");

@@ -4,6 +4,7 @@ import { memo, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { useRovingTablist } from "@/components/ui/use-roving-tablist";
 import {
   computePlanStats,
   MAX_PLAN_NAME_LENGTH,
@@ -18,6 +19,8 @@ export interface PlanSwitcherProps {
   activeId: string;
   courses: CourseLookup;
   termFiltered?: boolean;
+  panelId?: string;
+  tabIdPrefix?: string;
   onSelect: (id: string) => void;
   onCreate: () => void;
   onDuplicate: (id: string) => void;
@@ -31,6 +34,8 @@ export const PlanSwitcher = memo(function PlanSwitcher({
   activeId,
   courses,
   termFiltered = false,
+  panelId,
+  tabIdPrefix,
   onSelect,
   onCreate,
   onDuplicate,
@@ -43,6 +48,20 @@ export const PlanSwitcher = memo(function PlanSwitcher({
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const activePlan = plans.find((p) => p.id === activeId) ?? plans[0];
+  const planIds = useMemo(() => plans.map((plan) => plan.id), [plans]);
+  const { getTabProps } = useRovingTablist({
+    items: planIds,
+    activeId,
+    onSelect: (id) => {
+      if (editingId) {
+        setEditingId(null);
+        setDraftName("");
+      }
+      onSelect(id);
+    },
+    ...(tabIdPrefix ? { idPrefix: tabIdPrefix } : {}),
+    ...(panelId ? { sharedPanelId: panelId } : {}),
+  });
   const statsById = useMemo(
     () => new Map(plans.map((plan) => [plan.id, computePlanStats(plan, courses)])),
     [plans, courses],
@@ -195,7 +214,7 @@ export const PlanSwitcher = memo(function PlanSwitcher({
                       aria-label="重命名方案"
                       maxLength={MAX_PLAN_NAME_LENGTH}
                       autoFocus
-                      className="h-8 flex-1 border-0 bg-transparent px-1.5 text-xs shadow-none focus-visible:ring-0"
+                      className="h-8 flex-1 border-0 bg-transparent px-1.5 text-xs shadow-none"
                     />
                     <Button
                       type="submit"
@@ -312,8 +331,7 @@ export const PlanSwitcher = memo(function PlanSwitcher({
                 <button
                   key={plan.id}
                   type="button"
-                  role="tab"
-                  aria-selected={isActive}
+                  {...getTabProps(plan.id)}
                   data-testid={`plan-tab-${plan.id}`}
                   onClick={() => {
                     if (editingId) cancelRename();
@@ -385,7 +403,7 @@ export const PlanSwitcher = memo(function PlanSwitcher({
               aria-label="重命名方案"
               maxLength={MAX_PLAN_NAME_LENGTH}
               autoFocus
-              className="h-7 w-28 border-0 bg-transparent px-1.5 text-xs shadow-none focus-visible:ring-0"
+              className="h-7 w-28 border-0 bg-transparent px-1.5 text-xs shadow-none"
             />
             <Button
               type="submit"

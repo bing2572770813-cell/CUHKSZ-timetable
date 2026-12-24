@@ -1,6 +1,7 @@
 import { CalendarClock, Palette, X } from "lucide-react";
 import { memo, useState } from "react";
 
+import { Button } from "@/components/ui/button";
 import { formatTerm, isUsableMeeting } from "@/lib/schedule/filters";
 import { getMeetings, isOverridden } from "@/lib/schedule/state";
 import { summarizeMeetings } from "@/lib/schedule/time";
@@ -238,17 +239,19 @@ export const SelectedCourseCard = memo(function SelectedCourseCard({
             当前周历仅显示{selectedTerm === "FALL" ? "秋季" : "春季"}班别，所选班别未显示。
           </span>
           {termSwitchTargets.length > 0 && (
-            <button
+            <Button
               type="button"
+              variant="inline-action"
+              size="inline"
               onClick={() => {
                 for (const target of termSwitchTargets) {
                   onPick(target.type, target.sectionId);
                 }
               }}
-              className="cursor-pointer font-medium text-primary hover:underline"
+              className="text-[11px]"
             >
               切到{selectedTerm === "FALL" ? "秋季" : "春季"}班别
-            </button>
+            </Button>
           )}
         </div>
       )}

@@ -96,6 +96,8 @@ interface CalendarBlockProps {
   conflict: boolean;
   blockConflicts: readonly BlockConflictDetail[];
   isOpen: boolean;
+  isMobile: boolean;
+  isXl: boolean;
   activeCourseCode: string | null;
   highlightedCode: string | null;
   presentCodes: ReadonlySet<string>;
@@ -113,6 +115,8 @@ const CalendarBlock = memo(function CalendarBlock({
   conflict,
   blockConflicts,
   isOpen,
+  isMobile,
+  isXl,
   activeCourseCode,
   highlightedCode,
   presentCodes,
@@ -155,12 +159,25 @@ const CalendarBlock = memo(function CalendarBlock({
     b.instructor,
     conflictSummary,
   ].filter(Boolean);
+  const showConflictText = conflict;
+  const showCollidingText = conflict && isXl && collidingCodes.length > 0 && minutes >= 50;
+  const showLabelText = slot.cols === 1 || !isMobile;
+  const visiblePrefixParts = [
+    showConflictText ? "冲突" : "",
+    showCollidingText ? `撞 ${collidingCodes.join("/")}` : "",
+    b.code,
+    showLabelText ? b.label : "",
+    minutes >= 40 ? range : "",
+    minutes >= 60 ? b.location : "",
+    minutes >= 80 ? b.instructor : "",
+  ].filter(Boolean);
   const ariaNameParts = [
-    `${b.code} ${b.label}`,
+    visiblePrefixParts.join(" "),
+    !showLabelText ? b.label : "",
     `${dayLabel(b.day)} ${range}`,
     termText,
-    b.location,
-    b.instructor,
+    minutes < 60 ? b.location : "",
+    minutes < 80 ? b.instructor : "",
     conflict ? "时间冲突" : "",
   ].filter(Boolean);
 
@@ -169,15 +186,14 @@ const CalendarBlock = memo(function CalendarBlock({
   const isDimmed = highlightState === "dimmed";
 
   return (
-    <div
+    <button
+      type="button"
       data-testid="cal-block"
       data-code={b.code}
       data-conflict={conflict}
       data-highlighted={isCourseHighlighted}
       data-dimmed={isDimmed}
       title={details.join("\n")}
-      role="group"
-      tabIndex={0}
       aria-haspopup="dialog"
       aria-expanded={isOpen}
       aria-label={ariaNameParts.join("，")}
@@ -200,10 +216,7 @@ const CalendarBlock = memo(function CalendarBlock({
         onHighlightCourse?.(null);
       }}
       onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          onTogglePopover(b.key, e.currentTarget);
-        } else if (e.key === "Escape" && !isOpen) {
+        if (e.key === "Escape" && !isOpen) {
           e.preventDefault();
           highlightStore.clearFocused(b.code);
           onHighlightCourse?.(null);
@@ -211,7 +224,7 @@ const CalendarBlock = memo(function CalendarBlock({
         }
       }}
       className={cn(
-        "absolute cursor-pointer p-px focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
+        "absolute block cursor-pointer p-px text-left focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
         isOpen ? "z-20" : isSiblingHighlighted && "z-10",
       )}
       style={{
@@ -242,14 +255,14 @@ const CalendarBlock = memo(function CalendarBlock({
               className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded bg-conflict px-1 py-0.5 text-[10px] font-semibold leading-none text-background ring-1 ring-background/85 shadow-xs"
             >
               <AlertTriangle className="size-2.5 shrink-0" aria-hidden="true" />
-              <span>冲突</span>
+              <span>冲突 </span>
             </span>
             {collidingCodes.length > 0 && minutes >= 50 && (
               <span
                 aria-hidden="true"
                 className="hidden min-w-0 truncate rounded bg-background/90 px-1 py-0.5 text-[9px] font-semibold leading-none text-conflict-foreground xl:inline-block"
               >
-                撞 {collidingCodes.join("/")}
+                撞 {collidingCodes.join("/")}{" "}
               </span>
             )}
           </div>
@@ -261,17 +274,17 @@ const CalendarBlock = memo(function CalendarBlock({
               slot.cols > 1 ? "min-w-0 truncate sm:shrink-0 sm:overflow-visible" : "shrink-0",
             )}
           >
-            {b.code}
+            {b.code}{" "}
           </span>
           <span className={cn("truncate font-normal", slot.cols > 1 ? "hidden sm:inline" : "")}>
-            {b.label}
+            {b.label}{" "}
           </span>
         </div>
-        {minutes >= 40 && <p className="truncate tabular-nums">{range}</p>}
-        {minutes >= 60 && b.location && <p className="truncate">{b.location}</p>}
+        {minutes >= 40 && <p className="truncate tabular-nums">{range} </p>}
+        {minutes >= 60 && b.location && <p className="truncate">{b.location} </p>}
         {minutes >= 80 && b.instructor && <p className="truncate">{b.instructor}</p>}
       </div>
-    </div>
+    </button>
   );
 });
 
@@ -299,6 +312,7 @@ export const WeekCalendar = memo(function WeekCalendar({
   } | null>(null);
   const [showColors, setShowColors] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
+  const [isXl, setIsXl] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
@@ -308,11 +322,19 @@ export const WeekCalendar = memo(function WeekCalendar({
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-    const mq = window.matchMedia("(max-width: 639px)");
-    const sync = () => setIsMobile(mq.matches);
+    const mobileMq = window.matchMedia("(max-width: 639px)");
+    const xlMq = window.matchMedia("(min-width: 1280px)");
+    const sync = () => {
+      setIsMobile(mobileMq.matches);
+      setIsXl(xlMq.matches);
+    };
     sync();
-    mq.addEventListener("change", sync);
-    return () => mq.removeEventListener("change", sync);
+    mobileMq.addEventListener("change", sync);
+    xlMq.addEventListener("change", sync);
+    return () => {
+      mobileMq.removeEventListener("change", sync);
+      xlMq.removeEventListener("change", sync);
+    };
   }, []);
 
   useEffect(() => {
@@ -464,7 +486,7 @@ export const WeekCalendar = memo(function WeekCalendar({
             <span className="ml-1.5 hidden sm:inline">
               · 点击课程块快速调整 · 按{" "}
               <kbd className="rounded border border-border bg-muted/70 px-1 py-0.2 font-mono text-[10px] leading-none text-foreground/80">
-                /
+                Ctrl/⌘K
               </kbd>{" "}
               搜索
             </span>
@@ -583,6 +605,8 @@ export const WeekCalendar = memo(function WeekCalendar({
                             : EMPTY_CONFLICTS
                         }
                         isOpen={activeBlock?.key === b.key}
+                        isMobile={isMobile}
+                        isXl={isXl}
                         activeCourseCode={activeCourseCode}
                         highlightedCode={highlightedCode}
                         presentCodes={presentCodes}
@@ -782,15 +806,17 @@ export const WeekCalendar = memo(function WeekCalendar({
             {activeSelection && onColors && (
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <button
+                  <Button
                     type="button"
+                    variant="inline-action"
+                    size="inline"
                     aria-expanded={showColors}
                     onClick={() => setShowColors((open) => !open)}
-                    className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-primary hover:underline"
+                    className="gap-1.5"
                   >
-                    <Palette className="size-3.5" />
+                    <Palette className="size-3.5" aria-hidden="true" />
                     {showColors ? "收起配色" : "切换配色"}
-                  </button>
+                  </Button>
                   <div
                     className="flex items-center gap-1.5"
                     role="group"
