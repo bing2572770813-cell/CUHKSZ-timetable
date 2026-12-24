@@ -318,9 +318,9 @@ test.describe("CUHKSZ Timetable E2E & WCAG 2.2 Accessibility", () => {
     await expect(page.getByTestId("cal-block-popover")).toBeVisible();
     await assertZeroAxeViolations(page, `${testInfo.project.name} cal popover dark`);
 
-    // Remove course in dark mode to surface the Sonner Undo toast and audit its dark-mode contrast.
+    // Remove course in dark mode to surface the Undo toast and audit its dark-mode contrast.
     await page.getByTestId("cal-block-popover").getByRole("button", { name: "移除课程" }).click();
-    const undoToast = page.locator("[data-sonner-toast]").first();
+    const undoToast = page.getByTestId("toast").first();
     await expect(undoToast).toBeVisible();
     await assertZeroAxeViolations(page, `${testInfo.project.name} dark mode undo toast`);
     await undoToast.getByRole("button", { name: "撤销" }).click();

@@ -6,6 +6,7 @@ import { decodeState, type PlanSearch } from "./url-state";
 
 export const PLAN_STORAGE_VERSION = 1 as const;
 export const PLAN_STORAGE_KEY = "cuhksz-timetable:plans:v1";
+export const PLAN_PERSIST_DEBOUNCE_MS = 150;
 export const MAX_PLANS = 4;
 export const MAX_PLAN_NAME_LENGTH = 30;
 
@@ -287,17 +288,102 @@ export function loadPlansStore(
   return migrateLegacyStorage(storage, courses, now) ?? createDefaultPlansStore(EMPTY_STATE, now);
 }
 
+export function saveSerializedPlansStore(
+  serialized: string,
+  storage: StorageLike | null = getBrowserStorage(),
+): boolean {
+  if (!storage) return false;
+  try {
+    storage.setItem(PLAN_STORAGE_KEY, serialized);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function savePlansStore(
   store: PlansStore,
   storage: StorageLike | null = getBrowserStorage(),
 ): boolean {
   if (!storage) return false;
-  try {
-    storage.setItem(PLAN_STORAGE_KEY, JSON.stringify(store));
-    return true;
-  } catch {
-    return false;
-  }
+  return saveSerializedPlansStore(JSON.stringify(store), storage);
+}
+
+export interface DebouncedPlansPersisterOptions {
+  delayMs?: number;
+  storage?: StorageLike | null;
+  initialPersistedJson?: string | null;
+}
+
+export interface DebouncedPlansPersister {
+  schedule: (store: PlansStore) => void;
+  flush: () => boolean;
+  cancel: () => void;
+  setLastPersistedJson: (serialized: string | null) => void;
+  getLastPersistedJson: () => string | null;
+}
+
+/**
+ * Coalesces rapid `PlansStore` updates (e.g., color-picker drags) behind a debounce timer,
+ * serializes the snapshot once per write, and supports synchronous flushing on page exit.
+ */
+export function createDebouncedPlansPersister(
+  options: DebouncedPlansPersisterOptions = {},
+): DebouncedPlansPersister {
+  const delayMs = options.delayMs ?? PLAN_PERSIST_DEBOUNCE_MS;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let pendingStore: PlansStore | null = null;
+  let lastPersistedJson: string | null = options.initialPersistedJson ?? null;
+
+  const resolveStorage = (): StorageLike | null =>
+    options.storage !== undefined ? options.storage : getBrowserStorage();
+
+  const clearTimer = () => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
+
+  const flush = (): boolean => {
+    clearTimer();
+    const store = pendingStore;
+    if (!store) return false;
+    pendingStore = null;
+
+    const serialized = JSON.stringify(store);
+    if (serialized === lastPersistedJson) return false;
+
+    const saved = saveSerializedPlansStore(serialized, resolveStorage());
+    if (saved) {
+      lastPersistedJson = serialized;
+    }
+    return saved;
+  };
+
+  const schedule = (store: PlansStore) => {
+    pendingStore = store;
+    clearTimer();
+    timer = setTimeout(() => {
+      timer = null;
+      flush();
+    }, delayMs);
+  };
+
+  const cancel = () => {
+    clearTimer();
+    pendingStore = null;
+  };
+
+  return {
+    schedule,
+    flush,
+    cancel,
+    setLastPersistedJson: (serialized) => {
+      lastPersistedJson = serialized;
+    },
+    getLastPersistedJson: () => lastPersistedJson,
+  };
 }
 
 export function switchPlan(store: PlansStore, id: string): PlansStore {

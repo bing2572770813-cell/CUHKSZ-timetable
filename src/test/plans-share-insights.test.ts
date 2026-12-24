@@ -1,9 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { computeScheduleInsights } from "@/lib/schedule/analytics";
 import {
   clearPlan,
   computePlanStats,
+  createDebouncedPlansPersister,
   createDefaultPlansStore,
   createPlan,
   deletePlan,
@@ -14,9 +15,11 @@ import {
   loadPlansStore,
   MAX_PLANS,
   parsePlansStore,
+  PLAN_PERSIST_DEBOUNCE_MS,
   PLAN_STORAGE_KEY,
   renamePlan,
   savePlansStore,
+  saveSerializedPlansStore,
   switchPlan,
   updateActivePlanState,
 } from "@/lib/schedule/plans";
@@ -456,5 +459,148 @@ describe("weekly load insights (analytics.ts)", () => {
       durationMinutes: 260,
       courses: ["CSC3050", "MAT2041", "STA2001"],
     });
+  });
+});
+
+describe("debounced localStorage persistence and single JSON serialization", () => {
+  it("writes pre-serialized JSON via saveSerializedPlansStore without re-stringifying", () => {
+    const storage = createMemoryStorage();
+    const store = createDefaultPlansStore(addCourse(EMPTY_STATE, CSC3050), 100);
+    const serialized = JSON.stringify(store);
+
+    const stringifySpy = vi.spyOn(JSON, "stringify");
+    const setItemSpy = vi.spyOn(storage, "setItem");
+
+    try {
+      expect(saveSerializedPlansStore(serialized, storage)).toBe(true);
+      expect(stringifySpy).not.toHaveBeenCalled();
+      expect(setItemSpy).toHaveBeenCalledTimes(1);
+      expect(setItemSpy).toHaveBeenCalledWith(PLAN_STORAGE_KEY, serialized);
+    } finally {
+      stringifySpy.mockRestore();
+    }
+  });
+
+  it("preserves savePlansStore return value and error handling when storage throws or is null", () => {
+    const store = createDefaultPlansStore(addCourse(EMPTY_STATE, CSC3050), 100);
+    expect(savePlansStore(store, null)).toBe(false);
+    expect(saveSerializedPlansStore("{}", null)).toBe(false);
+
+    const throwingStorage: StorageLike = {
+      getItem: () => null,
+      setItem: () => {
+        throw new Error("QuotaExceededError");
+      },
+    };
+    expect(savePlansStore(store, throwingStorage)).toBe(false);
+    expect(saveSerializedPlansStore("{}", throwingStorage)).toBe(false);
+  });
+
+  it("coalesces a 60-event color-picker drag into 1 JSON.stringify and 1 storage.setItem write", () => {
+    vi.useFakeTimers();
+    const storage = createMemoryStorage();
+    let store = createDefaultPlansStore(addCourse(EMPTY_STATE, CSC3050), 100);
+    const persister = createDebouncedPlansPersister({
+      storage,
+      delayMs: PLAN_PERSIST_DEBOUNCE_MS,
+    });
+
+    const stringifySpy = vi.spyOn(JSON, "stringify");
+    const setItemSpy = vi.spyOn(storage, "setItem");
+
+    try {
+      for (let i = 0; i < 60; i++) {
+        const hex = `#${((0x100000 + i * 0x010203) & 0xffffff).toString(16).padStart(6, "0")}`;
+        const nextState = setColors(getActivePlan(store).state, "CSC3050", { bg: hex });
+        store = updateActivePlanState(store, nextState, 100 + i);
+        persister.schedule(store);
+        vi.advanceTimersByTime(16);
+      }
+
+      // Nothing persisted while dragging continuously within the 150 ms debounce window
+      expect(stringifySpy).toHaveBeenCalledTimes(0);
+      expect(setItemSpy).toHaveBeenCalledTimes(0);
+
+      // After the debounce settles, serialize once and write once
+      vi.advanceTimersByTime(PLAN_PERSIST_DEBOUNCE_MS);
+      expect(stringifySpy).toHaveBeenCalledTimes(1);
+      expect(setItemSpy).toHaveBeenCalledTimes(1);
+
+      const reloaded = loadPlansStore(FIXTURE_COURSES, storage, 999);
+      expect(getActivePlan(reloaded).state.selections[0]?.bg).toBe(
+        getActivePlan(store).state.selections[0]?.bg,
+      );
+    } finally {
+      stringifySpy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("flushes pending writes synchronously on pagehide/unload and cancels on cross-tab sync", () => {
+    vi.useFakeTimers();
+    const storage = createMemoryStorage();
+    const initial = createDefaultPlansStore(addCourse(EMPTY_STATE, CSC3050), 100);
+    const persister = createDebouncedPlansPersister({
+      storage,
+      delayMs: PLAN_PERSIST_DEBOUNCE_MS,
+    });
+    const setItemSpy = vi.spyOn(storage, "setItem");
+
+    try {
+      persister.schedule(initial);
+      expect(setItemSpy).toHaveBeenCalledTimes(0);
+
+      // Flush synchronously before timer expires (e.g. pagehide / beforeunload / visibilitychange)
+      expect(persister.flush()).toBe(true);
+      expect(setItemSpy).toHaveBeenCalledTimes(1);
+
+      // Advancing past debounce window must not double-write
+      vi.advanceTimersByTime(PLAN_PERSIST_DEBOUNCE_MS * 2);
+      expect(setItemSpy).toHaveBeenCalledTimes(1);
+
+      // Schedule a new edit, then cancel as if a cross-tab storage event arrived
+      const localEdit = renamePlan(initial, initial.activeId, "Local Pending", 200);
+      persister.schedule(localEdit);
+      persister.cancel();
+      vi.advanceTimersByTime(PLAN_PERSIST_DEBOUNCE_MS * 2);
+      expect(setItemSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("leaves lastPersistedJson unchanged when storage.setItem fails so subsequent edits retry", () => {
+    vi.useFakeTimers();
+    let shouldFail = true;
+    const data = new Map<string, string>();
+    const flakyStorage: StorageLike = {
+      getItem: (key) => data.get(key) ?? null,
+      setItem: (key, value) => {
+        if (shouldFail) throw new Error("QuotaExceededError");
+        data.set(key, value);
+      },
+    };
+
+    const store = createDefaultPlansStore(addCourse(EMPTY_STATE, CSC3050), 100);
+    const persister = createDebouncedPlansPersister({
+      storage: flakyStorage,
+      delayMs: PLAN_PERSIST_DEBOUNCE_MS,
+    });
+
+    try {
+      persister.schedule(store);
+      vi.advanceTimersByTime(PLAN_PERSIST_DEBOUNCE_MS);
+      expect(persister.getLastPersistedJson()).toBeNull();
+      expect(data.has(PLAN_STORAGE_KEY)).toBe(false);
+
+      // Storage recovers; scheduling the same store snapshot must still persist
+      shouldFail = false;
+      persister.schedule(store);
+      vi.advanceTimersByTime(PLAN_PERSIST_DEBOUNCE_MS);
+      expect(persister.getLastPersistedJson()).toBe(JSON.stringify(store));
+      expect(data.has(PLAN_STORAGE_KEY)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

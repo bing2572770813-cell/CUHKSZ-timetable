@@ -1,3 +1,6 @@
+import { decodeCourseCatalog, type CompactCourseCatalog } from "./catalogCodec";
+import catalogUrl from "./courses.compact.json?url";
+import { applyCuratedRelations } from "./relations";
 import { buildExclusionIndex } from "./state";
 import {
   TIME_SLOT_BIT,
@@ -7,6 +10,9 @@ import {
   type SectionType,
   type Term,
 } from "./types";
+
+/** Hashed static asset URL for the compact tuple course catalog JSON (preloaded in `<head>`). */
+export const COURSE_CATALOG_URL: string = catalogUrl;
 
 /** Verified catalog courses loaded by the "example timetable" button, all with valid meetings. */
 export const EXAMPLE_CODES: readonly string[] = ["STA2001", "MAT2040", "DDA3020", "ACT3141"];
@@ -219,16 +225,26 @@ export function getLoadedCourseCatalog(): CourseCatalog | null {
   return cachedCatalog;
 }
 
+async function fetchCompactCatalogPayload(): Promise<CompactCourseCatalog> {
+  const response = await fetch(COURSE_CATALOG_URL);
+  if (!response.ok) {
+    throw new Error(`课程目录加载失败 (HTTP ${response.status})`);
+  }
+  return (await response.json()) as CompactCourseCatalog;
+}
+
 /**
- * Dynamically imports the course catalog chunk on demand and caches both the in-flight
- * promise and the pre-indexed result so the ~428 kB catalog stays out of the initial bundle.
+ * Fetches the preloaded compact tuple JSON catalog, decodes courses, applies curated relations,
+ * and caches both the in-flight promise and the pre-indexed result.
  */
 export function loadCourseCatalog(): Promise<CourseCatalog> {
   if (cachedCatalog) return Promise.resolve(cachedCatalog);
   if (!pendingCatalog) {
-    pendingCatalog = import("./courses")
-      .then(({ COURSES }) => {
-        const catalog = buildCourseCatalog(COURSES);
+    pendingCatalog = fetchCompactCatalogPayload()
+      .then((payload) => {
+        const courses = decodeCourseCatalog(payload);
+        applyCuratedRelations(courses);
+        const catalog = buildCourseCatalog(courses);
         cachedCatalog = catalog;
         return catalog;
       })

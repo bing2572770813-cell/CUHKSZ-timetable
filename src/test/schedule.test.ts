@@ -1,13 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   buildCourseCatalog,
   buildCourseIndex,
   buildCourseSearchIndex,
+  COURSE_CATALOG_URL,
   getLoadedCourseCatalog,
   loadCourseCatalog,
   resetCourseCatalogCache,
 } from "@/lib/schedule/catalog";
+import { decodeCourseCatalog, encodeCourseCatalog } from "@/lib/schedule/catalogCodec";
+import { applyCuratedRelations, CURATED_EXCLUSIONS } from "@/lib/schedule/relations";
 import {
   findConflicts,
   findExclusions,
@@ -942,5 +945,107 @@ describe("indexed catalog hot paths", () => {
     expect(alphaEntry?.sectionsByTypeByTerm.SPRING.LEC).toHaveLength(0);
     expect(alphaEntry?.sectionsByTypeByTerm.FALL.TUT).toHaveLength(1);
     expect(alphaEntry?.sectionsByTypeByTerm.SPRING.TUT).toHaveLength(0);
+  });
+});
+
+describe("compact tuple course catalog & preload", () => {
+  it("preserves exact course, section, meeting, and curated exclusion parity across encode/decode", () => {
+    expect(COURSES).toHaveLength(1243);
+    let sectionCount = 0;
+    let meetingCount = 0;
+    for (const course of COURSES) {
+      sectionCount += course.sections.length;
+      for (const section of course.sections) {
+        meetingCount += section.meetings.length;
+      }
+    }
+    expect(sectionCount).toBe(1698);
+    expect(meetingCount).toBe(1331);
+
+    // Curated exclusions are applied symmetrically
+    const byCode = buildCourseIndex(COURSES);
+    for (const [left, right] of CURATED_EXCLUSIONS) {
+      expect(byCode.get(left)?.exclusions).toContain(right);
+      expect(byCode.get(right)?.exclusions).toContain(left);
+    }
+
+    // Round-trip encode -> decode preserves every field including optional metadata
+    const withMetadata: Course[] = [
+      ...COURSES,
+      {
+        ...ALPHA,
+        code: "META9999",
+        note: "Special note",
+        prerequisites: ["MAT1001"],
+        exclusions: ["BETA2000"],
+      },
+    ];
+    const encoded = encodeCourseCatalog(withMetadata);
+    expect(encoded.v).toBe(1);
+    const decoded = decodeCourseCatalog(encoded);
+    expect(decoded).toEqual(withMetadata);
+  });
+
+  it("caches the in-flight catalog fetch promise and resets on network error for retry", async () => {
+    resetCourseCatalogCache();
+    const compactPayload = encodeCourseCatalog([
+      { ...ALPHA, exclusions: [] },
+      { ...BETA, exclusions: [] },
+    ]);
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockRejectedValueOnce(new Error("Network down"))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(compactPayload), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+
+    try {
+      await expect(loadCourseCatalog()).rejects.toThrow("Network down");
+      expect(getLoadedCourseCatalog()).toBeNull();
+
+      // Concurrent retry calls share a single in-flight fetch
+      const [first, second] = await Promise.all([loadCourseCatalog(), loadCourseCatalog()]);
+      expect(first).toBe(second);
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(fetchSpy).toHaveBeenLastCalledWith(COURSE_CATALOG_URL);
+      expect(first.courses).toHaveLength(2);
+      expect(first.byCode.get("ALPHA1000")?.name).toBe(ALPHA.name);
+    } finally {
+      fetchSpy.mockRestore();
+      resetCourseCatalogCache();
+    }
+  });
+
+  it("applies curated exclusions when decoding fetched catalog payload and exposes preload URL", async () => {
+    expect(COURSE_CATALOG_URL).toMatch(/\.json($|\?)/);
+
+    resetCourseCatalogCache();
+    const rawCourses = COURSES.slice(0, 5).map((c) => ({ ...c, exclusions: [] as string[] }));
+    const curatedTargets = COURSES.filter((c) => c.code === "CSC1001" || c.code === "CSC1003").map(
+      (c) => ({ ...c, exclusions: [] as string[] }),
+    );
+    const sample = [...rawCourses, ...curatedTargets];
+    const expected = sample.map((c) => ({ ...c, exclusions: [...c.exclusions] }));
+    applyCuratedRelations(expected);
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify(encodeCourseCatalog(sample)), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+
+    try {
+      const loaded = await loadCourseCatalog();
+      expect(loaded.courses).toEqual(expected);
+      expect(loaded.byCode.get("CSC1001")?.exclusions).toContain("CSC1003");
+      expect(loaded.byCode.get("CSC1003")?.exclusions).toContain("CSC1001");
+    } finally {
+      fetchSpy.mockRestore();
+      resetCourseCatalogCache();
+    }
   });
 });
