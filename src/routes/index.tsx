@@ -6,6 +6,10 @@ import { toast } from "sonner";
 import { ConflictBanner } from "@/components/schedule/ConflictBanner";
 import { ControlPanel } from "@/components/schedule/ControlPanel";
 import { ExportMenu } from "@/components/schedule/ExportMenu";
+import {
+  CourseHighlightContext,
+  createCourseHighlightStore,
+} from "@/components/schedule/highlightStore";
 import { LoadInsightsStrip } from "@/components/schedule/LoadInsightsStrip";
 import { PlanSwitcher } from "@/components/schedule/PlanSwitcher";
 import { ShareButton } from "@/components/schedule/ShareButton";
@@ -226,7 +230,7 @@ function Index() {
   const [selectedLevel, setSelectedLevel] = useState<LevelFilter>("ALL");
   const [mobileTab, setMobileTab] = useState<"panel" | "calendar">("panel");
   const [mainView, setMainView] = useState<MainView>("schedule");
-  const [highlightedCode, setHighlightedCode] = useState<string | null>(null);
+  const [highlightStore] = useState(() => createCourseHighlightStore());
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const lastSyncedRef = useRef<IndexSearch>(search);
   const lastPersistedJsonRef = useRef<string | null>(null);
@@ -582,7 +586,7 @@ function Index() {
   const clearTimetable = useCallback(() => {
     const previous = stateRef.current;
     if (previous.selections.length === 0) return;
-    setHighlightedCode(null);
+    highlightStore.clearAll();
     setState(EMPTY_STATE);
     setLiveAnnouncement(`已清空 ${previous.selections.length} 门课程`);
     toast(`已清空 ${previous.selections.length} 门课程`, {
@@ -595,7 +599,7 @@ function Index() {
         },
       },
     });
-  }, [setState]);
+  }, [highlightStore, setState]);
 
   const removeByCode = useCallback(
     (code: string) => {
@@ -610,7 +614,7 @@ function Index() {
         (sum, sel) => sum + (byCode.get(sel.code)?.credits ?? 0),
         0,
       );
-      setHighlightedCode((curr) => (curr === code ? null : curr));
+      highlightStore.clearAll(code);
       setState((prev) => removeCourse(prev, code));
       setLiveAnnouncement(
         `已移除 ${code}，当前已选 ${nextState.selections.length} 门课程，共 ${nextCredits} 学分`,
@@ -635,7 +639,7 @@ function Index() {
         },
       });
     },
-    [setState],
+    [highlightStore, setState],
   );
 
   const handlePick = useCallback(
@@ -680,13 +684,16 @@ function Index() {
     setMainView("schedule");
   }, []);
 
-  const handleSelectPlan = useCallback((id: string) => {
-    setHighlightedCode(null);
-    setStore((prev) => switchPlan(prev, id));
-  }, []);
+  const handleSelectPlan = useCallback(
+    (id: string) => {
+      highlightStore.clearAll();
+      setStore((prev) => switchPlan(prev, id));
+    },
+    [highlightStore],
+  );
 
   const handleCreatePlan = useCallback(() => {
-    setHighlightedCode(null);
+    highlightStore.clearAll();
     setStore((prev) => {
       const next = createPlan(prev);
       if (next !== prev) {
@@ -695,53 +702,62 @@ function Index() {
       return next;
     });
     toast("已新建空白备选方案");
-  }, []);
+  }, [highlightStore]);
 
-  const handleDuplicatePlan = useCallback((id: string) => {
-    setHighlightedCode(null);
-    setStore((prev) => {
-      const next = duplicatePlan(prev, id);
-      if (next !== prev) {
-        clearAllCompletedQuestIdsForSchedule(next.activeId);
-      }
-      return next;
-    });
-    toast("已复制当前方案到新备选槽位");
-  }, []);
+  const handleDuplicatePlan = useCallback(
+    (id: string) => {
+      highlightStore.clearAll();
+      setStore((prev) => {
+        const next = duplicatePlan(prev, id);
+        if (next !== prev) {
+          clearAllCompletedQuestIdsForSchedule(next.activeId);
+        }
+        return next;
+      });
+      toast("已复制当前方案到新备选槽位");
+    },
+    [highlightStore],
+  );
 
   const handleRenamePlan = useCallback((id: string, name: string) => {
     setStore((prev) => renamePlan(prev, id, name));
     toast(`已重命名为「${name}」`);
   }, []);
 
-  const handleClearPlan = useCallback((id: string) => {
-    const previousStore = storeRef.current;
-    const target = previousStore.plans.find((p) => p.id === id);
-    if (!target || target.state.selections.length === 0) return;
-    setHighlightedCode(null);
-    setStore((prev) => clearPlan(prev, id));
-    toast(`已清空「${target.name}」的 ${target.state.selections.length} 门课程`, {
-      action: {
-        label: "撤销",
-        onClick: () => setStore(previousStore),
-      },
-    });
-  }, []);
-
-  const handleDeletePlan = useCallback((id: string) => {
-    const previousStore = storeRef.current;
-    const target = previousStore.plans.find((p) => p.id === id);
-    setHighlightedCode(null);
-    setStore((prev) => deletePlan(prev, id));
-    if (target) {
-      toast(`已删除「${target.name}」`, {
+  const handleClearPlan = useCallback(
+    (id: string) => {
+      const previousStore = storeRef.current;
+      const target = previousStore.plans.find((p) => p.id === id);
+      if (!target || target.state.selections.length === 0) return;
+      highlightStore.clearAll();
+      setStore((prev) => clearPlan(prev, id));
+      toast(`已清空「${target.name}」的 ${target.state.selections.length} 门课程`, {
         action: {
           label: "撤销",
           onClick: () => setStore(previousStore),
         },
       });
-    }
-  }, []);
+    },
+    [highlightStore],
+  );
+
+  const handleDeletePlan = useCallback(
+    (id: string) => {
+      const previousStore = storeRef.current;
+      const target = previousStore.plans.find((p) => p.id === id);
+      highlightStore.clearAll();
+      setStore((prev) => deletePlan(prev, id));
+      if (target) {
+        toast(`已删除「${target.name}」`, {
+          action: {
+            label: "撤销",
+            onClick: () => setStore(previousStore),
+          },
+        });
+      }
+    },
+    [highlightStore],
+  );
 
   const willReplaceCurrentOnImport =
     store.plans.length >= MAX_PLANS && store.plans.every((p) => p.state.selections.length > 0);
@@ -751,7 +767,7 @@ function Index() {
     const previousStore = store;
     const result = importPlanIntoStore(store, pendingSharedPlan.name, pendingSharedPlan.state);
     clearAllCompletedQuestIdsForSchedule(result.plan.id);
-    setHighlightedCode(null);
+    highlightStore.clearAll();
     setStore(result.store);
     setPendingSharedPlan(null);
     clearPlanHashIfPresent();
@@ -837,8 +853,6 @@ function Index() {
       onOpenMobileCalendar={handleOpenMobileCalendar}
       searchInputRef={searchInputRef}
       onBeforeSearchFocus={handleBeforeSearchFocus}
-      highlightedCode={highlightedCode}
-      onHighlightCourse={setHighlightedCode}
     />
   );
 
@@ -857,8 +871,6 @@ function Index() {
       onColors={handleColors}
       onRemove={removeByCode}
       onFocusCourse={focusCourseInPanel}
-      highlightedCode={highlightedCode}
-      onHighlightCourse={setHighlightedCode}
     />
   );
 
@@ -1064,38 +1076,40 @@ function Index() {
           <LoadInsightsStrip insights={insights} />
         )}
 
-        {mainView === "schedule" && (
-          <div className="grid items-start gap-4 sm:gap-5 lg:grid-cols-[380px_minmax(0,1fr)]">
-            <div className={cn("min-w-0", mobileTab !== "panel" && "hidden lg:block")}>
-              {controlPanel}
-            </div>
+        <CourseHighlightContext.Provider value={highlightStore}>
+          {mainView === "schedule" && (
+            <div className="grid items-start gap-4 sm:gap-5 lg:grid-cols-[380px_minmax(0,1fr)]">
+              <div className={cn("min-w-0", mobileTab !== "panel" && "hidden lg:block")}>
+                {controlPanel}
+              </div>
 
-            <div className={cn("min-w-0", mobileTab !== "calendar" && "hidden lg:block")}>
-              {weekCalendar}
+              <div className={cn("min-w-0", mobileTab !== "calendar" && "hidden lg:block")}>
+                {weekCalendar}
+              </div>
             </div>
-          </div>
-        )}
+          )}
 
-        {mainView === "progress" && (
-          <Suspense fallback={<DegreeProgressFallback />}>
-            <DegreeProgressPanel plannedCourseCodes={plannedCourseCodes} />
-          </Suspense>
-        )}
+          {mainView === "progress" && (
+            <Suspense fallback={<DegreeProgressFallback />}>
+              <DegreeProgressPanel plannedCourseCodes={plannedCourseCodes} />
+            </Suspense>
+          )}
 
-        {mainView === "split" && (
-          <div
-            data-testid="split-view"
-            className="grid items-start gap-4 lg:grid-cols-[300px_minmax(0,1fr)] xl:grid-cols-[290px_minmax(0,1.25fr)_minmax(0,1fr)] 2xl:grid-cols-[340px_minmax(0,1.25fr)_minmax(0,1fr)]"
-          >
-            <div className="min-w-0">{controlPanel}</div>
-            <div className="min-w-0 xl:sticky xl:top-4">{weekCalendar}</div>
-            <div className="min-w-0 lg:col-start-2 xl:col-start-auto">
-              <Suspense fallback={<DegreeProgressFallback />}>
-                <DegreeProgressPanel plannedCourseCodes={plannedCourseCodes} />
-              </Suspense>
+          {mainView === "split" && (
+            <div
+              data-testid="split-view"
+              className="grid items-start gap-4 lg:grid-cols-[300px_minmax(0,1fr)] xl:grid-cols-[290px_minmax(0,1.25fr)_minmax(0,1fr)] 2xl:grid-cols-[340px_minmax(0,1.25fr)_minmax(0,1fr)]"
+            >
+              <div className="min-w-0">{controlPanel}</div>
+              <div className="min-w-0 xl:sticky xl:top-4">{weekCalendar}</div>
+              <div className="min-w-0 lg:col-start-2 xl:col-start-auto">
+                <Suspense fallback={<DegreeProgressFallback />}>
+                  <DegreeProgressPanel plannedCourseCodes={plannedCourseCodes} />
+                </Suspense>
+              </div>
             </div>
-          </div>
-        )}
+          )}
+        </CourseHighlightContext.Provider>
 
         {mainView === "daydream" && (
           <Suspense fallback={<DaydreamFallback />}>

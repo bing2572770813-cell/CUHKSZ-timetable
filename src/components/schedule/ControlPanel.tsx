@@ -296,9 +296,6 @@ export interface ControlPanelProps {
   searchInputRef?: RefObject<HTMLInputElement | null>;
   /** Called right before focusing search via keyboard shortcut (e.g. to switch mobile tab). */
   onBeforeSearchFocus?: () => void;
-  /** Bidirectional highlight state shared with WeekCalendar. */
-  highlightedCode?: string | null;
-  onHighlightCourse?: (code: string | null) => void;
 }
 
 export const ControlPanel = memo(function ControlPanel({
@@ -329,8 +326,6 @@ export const ControlPanel = memo(function ControlPanel({
   onOpenMobileCalendar,
   searchInputRef,
   onBeforeSearchFocus,
-  highlightedCode = null,
-  onHighlightCourse,
 }: ControlPanelProps) {
   const [query, setQuery] = useState("");
   const [school, setSchool] = useState(ALL_FILTER);
@@ -1061,8 +1056,6 @@ export const ControlPanel = memo(function ControlPanel({
                   onMeetings={(sectionId, meetings) => onMeetings(course.code, sectionId, meetings)}
                   onResetMeetings={(sectionId) => onResetMeetings(course.code, sectionId)}
                   onRemove={() => handleRemoveCourse(course.code)}
-                  isHighlighted={highlightedCode === course.code}
-                  onHighlight={(active) => onHighlightCourse?.(active ? course.code : null)}
                   removeButtonRef={(node) => {
                     if (node) {
                       removeBtnRefs.current.set(course.code, node);
