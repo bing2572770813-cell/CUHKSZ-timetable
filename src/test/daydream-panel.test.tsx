@@ -222,4 +222,101 @@ describe("Main route integration for 白日梦境", () => {
       prevLevel = level;
     }
   });
+
+  it("persists soundscape playback across view switches with a header mini-player and stops cleanly", async () => {
+    const router = createRouter({
+      routeTree,
+      history: createMemoryHistory({ initialEntries: ["/"] }),
+    });
+    await router.load();
+    render(<RouterProvider router={router} />);
+
+    const nav = screen.getByRole("navigation", { name: "主视图切换" });
+    expect(screen.queryByTestId("soundscape-mini-player")).toBeNull();
+
+    // Open 白日梦境 -> 神仙湖夜色 tab and start 神仙湖微雨
+    fireEvent.click(within(nav).getByRole("button", { name: "白日梦境" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("daydream-panel")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByRole("tab", { name: /神仙湖夜色/ }));
+    fireEvent.click(screen.getByRole("button", { name: /神仙湖微雨/ }));
+    expect(screen.getByTestId("soundscape-mini-player")).toBeTruthy();
+    expect(screen.getByTestId("soundscape-mini-title").textContent).toContain("神仙湖微雨");
+    expect(screen.getByTestId("course-live-region").textContent).toContain("神仙湖微雨");
+
+    // Return to 排课表: mini-player stays active
+    fireEvent.click(screen.getByRole("button", { name: "返回排课表" }));
+    expect(screen.queryByTestId("daydream-panel")).toBeNull();
+    expect(screen.getByTestId("soundscape-mini-player")).toBeTruthy();
+
+    // Reopen 白日梦境: preset card still pressed & playing
+    fireEvent.click(within(nav).getByRole("button", { name: "白日梦境" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("daydream-panel")).toBeTruthy();
+    });
+    const reopenedPanel = screen.getByTestId("daydream-panel");
+    fireEvent.click(within(reopenedPanel).getByRole("tab", { name: /神仙湖夜色/ }));
+    expect(
+      within(reopenedPanel)
+        .getByRole("button", { name: /神仙湖微雨/ })
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(within(reopenedPanel).getByText("播放中")).toBeTruthy();
+
+    // Stop from header mini-player: pill disappears and card resets to 已静音
+    fireEvent.click(screen.getByTestId("soundscape-mini-stop"));
+    expect(screen.queryByTestId("soundscape-mini-player")).toBeNull();
+    expect(
+      within(reopenedPanel)
+        .getByRole("button", { name: /神仙湖微雨/ })
+        .getAttribute("aria-pressed"),
+    ).toBe("false");
+    expect(within(reopenedPanel).getByText("已静音")).toBeTruthy();
+  });
+
+  it("unifies clear-plan control with live-region announcements and shows term scope labels", async () => {
+    const router = createRouter({
+      routeTree,
+      history: createMemoryHistory({ initialEntries: ["/"] }),
+    });
+    await router.load();
+    render(<RouterProvider router={router} />);
+
+    // No duplicate standalone 清空课表 button in header
+    expect(screen.queryByRole("button", { name: "清空课表" })).toBeNull();
+
+    // Load example schedule
+    await waitFor(() => {
+      const btn = screen.getByRole("button", { name: "载入示例课表" }) as HTMLButtonElement;
+      expect(btn.disabled).toBe(false);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "载入示例课表" }));
+    expect(screen.getByTestId("summary").textContent).toContain("已选 4 门");
+
+    // Switch term filter to 春季 and verify term scope labels across header, PlanSwitcher, and Daydream
+    fireEvent.click(screen.getByRole("button", { name: "筛选" }));
+    fireEvent.click(screen.getByRole("button", { name: "春季" }));
+    const summaryText = screen.getByTestId("summary").textContent ?? "";
+    expect(summaryText).toContain("春季");
+    expect(summaryText).toContain("共 4 门");
+
+    const planBadge = within(screen.getByTestId("plan-tab-plan-a")).getByTitle(
+      "方案总计（全部学期）",
+    );
+    expect(planBadge.textContent).toContain("4门");
+
+    const nav = screen.getByRole("navigation", { name: "主视图切换" });
+    fireEvent.click(within(nav).getByRole("button", { name: "白日梦境" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("daydream-term-scope")).toBeTruthy();
+    });
+    expect(screen.getByTestId("daydream-term-scope").textContent).toContain("春季学期视图");
+
+    // Clear active plan via unified plan-clear-btn and verify course-live-region announcement
+    fireEvent.click(screen.getByTestId("plan-clear-btn"));
+    expect(screen.getByTestId("course-live-region").textContent).toBe(
+      "已清空「Plan A」的 4 门课程",
+    );
+  });
 });

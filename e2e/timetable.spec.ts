@@ -170,10 +170,18 @@ test.describe("CUHKSZ Timetable E2E & WCAG 2.2 Accessibility", () => {
 
     await page.getByRole("button", { name: "载入示例课表" }).click();
 
-    const exportTrigger = page.getByRole("button", { name: "导出课表" });
-    await expect(exportTrigger).toBeEnabled();
-
-    await exportTrigger.click();
+    const isMobile = testInfo.project.name === "mobile";
+    if (isMobile) {
+      await page.getByTestId("mobile-more-trigger").click();
+      await expect(page.getByTestId("mobile-more-popover")).toBeVisible();
+      const exportTrigger = page.getByTestId("mobile-export-trigger");
+      await expect(exportTrigger).toBeEnabled();
+      await exportTrigger.click();
+    } else {
+      const exportTrigger = page.getByRole("button", { name: "导出课表" });
+      await expect(exportTrigger).toBeEnabled();
+      await exportTrigger.click();
+    }
     const exportDialog = page.getByRole("dialog");
     await expect(exportDialog).toBeVisible();
     await expect(exportDialog.getByRole("tab", { name: /日历导出 \(\.ics\)/ })).toBeVisible();
@@ -272,11 +280,24 @@ test.describe("CUHKSZ Timetable E2E & WCAG 2.2 Accessibility", () => {
     await expect(page.getByRole("button", { name: "已打卡" }).first()).toBeVisible();
 
     // Deleting a plan and creating a new one must NOT inherit the deleted plan's Daydream XP.
-    await page.getByTestId("plan-duplicate-btn").click();
+    const isMobile = testInfo.project.name === "mobile";
+    if (isMobile) {
+      await page.getByTestId("plan-switcher-mobile-trigger").click();
+      await page.getByTestId("plan-mobile-duplicate-btn").click();
+    } else {
+      await page.getByTestId("plan-duplicate-btn").click();
+    }
     await page.getByRole("button", { name: "完成打卡" }).first().click();
     await expect(page.getByRole("button", { name: "已打卡" }).first()).toBeVisible();
-    await page.getByTestId("plan-delete-btn").click();
-    await page.getByTestId("plan-duplicate-btn").click();
+    if (isMobile) {
+      await page.getByTestId("plan-switcher-mobile-trigger").click();
+      await page.getByTestId("plan-mobile-delete-btn").click();
+      await page.getByTestId("plan-switcher-mobile-trigger").click();
+      await page.getByTestId("plan-mobile-duplicate-btn").click();
+    } else {
+      await page.getByTestId("plan-delete-btn").click();
+      await page.getByTestId("plan-duplicate-btn").click();
+    }
     await expect(page.getByRole("button", { name: "已打卡" })).toHaveCount(0);
 
     errors.assertNoErrors();
@@ -304,10 +325,18 @@ test.describe("CUHKSZ Timetable E2E & WCAG 2.2 Accessibility", () => {
     }
 
     // Inline plan rename must pass WCAG 2.2 AA (form outside role="tablist").
-    await page.getByTestId("plan-rename-btn").click();
+    if (isMobile) {
+      await page.getByTestId("plan-switcher-mobile-trigger").click();
+      await page.getByTestId("plan-mobile-rename-btn").click();
+    } else {
+      await page.getByTestId("plan-rename-btn").click();
+    }
     await expect(page.getByLabel("重命名方案")).toBeVisible();
     await assertZeroAxeViolations(page, `${testInfo.project.name} plan rename light`);
     await page.keyboard.press("Escape");
+    if (isMobile) {
+      await page.keyboard.press("Escape");
+    }
 
     // Open calendar block popover and verify WCAG 2.2 AA (24px color swatches + destructive contrast).
     if (isMobile) {
@@ -336,6 +365,118 @@ test.describe("CUHKSZ Timetable E2E & WCAG 2.2 Accessibility", () => {
     await expect(page.getByTestId("daydream-panel")).toBeVisible();
     await page.getByRole("tab", { name: /神仙湖夜色/ }).click();
     await assertZeroAxeViolations(page, `${testInfo.project.name} daydream postcard dark`);
+
+    expect(errors.pageErrors, "Expected 0 uncaught page errors").toEqual([]);
+  });
+
+  test("keeps mobile chrome compact (<= 210px before calendar) and unifies clear-plan with undo and live announcements", async ({
+    page,
+  }, testInfo) => {
+    const errors = trackPageErrors(page);
+    const isMobile = testInfo.project.name === "mobile";
+
+    await gotoAndWaitForCatalog(page);
+    await page.getByRole("button", { name: "载入示例课表" }).click();
+    await expect(page.getByTestId("summary")).toContainText("已选 4 门");
+
+    // Zero duplicate standalone 清空课表 button on either mobile or desktop.
+    await expect(page.getByRole("button", { name: "清空课表" })).toHaveCount(0);
+
+    if (isMobile) {
+      await page.getByRole("tab", { name: /周课表/ }).click();
+      await expect(page.getByRole("group", { name: /STA2001/ }).first()).toBeVisible();
+
+      const calendarTop = await page.evaluate(() => {
+        const calendar =
+          document.querySelector('[data-testid="load-insights-strip"]')?.nextElementSibling ??
+          document.querySelector("main");
+        return calendar ? Math.round(calendar.getBoundingClientRect().top) : 9999;
+      });
+      expect(
+        calendarTop,
+        `Expected calendar region to start at y <= 210px on 390x844 mobile (got ${calendarTop}px)`,
+      ).toBeLessThanOrEqual(210);
+
+      // Expand LoadInsightsStrip chip on mobile and verify metrics expand cleanly.
+      const toggle = page.getByTestId("load-insights-mobile-toggle");
+      await expect(toggle).toHaveAttribute("aria-expanded", "false");
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-expanded", "true");
+      await expect(page.getByTestId("insight-time-span")).toBeVisible();
+      await toggle.click();
+
+      // Clear active plan from mobile PlanSwitcher popover.
+      await page.getByTestId("plan-switcher-mobile-trigger").click();
+      await page.getByTestId("plan-mobile-clear-btn").click();
+    } else {
+      await expect(page.getByTestId("plan-clear-btn")).toHaveCount(1);
+      await page.getByTestId("plan-clear-btn").click();
+    }
+
+    await expect(page.getByTestId("course-live-region")).toHaveText("已清空「Plan A」的 4 门课程");
+    const undoToast = page.locator("[data-sonner-toast]").first();
+    await expect(undoToast).toBeVisible();
+    await undoToast.getByRole("button", { name: "撤销" }).click();
+    await expect(page.getByTestId("course-live-region")).toHaveText("已恢复「Plan A」的 4 门课程");
+    await expect(page.getByTestId("summary")).toContainText("已选 4 门");
+
+    await assertNoHorizontalOverflow(page, `${testInfo.project.name} unified clear`);
+    errors.assertNoErrors();
+  });
+
+  test("persists Campus Daydream soundscape across view switches and aligns weekday free-day metrics", async ({
+    page,
+  }, testInfo) => {
+    const errors = trackPageErrors(page);
+
+    await gotoAndWaitForCatalog(page);
+    await page.getByRole("button", { name: "载入示例课表" }).click();
+    await expect(page.getByTestId("summary")).toContainText("已选 4 门");
+
+    // Default 4-course Mon-Thu schedule has 1 free weekday (周五) in both LoadInsightsStrip and Daydream.
+    if (testInfo.project.name === "desktop") {
+      await expect(page.getByTestId("insight-free-days")).toContainText("周五无课");
+    }
+
+    // No soundscape pill before user starts playback.
+    await expect(page.getByTestId("soundscape-mini-player")).toHaveCount(0);
+
+    // Open 白日梦境, verify unified 1 free day, and start 神仙湖微雨.
+    await page.getByRole("button", { name: "白日梦境" }).click();
+    await expect(page.getByTestId("daydream-panel")).toBeVisible();
+    await expect(page.getByTestId("daydream-panel")).toContainText("1 天");
+
+    const daydreamPanel = page.getByTestId("daydream-panel");
+    await daydreamPanel.getByRole("tab", { name: /神仙湖夜色/ }).click();
+    const rainBtn = daydreamPanel.getByRole("button", { name: /神仙湖微雨/ });
+    await rainBtn.click();
+    await expect(rainBtn).toHaveAttribute("aria-pressed", "true");
+    await expect(daydreamPanel.getByText("播放中")).toBeVisible();
+
+    // Return to 排课表: mini-player pill stays visible and WCAG 2.2 AA clean.
+    await page.getByRole("button", { name: "返回排课表" }).click();
+    await expect(page.getByTestId("soundscape-mini-player")).toBeVisible();
+    await expect(page.getByTestId("soundscape-mini-title")).toContainText("神仙湖微雨");
+    await assertNoHorizontalOverflow(page, `${testInfo.project.name} soundscape pill active`);
+    await assertZeroAxeViolations(page, `${testInfo.project.name} soundscape pill active`);
+
+    // Reopen 白日梦境: preset remains active and playing.
+    await page.getByRole("button", { name: "白日梦境" }).click();
+    await daydreamPanel.getByRole("tab", { name: /神仙湖夜色/ }).click();
+    await expect(daydreamPanel.getByRole("button", { name: /神仙湖微雨/ })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(daydreamPanel.getByText("播放中")).toBeVisible();
+
+    // Stop from header mini-player: pill disappears and preset resets to 已静音.
+    await page.getByTestId("soundscape-mini-stop").click();
+    await expect(page.getByTestId("soundscape-mini-player")).toHaveCount(0);
+    await expect(daydreamPanel.getByRole("button", { name: /神仙湖微雨/ })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    await expect(daydreamPanel.getByText("已静音")).toBeVisible();
 
     expect(errors.pageErrors, "Expected 0 uncaught page errors").toEqual([]);
   });

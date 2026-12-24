@@ -33,11 +33,8 @@ import {
   saveCompletedQuestIds,
 } from "@/lib/schedule/daydream";
 import { downloadPostcardPng } from "@/lib/schedule/postcard";
-import {
-  SOUNDSCAPE_PRESETS,
-  SoundscapeEngine,
-  type SoundscapeMood,
-} from "@/lib/schedule/soundscape";
+import { SOUNDSCAPE_PRESETS, type SoundscapeMood } from "@/lib/schedule/soundscape";
+import { useSoundscape } from "@/lib/schedule/useSoundscape";
 import { addCourse, blocksForTerm, EMPTY_STATE, resolveBlocks } from "@/lib/schedule/state";
 import { dayLabel, formatRange } from "@/lib/schedule/time";
 import type { Block, Course, TermFilter } from "@/lib/schedule/types";
@@ -54,6 +51,12 @@ export interface CampusDaydreamPanelProps {
   scheduleName: string;
   selectedTerm: TermFilter;
   termLabel?: string | undefined;
+  activeMood?: SoundscapeMood | null;
+  isSoundscapePlaying?: boolean;
+  soundscapeVolume?: number;
+  onToggleMood?: (mood: SoundscapeMood, title: string) => void;
+  onSoundscapeVolumeChange?: (volume: number) => void;
+  onStopSoundscape?: () => void;
   onLoadExample: () => void;
   onReturnToSchedule: () => void;
 }
@@ -67,6 +70,11 @@ export const CampusDaydreamPanel = memo(function CampusDaydreamPanel({
   scheduleName,
   selectedTerm,
   termLabel,
+  activeMood: controlledMood,
+  isSoundscapePlaying: controlledIsPlaying,
+  soundscapeVolume: controlledVolume,
+  onToggleMood: controlledToggleMood,
+  onSoundscapeVolumeChange: controlledVolumeChange,
   onLoadExample,
   onReturnToSchedule,
 }: CampusDaydreamPanelProps) {
@@ -77,14 +85,25 @@ export const CampusDaydreamPanel = memo(function CampusDaydreamPanel({
   const [friendInput, setFriendInput] = useState("");
   const [activeFriendPresetId, setActiveFriendPresetId] = useState<string | null>(null);
   const [friendError, setFriendError] = useState<string | null>(null);
-  const [activeMood, setActiveMood] = useState<SoundscapeMood | null>(null);
-  const [volume, setVolume] = useState(0.45);
   const [copiedPostcard, setCopiedPostcard] = useState(false);
   const [downloadingPostcard, setDownloadingPostcard] = useState(false);
   const [savedPostcardPng, setSavedPostcardPng] = useState(false);
   const [liveStatus, setLiveStatus] = useState("");
 
-  const engineRef = useRef<SoundscapeEngine | null>(null);
+  const isSoundscapeControlled = controlledToggleMood !== undefined;
+  const fallbackSoundscape = useSoundscape({
+    enabled: !isSoundscapeControlled,
+    onAnnounce: setLiveStatus,
+  });
+
+  const activeMood = isSoundscapeControlled
+    ? (controlledMood ?? null)
+    : fallbackSoundscape.activeMood;
+  const isSoundscapePlaying = isSoundscapeControlled
+    ? (controlledIsPlaying ?? Boolean(controlledMood))
+    : fallbackSoundscape.isPlaying;
+  const volume = isSoundscapeControlled ? (controlledVolume ?? 0.45) : fallbackSoundscape.volume;
+
   const copyTimerRef = useRef<number | null>(null);
   const saveTimerRef = useRef<number | null>(null);
   const deferredFriendInput = useDeferredValue(friendInput);
@@ -94,11 +113,7 @@ export const CampusDaydreamPanel = memo(function CampusDaydreamPanel({
   }, [scheduleId, selectedTerm]);
 
   useEffect(() => {
-    const engine = new SoundscapeEngine();
-    engineRef.current = engine;
     return () => {
-      engine.dispose();
-      engineRef.current = null;
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
       if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
     };
@@ -207,21 +222,19 @@ export const CampusDaydreamPanel = memo(function CampusDaydreamPanel({
   };
 
   const handleToggleMood = (mood: SoundscapeMood, title: string) => {
-    const engine = engineRef.current;
-    if (activeMood === mood) {
-      engine?.stop();
-      setActiveMood(null);
-      setLiveStatus(`已停止播放${title}`);
+    if (isSoundscapeControlled) {
+      controlledToggleMood(mood, title);
       return;
     }
-    engine?.start(mood, volume);
-    setActiveMood(mood);
-    setLiveStatus(`正在播放校园声景：${title}`);
+    fallbackSoundscape.toggleMood(mood, title);
   };
 
   const handleVolumeChange = (nextVolume: number) => {
-    setVolume(nextVolume);
-    engineRef.current?.setVolume(nextVolume);
+    if (isSoundscapeControlled) {
+      controlledVolumeChange?.(nextVolume);
+      return;
+    }
+    fallbackSoundscape.setVolume(nextVolume);
   };
 
   const handleCopyPostcard = async () => {
@@ -301,6 +314,14 @@ export const CampusDaydreamPanel = memo(function CampusDaydreamPanel({
                 <Sparkles className="size-3" aria-hidden="true" />
                 平行学期 · {persona.badge}
               </span>
+              {selectedTerm !== "ALL" && termLabel && (
+                <span
+                  data-testid="daydream-term-scope"
+                  className="inline-flex items-center rounded-full border border-border bg-background/85 px-2 py-0.5 text-[11px] font-medium text-foreground"
+                >
+                  {termLabel}学期视图
+                </span>
+              )}
               <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
                 <MapPin className="size-3" aria-hidden="true" />
                 {persona.campusCoordinate}
@@ -350,7 +371,9 @@ export const CampusDaydreamPanel = memo(function CampusDaydreamPanel({
             </blockquote>
             <dl className="mt-3.5 grid grid-cols-3 gap-2 border-t border-border/70 pt-3 text-center">
               <div>
-                <dt className="text-[11px] text-muted-foreground">已选课程</dt>
+                <dt className="text-[11px] text-muted-foreground">
+                  {selectedTerm !== "ALL" && termLabel ? `${termLabel}课程` : "已选课程"}
+                </dt>
                 <dd className="font-semibold tabular-nums text-foreground">
                   {persona.stats.courseCount} 门
                 </dd>
@@ -790,10 +813,15 @@ export const CampusDaydreamPanel = memo(function CampusDaydreamPanel({
                 <Headphones className="size-4 text-daydream" aria-hidden="true" />
                 <h3 className="font-display text-base font-semibold">神仙湖校园声景台</h3>
               </div>
-              {activeMood ? (
+              {activeMood && isSoundscapePlaying ? (
                 <span className="inline-flex items-center gap-1 rounded-full bg-daydream-soft px-2 py-0.5 text-[11px] font-medium text-daydream-foreground">
                   <Volume2 className="size-3" aria-hidden="true" />
                   播放中
+                </span>
+              ) : activeMood ? (
+                <span className="inline-flex items-center gap-1 rounded-full border border-daydream/30 bg-background px-2 py-0.5 text-[11px] font-medium text-daydream-foreground">
+                  <VolumeX className="size-3" aria-hidden="true" />
+                  已暂停
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
@@ -809,7 +837,7 @@ export const CampusDaydreamPanel = memo(function CampusDaydreamPanel({
 
             <div className="mt-4 grid gap-2.5 sm:grid-cols-2">
               {SOUNDSCAPE_PRESETS.map((preset) => {
-                const playing = activeMood === preset.id;
+                const playing = activeMood === preset.id && isSoundscapePlaying;
                 return (
                   <button
                     key={preset.id}

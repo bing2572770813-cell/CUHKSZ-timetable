@@ -1,5 +1,14 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { CalendarDays, Columns2, GraduationCap, ListChecks, Loader2, Sparkles } from "lucide-react";
+import {
+  CalendarDays,
+  Columns2,
+  Download,
+  GraduationCap,
+  ListChecks,
+  Loader2,
+  MoreVertical,
+  Sparkles,
+} from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
@@ -10,9 +19,11 @@ import { LoadInsightsStrip } from "@/components/schedule/LoadInsightsStrip";
 import { PlanSwitcher } from "@/components/schedule/PlanSwitcher";
 import { ShareButton } from "@/components/schedule/ShareButton";
 import { SharedPlanBanner } from "@/components/schedule/SharedPlanBanner";
+import { SoundscapeMiniPlayer } from "@/components/schedule/SoundscapeMiniPlayer";
 import { ThemeToggle } from "@/components/schedule/ThemeToggle";
 import { WeekCalendar } from "@/components/schedule/WeekCalendar";
 import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { computeScheduleInsights } from "@/lib/schedule/analytics";
 import {
   EXAMPLE_CODES,
@@ -80,6 +91,7 @@ import type {
   TermFilter,
 } from "@/lib/schedule/types";
 import { decodeState, encodeState, type PlanSearch } from "@/lib/schedule/url-state";
+import { useSoundscape } from "@/lib/schedule/useSoundscape";
 import { sanitizeSearchParam } from "@/lib/security";
 import { cn } from "@/lib/utils";
 
@@ -492,6 +504,14 @@ function Index() {
       displayedCourseCodes.reduce((sum, code) => sum + (courseByCode.get(code)?.credits ?? 0), 0),
     [displayedCourseCodes, courseByCode],
   );
+  const isTermFiltered = selectedTerm !== "ALL";
+  const hasAllTermDiff =
+    isTermFiltered &&
+    (displayedCourseCodes.length !== state.selections.length || displayedCredits !== credits);
+
+  const [exportDialogOpen, setExportDialogOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const soundscape = useSoundscape({ onAnnounce: setLiveAnnouncement });
 
   // Keep latest values in refs so memoized child components receive stable callback identities
   // and hover highlights (highlightedCode) never trigger cascade re-renders.
@@ -578,25 +598,6 @@ function Index() {
     [addByCode, setState],
   );
 
-  // 清空与移除都是破坏性操作：即时生效，但给 5 秒撤销窗口。
-  const clearTimetable = useCallback(() => {
-    const previous = stateRef.current;
-    if (previous.selections.length === 0) return;
-    setHighlightedCode(null);
-    setState(EMPTY_STATE);
-    setLiveAnnouncement(`已清空 ${previous.selections.length} 门课程`);
-    toast(`已清空 ${previous.selections.length} 门课程`, {
-      description: "整张课表已移除",
-      action: {
-        label: "撤销",
-        onClick: () => {
-          setState(previous);
-          setLiveAnnouncement(`已恢复 ${previous.selections.length} 门课程`);
-        },
-      },
-    });
-  }, [setState]);
-
   const removeByCode = useCallback(
     (code: string) => {
       const currentState = stateRef.current;
@@ -680,6 +681,10 @@ function Index() {
     setMainView("schedule");
   }, []);
 
+  const handleOpenDaydream = useCallback(() => {
+    setMainView("daydream");
+  }, []);
+
   const handleSelectPlan = useCallback((id: string) => {
     setHighlightedCode(null);
     setStore((prev) => switchPlan(prev, id));
@@ -718,12 +723,17 @@ function Index() {
     const previousStore = storeRef.current;
     const target = previousStore.plans.find((p) => p.id === id);
     if (!target || target.state.selections.length === 0) return;
+    const count = target.state.selections.length;
     setHighlightedCode(null);
     setStore((prev) => clearPlan(prev, id));
-    toast(`已清空「${target.name}」的 ${target.state.selections.length} 门课程`, {
+    setLiveAnnouncement(`已清空「${target.name}」的 ${count} 门课程`);
+    toast(`已清空「${target.name}」的 ${count} 门课程`, {
       action: {
         label: "撤销",
-        onClick: () => setStore(previousStore),
+        onClick: () => {
+          setStore(previousStore);
+          setLiveAnnouncement(`已恢复「${target.name}」的 ${count} 门课程`);
+        },
       },
     });
   }, []);
@@ -880,63 +890,125 @@ function Index() {
         {liveAnnouncement}
       </div>
       <header className="border-b border-border bg-card/70">
-        <div className="mx-auto grid w-full max-w-[1500px] gap-3 px-3.5 py-3.5 sm:px-4 sm:py-4 md:grid-cols-[minmax(0,1fr)_auto] md:items-center">
-          <div className="min-w-0">
+        <div className="mx-auto flex w-full max-w-[1500px] items-center justify-between gap-2 px-3 py-1 sm:px-4 md:grid md:grid-cols-[minmax(0,1fr)_auto] md:gap-3 md:py-4">
+          <div className="min-w-0 shrink-0 md:shrink">
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-              <h1 className="font-display text-xl font-semibold tracking-tight sm:text-2xl">
+              <h1 className="font-display text-lg font-semibold tracking-tight md:text-2xl">
                 选课试排器
               </h1>
-              <span className="rounded-full border border-primary/30 bg-primary/10 px-2.5 py-0.5 text-xs font-semibold text-primary">
+              <span className="hidden items-center gap-1 rounded-full border border-primary/30 bg-primary/10 px-2.5 py-0.5 text-xs font-semibold text-primary md:inline-flex">
                 2026 <span lang="en">AI Vibe Coding</span> 大赛
               </span>
             </div>
-            <p className="mt-1 text-xs text-muted-foreground sm:text-sm">{DESCRIPTION}</p>
+            <p className="mt-1 hidden text-xs text-muted-foreground md:block md:text-sm">
+              {DESCRIPTION}
+            </p>
           </div>
-          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          <div className="flex min-w-0 flex-1 items-center justify-between gap-1.5 md:flex-initial md:justify-end md:gap-2">
             <p
-              className="mr-0.5 text-xs tabular-nums text-muted-foreground sm:mr-1 sm:text-sm"
+              className="truncate text-xs tabular-nums text-muted-foreground md:mr-1 md:text-sm"
               data-testid="summary"
             >
-              已选 <span className="font-semibold text-foreground">{state.selections.length}</span>{" "}
-              门 · <span className="font-semibold text-foreground">{credits}</span> 学分
+              {isTermFiltered && termLabel ? (
+                <>
+                  {termLabel}{" "}
+                  <span className="font-semibold text-foreground">
+                    {displayedCourseCodes.length}
+                  </span>{" "}
+                  门 · <span className="font-semibold text-foreground">{displayedCredits}</span>{" "}
+                  学分
+                  {hasAllTermDiff && (
+                    <span className="ml-1 text-[11px] text-muted-foreground/90">
+                      （共 {state.selections.length} 门 · {credits} 学分）
+                    </span>
+                  )}
+                </>
+              ) : (
+                <>
+                  已选{" "}
+                  <span className="font-semibold text-foreground">{state.selections.length}</span>{" "}
+                  门 · <span className="font-semibold text-foreground">{credits}</span> 学分
+                </>
+              )}
             </p>
-            <ExportMenu
-              scheduleName={activePlan.name}
-              blocks={blocks}
-              slots={slots}
-              conflictKeys={conflictKeys}
-              courses={courseByCode}
-              selectedTerm={selectedTerm}
-              credits={displayedCredits}
-              courseCount={displayedCourseCodes.length}
-            />
-            <ShareButton search={encoded} state={state} planName={activePlan.name} />
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={state.selections.length === 0}
-              onClick={clearTimetable}
-            >
-              清空课表
-            </Button>
-            <ThemeToggle />
+            <div className="flex shrink-0 items-center gap-1.5 md:gap-2">
+              <ExportMenu
+                scheduleName={activePlan.name}
+                blocks={blocks}
+                slots={slots}
+                conflictKeys={conflictKeys}
+                courses={courseByCode}
+                selectedTerm={selectedTerm}
+                credits={displayedCredits}
+                courseCount={displayedCourseCodes.length}
+                open={exportDialogOpen}
+                onOpenChange={setExportDialogOpen}
+                triggerClassName="hidden md:inline-flex"
+              />
+              <div className="hidden md:contents">
+                <ShareButton search={encoded} state={state} planName={activePlan.name} />
+              </div>
+              <ThemeToggle />
+              <div className="md:hidden">
+                <Popover open={moreMenuOpen} onOpenChange={setMoreMenuOpen}>
+                  <PopoverTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      data-testid="mobile-more-trigger"
+                      aria-label="更多课表操作"
+                      className="h-9 gap-1 px-2.5 text-xs"
+                    >
+                      <span>更多</span>
+                      <MoreVertical className="size-3.5" aria-hidden="true" />
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent
+                    align="end"
+                    data-testid="mobile-more-popover"
+                    className="w-56 p-2.5"
+                  >
+                    <div className="grid gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        data-testid="mobile-export-trigger"
+                        onClick={() => {
+                          setMoreMenuOpen(false);
+                          setExportDialogOpen(true);
+                        }}
+                        className="min-h-9 w-full justify-start gap-1.5"
+                      >
+                        <Download className="size-3.5" aria-hidden="true" />
+                        导出课表
+                      </Button>
+                      <div className="[&_button]:min-h-9 [&_button]:w-full [&_button]:justify-start">
+                        <ShareButton search={encoded} state={state} planName={activePlan.name} />
+                      </div>
+                    </div>
+                  </PopoverContent>
+                </Popover>
+              </div>
+            </div>
           </div>
         </div>
 
         {/* 【3 的位置】顶部主功能切换栏（排课表 / 修读进度 / 桌面对照） + 多方案切换栏 */}
         <nav
           aria-label="主视图切换"
-          className="border-t border-border/70 bg-background/60 px-3.5 py-2 sm:px-4"
+          className="border-t border-border/70 bg-background/60 px-3 py-1 sm:px-4 md:py-2"
         >
-          <div className="mx-auto flex w-full max-w-[1500px] flex-wrap items-center justify-between gap-2.5">
-            <div className="flex flex-wrap items-center gap-2">
+          <div className="mx-auto flex w-full max-w-[1500px] flex-wrap items-center justify-between gap-1.5 md:gap-2.5">
+            <div className="flex min-w-0 flex-wrap items-center gap-1 md:gap-2">
               <Button
                 type="button"
                 size="sm"
                 aria-pressed={mainView === "schedule"}
                 variant={mainView === "schedule" ? "default" : "outline"}
                 onClick={() => setMainView("schedule")}
-                className="gap-1.5"
+                className="h-9 gap-1 px-2 text-xs md:h-8 md:gap-1.5 md:px-3"
               >
                 <CalendarDays className="size-3.5" aria-hidden="true" />
                 排课表
@@ -949,9 +1021,9 @@ function Index() {
                 onMouseEnter={prefetchDegreeProgress}
                 onFocus={prefetchDegreeProgress}
                 onClick={() => setMainView("progress")}
-                className="gap-1.5"
+                className="h-9 gap-1 px-2 text-xs md:h-8 md:gap-1.5 md:px-3"
               >
-                <GraduationCap className="size-3.5" aria-hidden="true" />
+                <GraduationCap className="hidden size-3.5 md:inline-block" aria-hidden="true" />
                 专业修读进度
               </Button>
               <Button
@@ -976,15 +1048,24 @@ function Index() {
                 onFocus={prefetchDaydream}
                 onClick={() => setMainView("daydream")}
                 className={cn(
-                  "gap-1.5",
+                  "h-9 gap-1 px-2 text-xs md:h-8 md:gap-1.5 md:px-3",
                   mainView === "daydream"
                     ? "bg-daydream text-primary-foreground hover:bg-daydream/90"
                     : "border-daydream/40 text-daydream-foreground hover:bg-daydream-soft",
                 )}
               >
-                <Sparkles className="size-3.5" aria-hidden="true" />
+                <Sparkles className="hidden size-3.5 md:inline-block" aria-hidden="true" />
                 白日梦境
               </Button>
+              <SoundscapeMiniPlayer
+                activeMood={soundscape.activeMood}
+                isPlaying={soundscape.isPlaying}
+                volume={soundscape.volume}
+                onTogglePlayPause={soundscape.togglePlayPause}
+                onVolumeChange={soundscape.setVolume}
+                onStop={soundscape.stop}
+                onOpenDaydream={handleOpenDaydream}
+              />
             </div>
 
             {mainView !== "progress" && (
@@ -992,6 +1073,7 @@ function Index() {
                 plans={store.plans}
                 activeId={store.activeId}
                 courses={courseByCode}
+                termFiltered={isTermFiltered}
                 onSelect={handleSelectPlan}
                 onCreate={handleCreatePlan}
                 onDuplicate={handleDuplicatePlan}
@@ -1005,11 +1087,11 @@ function Index() {
 
         {/* 移动端视图切换栏（仅在“排课表”视图且 lg 以下显示） */}
         {mainView === "schedule" && (
-          <div className="border-t border-border/70 bg-muted/30 px-3.5 py-2 lg:hidden">
+          <div className="border-t border-border/70 bg-muted/30 px-3 py-1 lg:hidden">
             <div
               role="tablist"
               aria-label="移动端视图切换"
-              className="mx-auto grid max-w-md grid-cols-2 gap-1.5 rounded-lg bg-muted p-1"
+              className="mx-auto grid max-w-md grid-cols-2 gap-1 rounded-lg bg-muted p-0.5"
             >
               <button
                 type="button"
@@ -1017,7 +1099,7 @@ function Index() {
                 aria-selected={mobileTab === "panel"}
                 onClick={() => setMobileTab("panel")}
                 className={cn(
-                  "flex min-h-9 cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
+                  "flex min-h-9 cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
                   mobileTab === "panel"
                     ? "bg-background text-foreground shadow-xs"
                     : "text-muted-foreground hover:text-foreground",
@@ -1032,7 +1114,7 @@ function Index() {
                 aria-selected={mobileTab === "calendar"}
                 onClick={() => setMobileTab("calendar")}
                 className={cn(
-                  "flex min-h-9 cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
+                  "flex min-h-9 cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
                   mobileTab === "calendar"
                     ? "bg-background text-foreground shadow-xs"
                     : "text-muted-foreground hover:text-foreground",
@@ -1049,7 +1131,7 @@ function Index() {
       <main
         id="main-content"
         tabIndex={-1}
-        className="mx-auto w-full max-w-[1500px] flex-1 px-3.5 py-3.5 focus:outline-hidden sm:px-4 sm:py-4"
+        className="mx-auto w-full max-w-[1500px] flex-1 px-3 py-2 focus:outline-hidden sm:px-4 md:py-4"
       >
         {pendingSharedPlan && (
           <SharedPlanBanner
@@ -1108,6 +1190,12 @@ function Index() {
               scheduleName={activePlan.name}
               selectedTerm={selectedTerm}
               termLabel={termLabel}
+              activeMood={soundscape.activeMood}
+              isSoundscapePlaying={soundscape.isPlaying}
+              soundscapeVolume={soundscape.volume}
+              onToggleMood={soundscape.toggleMood}
+              onSoundscapeVolumeChange={soundscape.setVolume}
+              onStopSoundscape={soundscape.stop}
               onLoadExample={handleLoadExample}
               onReturnToSchedule={handleReturnToSchedule}
             />

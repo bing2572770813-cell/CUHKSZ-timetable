@@ -4,6 +4,7 @@ import { lazy, memo, Suspense, useCallback, useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { Slot } from "@/lib/schedule/conflicts";
 import type { Block, CourseLookup, TermFilter } from "@/lib/schedule/types";
+import { cn } from "@/lib/utils";
 
 const loadExportStudioDialog = () =>
   import("./ExportStudioDialog").then((m) => ({ default: m.ExportStudioDialog }));
@@ -19,6 +20,9 @@ export interface ExportMenuProps {
   selectedTerm: TermFilter;
   credits: number;
   courseCount: number;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  triggerClassName?: string;
 }
 
 export const ExportMenu = memo(function ExportMenu({
@@ -30,8 +34,13 @@ export const ExportMenu = memo(function ExportMenu({
   selectedTerm,
   credits,
   courseCount,
+  open: controlledOpen,
+  onOpenChange,
+  triggerClassName,
 }: ExportMenuProps) {
-  const [open, setOpen] = useState(false);
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
+  const open = controlledOpen ?? uncontrolledOpen;
+  const setOpen = onOpenChange ?? setUncontrolledOpen;
 
   const prefetchStudio = useCallback(() => {
     void loadExportStudioDialog();
@@ -47,7 +56,7 @@ export const ExportMenu = memo(function ExportMenu({
         onMouseEnter={prefetchStudio}
         onFocus={prefetchStudio}
         onClick={() => setOpen(true)}
-        className="gap-1.5"
+        className={cn("gap-1.5", triggerClassName)}
       >
         <Download className="size-3.5" aria-hidden="true" />
         导出课表
