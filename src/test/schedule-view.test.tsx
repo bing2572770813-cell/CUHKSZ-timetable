@@ -976,7 +976,7 @@ describe("on-grid section switching mode in WeekCalendar", () => {
     );
 
     // Open ACT2111 popover
-    const monBlock = screen.getByRole("group", { name: /ACT2111 LEC 04，周一/ });
+    const monBlock = screen.getByRole("button", { name: /ACT2111 LEC 04.*周一/ });
     fireEvent.click(monBlock);
 
     // Multi-section LEC shows grid switch trigger; single-section TUT does not
@@ -1052,7 +1052,7 @@ describe("on-grid section switching mode in WeekCalendar", () => {
     );
 
     const enterMode = () => {
-      fireEvent.click(screen.getByRole("group", { name: /ACT2111 LEC 04，周一/ }));
+      fireEvent.click(screen.getByRole("button", { name: /ACT2111 LEC 04.*周一/ }));
       fireEvent.click(screen.getByTestId("switch-on-grid-ACT2111-LEC"));
       expect(screen.getByTestId("section-switch-banner")).toBeTruthy();
     };
