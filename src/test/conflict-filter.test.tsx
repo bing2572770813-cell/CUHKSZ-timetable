@@ -45,7 +45,11 @@ function search(value: string) {
 describe("course list disclosure", () => {
   it("shows a prompt instead of thousands of rows before any criteria", () => {
     const { container } = renderPanel();
-    expect(container.textContent).toContain("输入课号或课名开始");
+    expect(container.textContent).toContain("输入课号、课名或教师开始");
+    expect(screen.getByLabelText("搜索课程")).toHaveAttribute(
+      "placeholder",
+      "按课号、课名或教师搜索，如 STA2001",
+    );
     expect(screen.queryAllByTestId(/^available-/)).toHaveLength(0);
   });
 });
@@ -421,5 +425,190 @@ describe("advanced filter drawer layout", () => {
       expect(child.className).not.toContain("col-start-2");
     }
     expect(drawer.textContent).toContain("周历只画该学期的班别");
+  });
+});
+
+describe("instructor search and row display", () => {
+  it("matches instructors case-insensitively and in reversed token order, and renders matched badges", () => {
+    renderPanel(EMPTY_STATE);
+
+    search("huang");
+    const actRow = screen.getByTestId("available-ACT2111");
+    expect(actRow.textContent).toContain("教师匹配");
+    expect(actRow.textContent).toContain("Xinyi HUANG");
+    expect(actRow.textContent).toContain("Kanyuan HUANG");
+
+    // Reversed token order still matches single instructor names
+    search("huang xinyi");
+    const reversedRow = screen.getByTestId("available-ACT2111");
+    expect(reversedRow.textContent).toContain("教师匹配");
+    expect(reversedRow.textContent).toContain("Xinyi HUANG");
+    expect(reversedRow.textContent).not.toContain("Kanyuan HUANG");
+
+    // Semicolon-delimited co-taught instructors are individually searchable
+    search("tsang waipong");
+    const coTaughtRow = screen.getByTestId("available-ACT2111");
+    expect(coTaughtRow.textContent).toContain("Waipong TSANG");
+    expect(coTaughtRow.textContent).not.toContain("Paige CHEN");
+
+    // Placeholder "待定" is excluded from instructor search
+    search("待定");
+    expect(screen.queryAllByTestId(/^available-/)).toHaveLength(0);
+  });
+
+  it("scopes instructor matches to selectedTerm on two-term courses", () => {
+    const twoTermCourse = {
+      code: "DUAL3001",
+      name: "双学期测试课程",
+      credits: 3,
+      language: "English",
+      quota: 50,
+      school: "SME",
+      level: "UG" as const,
+      terms: ["FALL" as const, "SPRING" as const],
+      prerequisites: [],
+      exclusions: [],
+      note: "",
+      sections: [
+        {
+          id: "FALL_L01",
+          term: "FALL" as const,
+          type: "LEC" as const,
+          label: "LEC 01",
+          instructor: "Alice FALLPROF",
+          meetings: [{ day: 1, start: 630, end: 710, location: "A101" }],
+        },
+        {
+          id: "SPRING_L01",
+          term: "SPRING" as const,
+          type: "LEC" as const,
+          label: "LEC 01",
+          instructor: "Bob SPRINGPROF",
+          meetings: [{ day: 2, start: 630, end: 710, location: "B101" }],
+        },
+      ],
+    };
+
+    const { rerender } = render(
+      <ControlPanel
+        courses={[twoTermCourse]}
+        allCourses={[twoTermCourse]}
+        selectedTerm="FALL"
+        onSelectTerm={handler}
+        selectedLevel="ALL"
+        onSelectLevel={handler}
+        state={EMPTY_STATE}
+        conflictCodes={new Set()}
+        exclusionCodes={new Set()}
+        onAdd={handler}
+        onRemove={handler}
+        onPick={handler}
+        onColors={handler}
+        onMeetings={handler}
+        onResetMeetings={handler}
+        onLoadExample={handler}
+      />,
+    );
+
+    search("SPRINGPROF");
+    expect(screen.queryByTestId("available-DUAL3001")).toBeNull();
+
+    search("FALLPROF");
+    expect(screen.getByTestId("available-DUAL3001").textContent).toContain("Alice FALLPROF");
+
+    rerender(
+      <ControlPanel
+        courses={[twoTermCourse]}
+        allCourses={[twoTermCourse]}
+        selectedTerm="SPRING"
+        onSelectTerm={handler}
+        selectedLevel="ALL"
+        onSelectLevel={handler}
+        state={EMPTY_STATE}
+        conflictCodes={new Set()}
+        exclusionCodes={new Set()}
+        onAdd={handler}
+        onRemove={handler}
+        onPick={handler}
+        onColors={handler}
+        onMeetings={handler}
+        onResetMeetings={handler}
+        onLoadExample={handler}
+      />,
+    );
+
+    expect(screen.queryByTestId("available-DUAL3001")).toBeNull();
+    search("SPRINGPROF");
+    expect(screen.getByTestId("available-DUAL3001").textContent).toContain("Bob SPRINGPROF");
+  });
+
+  it("shows primary lecture instructor in metadata when searching by code and omits 待定", () => {
+    const namedCourse = {
+      code: "META1001",
+      name: "有教师课程",
+      credits: 3,
+      language: "English",
+      quota: 60,
+      school: "SDS",
+      level: "UG" as const,
+      terms: ["FALL" as const],
+      prerequisites: [],
+      exclusions: [],
+      note: "",
+      sections: [
+        {
+          id: "FALL_L01",
+          term: "FALL" as const,
+          type: "LEC" as const,
+          label: "LEC 01",
+          instructor: "Xinyi HUANG",
+          meetings: [{ day: 1, start: 630, end: 710, location: "A101" }],
+        },
+      ],
+    };
+    const tbaCourse = {
+      ...namedCourse,
+      code: "META1002",
+      name: "无教师课程",
+      sections: [
+        {
+          id: "FALL_L01",
+          term: "FALL" as const,
+          type: "LEC" as const,
+          label: "LEC 01",
+          instructor: "待定",
+          meetings: [{ day: 2, start: 630, end: 710, location: "A102" }],
+        },
+      ],
+    };
+
+    render(
+      <ControlPanel
+        courses={[namedCourse, tbaCourse]}
+        allCourses={[namedCourse, tbaCourse]}
+        selectedTerm="ALL"
+        onSelectTerm={handler}
+        selectedLevel="ALL"
+        onSelectLevel={handler}
+        state={EMPTY_STATE}
+        conflictCodes={new Set()}
+        exclusionCodes={new Set()}
+        onAdd={handler}
+        onRemove={handler}
+        onPick={handler}
+        onColors={handler}
+        onMeetings={handler}
+        onResetMeetings={handler}
+        onLoadExample={handler}
+      />,
+    );
+
+    search("META100");
+    const namedRow = screen.getByTestId("available-META1001");
+    expect(namedRow.textContent).toContain("Xinyi HUANG");
+    expect(namedRow.textContent).not.toContain("教师匹配");
+
+    const tbaRow = screen.getByTestId("available-META1002");
+    expect(tbaRow.textContent).not.toContain("待定");
   });
 });

@@ -98,6 +98,10 @@ export const TIME_SLOT_BIT = {
 export interface CourseIndexEntry {
   readonly codeLower: string;
   readonly nameLower: string;
+  readonly instructors: readonly string[];
+  readonly instructorsLower: readonly string[];
+  readonly instructorsByTerm: Readonly<Record<Term, readonly string[]>>;
+  readonly instructorsLowerByTerm: Readonly<Record<Term, readonly string[]>>;
   readonly sectionsByType: Readonly<Record<SectionType, readonly Section[]>>;
   readonly sectionsByTypeByTerm: Readonly<
     Record<Term, Readonly<Record<SectionType, readonly Section[]>>>

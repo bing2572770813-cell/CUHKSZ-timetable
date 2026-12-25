@@ -6,7 +6,10 @@ import {
   buildCourseSearchIndex,
   COURSE_CATALOG_URL,
   getLoadedCourseCatalog,
+  getMatchedInstructors,
   loadCourseCatalog,
+  matchesCourseInstructor,
+  parseInstructorNames,
   resetCourseCatalogCache,
 } from "@/lib/schedule/catalog";
 import { decodeCourseCatalog, encodeCourseCatalog } from "@/lib/schedule/catalogCodec";
@@ -1047,5 +1050,82 @@ describe("compact tuple course catalog & preload", () => {
       fetchSpy.mockRestore();
       resetCourseCatalogCache();
     }
+  });
+
+  it("indexes section instructors with semicolon splitting, 待定 exclusion, deduplication, and term separation", () => {
+    expect(parseInstructorNames("Paige CHEN; Waipong TSANG ; 待定 ; ; ")).toEqual([
+      "Paige CHEN",
+      "Waipong TSANG",
+    ]);
+    expect(parseInstructorNames("待定")).toEqual([]);
+    expect(parseInstructorNames("")).toEqual([]);
+
+    const twoTermCourse: Course = {
+      ...ALPHA,
+      code: "INST3001",
+      name: "双学期教师测试课",
+      terms: ["FALL", "SPRING"],
+      sections: [
+        {
+          ...section("FALL_L01", "LEC", 1),
+          term: "FALL",
+          instructor: "待定",
+        },
+        {
+          ...section("FALL_L02", "LEC", 2),
+          term: "FALL",
+          instructor: "Xinyi HUANG",
+        },
+        {
+          ...section("FALL_L03", "LEC", 3),
+          term: "FALL",
+          instructor: "xinyi huang; Paige CHEN;Waipong TSANG",
+        },
+        {
+          ...section("SPRING_L01", "LEC", 4),
+          term: "SPRING",
+          instructor: "Jie HUANG; 待定",
+        },
+      ],
+    };
+
+    const index = buildCourseSearchIndex([twoTermCourse]);
+    const entry = index.get("INST3001");
+    expect(entry).toBeDefined();
+
+    expect(entry?.instructors).toEqual(["Xinyi HUANG", "Paige CHEN", "Waipong TSANG", "Jie HUANG"]);
+    expect(entry?.instructorsLower).toEqual([
+      "xinyi huang",
+      "paige chen",
+      "waipong tsang",
+      "jie huang",
+    ]);
+    expect(entry?.instructorsByTerm.FALL).toEqual(["Xinyi HUANG", "Paige CHEN", "Waipong TSANG"]);
+    expect(entry?.instructorsLowerByTerm.FALL).toEqual([
+      "xinyi huang",
+      "paige chen",
+      "waipong tsang",
+    ]);
+    expect(entry?.instructorsByTerm.SPRING).toEqual(["Jie HUANG"]);
+    expect(entry?.instructorsLowerByTerm.SPRING).toEqual(["jie huang"]);
+
+    // Direct substring, reversed token order, cross-instructor non-match, and placeholder exclusion
+    expect(matchesCourseInstructor(twoTermCourse, "huang", "ALL", entry)).toBe(true);
+    expect(matchesCourseInstructor(twoTermCourse, "huang xinyi", "FALL", entry)).toBe(true);
+    expect(matchesCourseInstructor(twoTermCourse, "huang xinyi", "SPRING", entry)).toBe(false);
+    expect(matchesCourseInstructor(twoTermCourse, "jie huang", "SPRING", entry)).toBe(true);
+    expect(matchesCourseInstructor(twoTermCourse, "jie huang", "FALL", entry)).toBe(false);
+    expect(matchesCourseInstructor(twoTermCourse, "xinyi tsang", "ALL", entry)).toBe(false);
+    expect(matchesCourseInstructor(twoTermCourse, "待定", "ALL", entry)).toBe(false);
+
+    // Fallback when entry is undefined matches indexed behavior
+    expect(matchesCourseInstructor(twoTermCourse, "tsang waipong", "FALL")).toBe(true);
+    expect(matchesCourseInstructor(twoTermCourse, "tsang waipong", "SPRING")).toBe(false);
+    expect(getMatchedInstructors(twoTermCourse, "huang", "ALL", entry)).toEqual([
+      "Xinyi HUANG",
+      "Jie HUANG",
+    ]);
+    expect(getMatchedInstructors(twoTermCourse, "huang", "FALL", entry)).toEqual(["Xinyi HUANG"]);
+    expect(getMatchedInstructors(twoTermCourse, "huang", "SPRING")).toEqual(["Jie HUANG"]);
   });
 });
