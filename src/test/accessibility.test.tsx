@@ -1,18 +1,26 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { DegreeProgressPanel } from "@/components/DegreeProgressPanel";
+import { CampusDaydreamPanel } from "@/components/schedule/CampusDaydreamPanel";
 import { ControlPanel } from "@/components/schedule/ControlPanel";
+import { PlanSwitcher } from "@/components/schedule/PlanSwitcher";
 import { SectionEditor } from "@/components/schedule/SectionEditor";
+import { SelectedCourseCard } from "@/components/schedule/SelectedCourseCard";
 import { ShareButton } from "@/components/schedule/ShareButton";
+import { ThemeToggle } from "@/components/schedule/ThemeToggle";
 import { WeekCalendar } from "@/components/schedule/WeekCalendar";
 import { renderErrorPage } from "@/lib/error-page";
 import type { Slot } from "@/lib/schedule/conflicts";
 import { COURSES } from "@/lib/schedule/courses";
+import { createDefaultPlansStore, createPlan } from "@/lib/schedule/plans";
 import { addCourse, EMPTY_STATE, removeCourse } from "@/lib/schedule/state";
-import type { Block, Meeting, PlanState } from "@/lib/schedule/types";
+import type { Block, Course, Meeting, PlanState } from "@/lib/schedule/types";
 import { routeTree } from "@/routeTree.gen";
 
 const noop = () => undefined;
@@ -348,6 +356,27 @@ describe("Navigation landmarks, heading sequence, progressbars, and target/focus
     assertNoSkippedHeadingLevels(container);
   });
 
+  it("supports arrow-key roving tabindex and tabpanel linkage on the mobile view switcher in index.tsx", async () => {
+    await renderAppAt("/");
+    const tablist = screen.getByRole("tablist", { name: "移动端视图切换" });
+    const panelTab = within(tablist).getByRole("tab", { name: /选课与已选/ });
+    const calendarTab = within(tablist).getByRole("tab", { name: /周课表/ });
+
+    expect(panelTab.getAttribute("tabindex")).toBe("0");
+    expect(calendarTab.getAttribute("tabindex")).toBe("-1");
+
+    const calendarPanel = document.getElementById(calendarTab.getAttribute("aria-controls")!)!;
+    expect(calendarPanel.getAttribute("role")).toBe("tabpanel");
+    expect(calendarPanel.getAttribute("aria-labelledby")).toBe(calendarTab.id);
+
+    panelTab.focus();
+    fireEvent.keyDown(panelTab, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(calendarTab);
+    expect(calendarTab.getAttribute("aria-selected")).toBe("true");
+    expect(calendarTab.getAttribute("tabindex")).toBe("0");
+    expect(panelTab.getAttribute("tabindex")).toBe("-1");
+  });
+
   it("exposes accessible role='progressbar' semantics and >=3:1 interactive button borders in DegreeProgressPanel", () => {
     render(<DegreeProgressPanel plannedCourseCodes={["CSC3050"]} />);
     const progressbars = screen.getAllByRole("progressbar");
@@ -373,5 +402,318 @@ describe("Navigation landmarks, heading sequence, progressbars, and target/focus
     render(<WeekCalendar blocks={[]} slots={new Map()} conflictKeys={new Set()} />);
     const scrollRegion = screen.getByRole("region", { name: "周历课程表横向滚动区域" });
     expect(scrollRegion.getAttribute("tabindex")).toBe("0");
+  });
+});
+
+describe("WCAG 2.2 SC 1.4.11 Non-text contrast tokens in src/styles.css", () => {
+  function oklchToRelativeLuminance(L: number, C: number, hDeg: number): number {
+    const hRad = (hDeg * Math.PI) / 180;
+    const a = C * Math.cos(hRad);
+    const b = C * Math.sin(hRad);
+
+    const l_ = L + 0.3963377774 * a + 0.2158037573 * b;
+    const m_ = L - 0.1055613458 * a - 0.0638541728 * b;
+    const s_ = L - 0.0894841775 * a - 1.291485548 * b;
+
+    const l = l_ * l_ * l_;
+    const m = m_ * m_ * m_;
+    const s = s_ * s_ * s_;
+
+    const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+    const r = clamp01(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s);
+    const g = clamp01(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s);
+    const bl = clamp01(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s);
+
+    return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+  }
+
+  function contrastRatio(lumA: number, lumB: number): number {
+    const lighter = Math.max(lumA, lumB);
+    const darker = Math.min(lumA, lumB);
+    return (lighter + 0.05) / (darker + 0.05);
+  }
+
+  function parseOklchBlock(css: string, selector: string): Map<string, [number, number, number]> {
+    const escaped = selector.replace(".", "\\.");
+    const blockMatch = css.match(new RegExp(`${escaped}\\s*\\{([\\s\\S]*?)\\n\\}`));
+    expect(blockMatch).not.toBeNull();
+    const tokens = new Map<string, [number, number, number]>();
+    const tokenRegex = /(--[a-z0-9-]+):\s*oklch\(\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*\)/g;
+    let match: RegExpExecArray | null;
+    while ((match = tokenRegex.exec(blockMatch![1]!)) !== null) {
+      tokens.set(match[1]!, [Number(match[2]), Number(match[3]), Number(match[4])]);
+    }
+    return tokens;
+  }
+
+  it("ensures --input achieves >= 3.0:1 contrast against --background, --card, --popover, and --muted in both light and dark themes", () => {
+    const css = readFileSync(resolve(process.cwd(), "src/styles.css"), "utf8");
+    for (const selector of [":root", ".dark"]) {
+      const tokens = parseOklchBlock(css, selector);
+      const inputToken = tokens.get("--input");
+      expect(inputToken, `${selector} --input must be an opaque oklch() token`).toBeDefined();
+      const inputLum = oklchToRelativeLuminance(...inputToken!);
+
+      for (const surface of ["--background", "--card", "--popover", "--muted"]) {
+        const surfaceToken = tokens.get(surface);
+        expect(surfaceToken, `${selector} ${surface} must be defined`).toBeDefined();
+        const ratio = contrastRatio(inputLum, oklchToRelativeLuminance(...surfaceToken!));
+        expect(
+          ratio,
+          `${selector} --input vs ${surface} contrast (${ratio.toFixed(2)}:1) must be >= 3.0:1`,
+        ).toBeGreaterThanOrEqual(3.0);
+      }
+    }
+  });
+});
+
+describe("Roving tablists, FormField, StatusMessage, inline actions, and ThemeToggle", () => {
+  it("supports roving tabindex and arrow/Home/End navigation in PlanSwitcher and preserves focus-visible ring on rename input", () => {
+    let store = createDefaultPlansStore(EMPTY_STATE, 100);
+    store = createPlan(store, "Plan B", EMPTY_STATE, 200);
+    store = createPlan(store, "Plan C", EMPTY_STATE, 300);
+
+    function StatefulPlanSwitcher() {
+      const [activeId, setActiveId] = useState("plan-a");
+      return (
+        <PlanSwitcher
+          plans={store.plans}
+          activeId={activeId}
+          courses={[]}
+          panelId="test-plan-panel"
+          tabIdPrefix="test-plans"
+          onSelect={setActiveId}
+          onCreate={noop}
+          onDuplicate={noop}
+          onRename={noop}
+          onClear={noop}
+          onDelete={noop}
+        />
+      );
+    }
+
+    render(<StatefulPlanSwitcher />);
+    const tabA = screen.getByTestId("plan-tab-plan-a");
+    const tabB = screen.getByTestId("plan-tab-plan-b");
+    const tabC = screen.getByTestId("plan-tab-plan-c");
+
+    expect(tabA.getAttribute("tabindex")).toBe("0");
+    expect(tabB.getAttribute("tabindex")).toBe("-1");
+    expect(tabA.getAttribute("aria-controls")).toBe("test-plan-panel");
+
+    tabA.focus();
+    fireEvent.keyDown(tabA, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(tabB);
+    expect(tabB.getAttribute("aria-selected")).toBe("true");
+    expect(tabB.getAttribute("tabindex")).toBe("0");
+
+    fireEvent.keyDown(tabB, { key: "End" });
+    expect(document.activeElement).toBe(tabC);
+    expect(tabC.getAttribute("aria-selected")).toBe("true");
+
+    fireEvent.keyDown(tabC, { key: "Home" });
+    expect(document.activeElement).toBe(tabA);
+    expect(tabA.getAttribute("aria-selected")).toBe("true");
+
+    // Rename input must NOT strip the focus-visible ring (SC 2.4.7)
+    fireEvent.click(screen.getByTestId("plan-rename-btn"));
+    const renameInput = screen.getByLabelText("重命名方案");
+    expect(renameInput.className).toContain("focus-visible:ring-2");
+    expect(renameInput.className).not.toContain("focus-visible:ring-0");
+  });
+
+  it("wires roving tablist and FormField error linkage in CampusDaydreamPanel", () => {
+    render(
+      <CampusDaydreamPanel
+        blocks={[]}
+        courseByCode={new Map()}
+        credits={0}
+        conflictCount={0}
+        scheduleName="Plan A"
+        selectedTerm="ALL"
+        termLabel="全部学期"
+        onLoadExample={noop}
+        onReturnToSchedule={noop}
+      />,
+    );
+
+    const rpgTab = screen.getByRole("tab", { name: /剑与学分/ });
+    const serendipityTab = screen.getByRole("tab", { name: /咖啡偶遇/ });
+    expect(rpgTab.getAttribute("tabindex")).toBe("0");
+    expect(serendipityTab.getAttribute("tabindex")).toBe("-1");
+
+    // ArrowRight switches lens and renders linked tabpanel
+    rpgTab.focus();
+    fireEvent.keyDown(rpgTab, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(serendipityTab);
+    expect(serendipityTab.getAttribute("aria-selected")).toBe("true");
+    const panelId = serendipityTab.getAttribute("aria-controls")!;
+    const panel = document.getElementById(panelId)!;
+    expect(panel.getAttribute("role")).toBe("tabpanel");
+    expect(panel.getAttribute("aria-labelledby")).toBe(serendipityTab.id);
+
+    // Friend-link label associates ONLY with the input, not the submit button (SC 1.3.1)
+    const friendInput = screen.getByLabelText("好友的分享链接");
+    const matchBtn = screen.getByRole("button", { name: "比对空窗" });
+    const label = document.querySelector(`label[for="${friendInput.id}"]`)!;
+    expect(label).not.toBeNull();
+    expect(label.contains(matchBtn)).toBe(false);
+
+    // Submitting invalid link sets aria-invalid and aria-describedby pointing to role="alert" (SC 3.3.1)
+    fireEvent.change(friendInput, { target: { value: "invalid-link" } });
+    fireEvent.click(matchBtn);
+    expect(friendInput.getAttribute("aria-invalid")).toBe("true");
+    const describedById = friendInput.getAttribute("aria-describedby");
+    expect(describedById).toBeTruthy();
+    const alertEl = document.getElementById(describedById!)!;
+    expect(alertEl.getAttribute("role")).toBe("alert");
+  });
+
+  it("announces catalogError via role='alert' outside the retry button and gives inline action buttons >=24px height + focus ring", () => {
+    const onRetry = vi.fn();
+    render(
+      <ControlPanel
+        courses={COURSES}
+        allCourses={COURSES}
+        catalogError="网络异常"
+        onRetryCatalog={onRetry}
+        selectedTerm="ALL"
+        onSelectTerm={noop}
+        selectedLevel="ALL"
+        onSelectLevel={noop}
+        state={EMPTY_STATE}
+        conflictCodes={new Set()}
+        exclusionCodes={new Set()}
+        onAdd={noop}
+        onRemove={noop}
+        onPick={noop}
+        onColors={noop}
+        onMeetings={noop}
+        onResetMeetings={noop}
+        onLoadExample={noop}
+      />,
+    );
+
+    const alertEl = screen.getByRole("alert");
+    expect(alertEl.textContent).toContain("课程目录加载失败：网络异常");
+    const retryBtn = screen.getByRole("button", { name: "重试加载" });
+    expect(alertEl.contains(retryBtn)).toBe(false);
+
+    // Expand advanced filters and activate a filter to verify the inline-action reset button
+    fireEvent.click(screen.getByRole("button", { name: "筛选" }));
+    fireEvent.click(screen.getByRole("button", { name: /仅看无冲突可选课/ }));
+    const resetBtn = screen.getByRole("button", { name: /清空筛选/ });
+    expect(resetBtn.className).toContain("min-h-6");
+    expect(resetBtn.className).toContain("focus-visible:ring-2");
+  });
+
+  it("gives SelectedCourseCard term-switch button and WeekCalendar color-toggle button >=24px height and focus-visible rings", () => {
+    const multiTermCourse: Course = {
+      code: "TEST1001",
+      name: "Test Course",
+      credits: 3,
+      language: "English",
+      quota: 50,
+      school: "SDS",
+      level: "UG",
+      terms: ["FALL", "SPRING"],
+      prerequisites: [],
+      exclusions: [],
+      note: "",
+      sections: [
+        {
+          id: "FALL_L01",
+          term: "FALL",
+          type: "LEC",
+          label: "LEC 01",
+          instructor: "Prof. A",
+          meetings: [{ day: 1, start: 540, end: 620, location: "TB 101" }],
+        },
+        {
+          id: "SPRING_L01",
+          term: "SPRING",
+          type: "LEC",
+          label: "LEC 02",
+          instructor: "Prof. B",
+          meetings: [{ day: 2, start: 540, end: 620, location: "TB 102" }],
+        },
+      ],
+    };
+    const selection = {
+      code: "TEST1001",
+      picks: { LEC: "SPRING_L01" },
+      bg: "#2f6f5e",
+      fg: "#ffffff",
+    };
+    const planState: PlanState = { selections: [selection], overrides: {} };
+
+    const { unmount } = render(
+      <SelectedCourseCard
+        course={multiTermCourse}
+        selection={selection}
+        state={planState}
+        selectedTerm="FALL"
+        hasConflict={false}
+        hasExclusion={false}
+        onPick={noop}
+        onColors={noop}
+        onMeetings={noop}
+        onResetMeetings={noop}
+        onRemove={noop}
+      />,
+    );
+
+    const termSwitchBtn = screen.getByRole("button", { name: "切到秋季班别" });
+    expect(termSwitchBtn.className).toContain("min-h-6");
+    expect(termSwitchBtn.className).toContain("focus-visible:ring-2");
+    unmount();
+
+    const calBlock: Block = {
+      key: "TEST1001:FALL_L01:0",
+      code: "TEST1001",
+      sectionId: "FALL_L01",
+      term: "FALL",
+      label: "LEC 01",
+      day: 1,
+      start: 540,
+      end: 620,
+      location: "TB 101",
+      instructor: "Prof. A",
+      bg: "#2f6f5e",
+      fg: "#ffffff",
+    };
+
+    const calRender = render(
+      <WeekCalendar
+        blocks={[calBlock]}
+        slots={new Map([[calBlock.key, { col: 0, cols: 1 }]])}
+        conflictKeys={new Set()}
+        hasSelections
+        courses={[multiTermCourse]}
+        state={planState}
+        onColors={noop}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /TEST1001 LEC 01/ }));
+    const colorToggleBtn = screen.getByRole("button", { name: /切换配色/ });
+    expect(colorToggleBtn.className).toContain("min-h-6");
+    expect(colorToggleBtn.className).toContain("focus-visible:ring-2");
+    fireEvent.keyDown(document, { key: "Escape" });
+    calRender.unmount();
+  });
+
+  it("exposes static aria-label='深色模式' paired with aria-pressed on ThemeToggle", () => {
+    localStorage.clear();
+    document.documentElement.classList.remove("dark");
+    render(<ThemeToggle />);
+
+    const toggleBtn = screen.getByTestId("theme-toggle");
+    expect(toggleBtn.getAttribute("aria-label")).toBe("深色模式");
+    expect(toggleBtn.getAttribute("aria-pressed")).toBe("false");
+
+    fireEvent.click(toggleBtn);
+    expect(toggleBtn.getAttribute("aria-label")).toBe("深色模式");
+    expect(toggleBtn.getAttribute("aria-pressed")).toBe("true");
   });
 });

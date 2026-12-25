@@ -1,4 +1,10 @@
 import type { Slot } from "./conflicts";
+import {
+  downloadCanvasPng,
+  drawRoundedRect,
+  sanitizeFilenameStem,
+  truncateText,
+} from "./exportHelpers";
 import { DAY_END, DAY_START, dayLabel, formatRange, formatTime } from "./time";
 import { isCourseMap, type Block, type Course, type CourseLookup } from "./types";
 
@@ -136,24 +142,6 @@ const FONT_SANS =
 
 const ENGLISH_DAYS: readonly string[] = ["MON", "TUE", "WED", "THU", "FRI", "SAT"];
 
-function drawRoundedRect(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  width: number,
-  height: number,
-  radius: number,
-): void {
-  const r = Math.max(0, Math.min(radius, width / 2, height / 2));
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.arcTo(x + width, y, x + width, y + height, r);
-  ctx.arcTo(x + width, y + height, x, y + height, r);
-  ctx.arcTo(x, y + height, x, y, r);
-  ctx.arcTo(x, y, x + width, y, r);
-  ctx.closePath();
-}
-
 function compactPhoneLocation(location: string): string {
   return location
     .trim()
@@ -165,23 +153,6 @@ function compactPhoneLocation(location: string): string {
     .replace(/^Zhixin\s+Bldg\.?\s*/i, "ZX ")
     .replace(/^Research\s+A\s+Bldg\.?\s*/i, "RA ")
     .replace(/^Research\s+B\s+Bldg\.?\s*/i, "RB ");
-}
-
-function truncateText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
-  if (maxWidth <= 0) return "";
-  if (ctx.measureText(text).width <= maxWidth) return text;
-  const ellipsis = "…";
-  let low = 0;
-  let high = text.length;
-  while (low < high) {
-    const mid = Math.ceil((low + high) / 2);
-    if (ctx.measureText(text.slice(0, mid) + ellipsis).width <= maxWidth) {
-      low = mid;
-    } else {
-      high = mid - 1;
-    }
-  }
-  return low > 0 ? text.slice(0, low) + ellipsis : "";
 }
 
 function resolveTimeRange(blocks: readonly Block[]): { start: number; end: number } {
@@ -628,12 +599,8 @@ function safeWallpaperFilename(
   preset: WallpaperPresetId,
   theme: WallpaperTheme,
 ): string {
-  const cleaned = title
-    .trim()
-    .replace(/[\\/:*?"<>|]+/g, "-")
-    .replace(/\s+/g, "-")
-    .slice(0, 48);
-  return `${cleaned || "cuhksz-timetable"}-${preset}-${theme}.png`;
+  const stem = sanitizeFilenameStem(title, "cuhksz-timetable", 48);
+  return `${stem}-${preset}-${theme}.png`;
 }
 
 export async function downloadWallpaperPng(
@@ -649,27 +616,5 @@ export async function downloadWallpaperPng(
   const theme = options.theme ?? "light";
   const filename = safeWallpaperFilename(options.title ?? "cuhksz-timetable", preset, theme);
 
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
-  if (blob) {
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = filename;
-    link.style.display = "none";
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    return true;
-  }
-
-  const dataUrl = canvas.toDataURL("image/png");
-  const link = document.createElement("a");
-  link.href = dataUrl;
-  link.download = filename;
-  link.style.display = "none";
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  return true;
+  return downloadCanvasPng(canvas, filename);
 }

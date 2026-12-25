@@ -157,5 +157,11 @@ describe("LoadInsightsStrip component", () => {
     );
     expect(screen.getByTestId("insight-time-span").textContent).toContain("8:30–12:50");
     expect(screen.getByTestId("insight-streak-warning").textContent).toContain("周二 3 节连上");
+
+    // Mobile expandable toggle updates aria-expanded
+    const mobileToggle = screen.getByTestId("load-insights-mobile-toggle");
+    expect(mobileToggle.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(mobileToggle);
+    expect(mobileToggle.getAttribute("aria-expanded")).toBe("true");
   });
 });

@@ -2,6 +2,7 @@ import type { Meeting } from "./types";
 
 export const DAY_LABELS: readonly string[] = ["周一", "周二", "周三", "周四", "周五", "周六"];
 export const DAYS: readonly number[] = [1, 2, 3, 4, 5, 6];
+export const WEEKDAYS: readonly number[] = [1, 2, 3, 4, 5];
 
 /** Visible calendar range: 8:30 to 21:30. */
 export const DAY_START = 8 * 60 + 30;

@@ -17,9 +17,11 @@ import {
   Wand2,
 } from "lucide-react";
 import { memo, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { toast } from "sonner";
+import { toast } from "@/components/ui/sonner";
 
 import { Button } from "@/components/ui/button";
+import { FormField } from "@/components/ui/field";
+import { useRovingTablist } from "@/components/ui/use-roving-tablist";
 import {
   analyzeSemesterPersona,
   buildRpgWeek,
@@ -33,11 +35,8 @@ import {
   saveCompletedQuestIds,
 } from "@/lib/schedule/daydream";
 import { downloadPostcardPng } from "@/lib/schedule/postcard";
-import {
-  SOUNDSCAPE_PRESETS,
-  SoundscapeEngine,
-  type SoundscapeMood,
-} from "@/lib/schedule/soundscape";
+import { SOUNDSCAPE_PRESETS, type SoundscapeMood } from "@/lib/schedule/soundscape";
+import { useSoundscape } from "@/lib/schedule/useSoundscape";
 import { addCourse, blocksForTerm, EMPTY_STATE, resolveBlocks } from "@/lib/schedule/state";
 import { dayLabel, formatRange } from "@/lib/schedule/time";
 import type { Block, Course, TermFilter } from "@/lib/schedule/types";
@@ -54,6 +53,12 @@ export interface CampusDaydreamPanelProps {
   scheduleName: string;
   selectedTerm: TermFilter;
   termLabel?: string | undefined;
+  activeMood?: SoundscapeMood | null;
+  isSoundscapePlaying?: boolean;
+  soundscapeVolume?: number;
+  onToggleMood?: (mood: SoundscapeMood, title: string) => void;
+  onSoundscapeVolumeChange?: (volume: number) => void;
+  onStopSoundscape?: () => void;
   onLoadExample: () => void;
   onReturnToSchedule: () => void;
 }
@@ -67,24 +72,45 @@ export const CampusDaydreamPanel = memo(function CampusDaydreamPanel({
   scheduleName,
   selectedTerm,
   termLabel,
+  activeMood: controlledMood,
+  isSoundscapePlaying: controlledIsPlaying,
+  soundscapeVolume: controlledVolume,
+  onToggleMood: controlledToggleMood,
+  onSoundscapeVolumeChange: controlledVolumeChange,
   onLoadExample,
   onReturnToSchedule,
 }: CampusDaydreamPanelProps) {
   const [lens, setLens] = useState<DaydreamLens>("rpg");
+  const { getTabProps, getPanelProps } = useRovingTablist<DaydreamLens>({
+    items: ["rpg", "serendipity", "postcard"],
+    activeId: lens,
+    onSelect: setLens,
+  });
   const [completedQuestIds, setCompletedQuestIds] = useState<ReadonlySet<string>>(() =>
     loadCompletedQuestIds(scheduleId, selectedTerm),
   );
   const [friendInput, setFriendInput] = useState("");
   const [activeFriendPresetId, setActiveFriendPresetId] = useState<string | null>(null);
   const [friendError, setFriendError] = useState<string | null>(null);
-  const [activeMood, setActiveMood] = useState<SoundscapeMood | null>(null);
-  const [volume, setVolume] = useState(0.45);
   const [copiedPostcard, setCopiedPostcard] = useState(false);
   const [downloadingPostcard, setDownloadingPostcard] = useState(false);
   const [savedPostcardPng, setSavedPostcardPng] = useState(false);
   const [liveStatus, setLiveStatus] = useState("");
 
-  const engineRef = useRef<SoundscapeEngine | null>(null);
+  const isSoundscapeControlled = controlledToggleMood !== undefined;
+  const fallbackSoundscape = useSoundscape({
+    enabled: !isSoundscapeControlled,
+    onAnnounce: setLiveStatus,
+  });
+
+  const activeMood = isSoundscapeControlled
+    ? (controlledMood ?? null)
+    : fallbackSoundscape.activeMood;
+  const isSoundscapePlaying = isSoundscapeControlled
+    ? (controlledIsPlaying ?? Boolean(controlledMood))
+    : fallbackSoundscape.isPlaying;
+  const volume = isSoundscapeControlled ? (controlledVolume ?? 0.45) : fallbackSoundscape.volume;
+
   const copyTimerRef = useRef<number | null>(null);
   const saveTimerRef = useRef<number | null>(null);
   const deferredFriendInput = useDeferredValue(friendInput);
@@ -94,11 +120,7 @@ export const CampusDaydreamPanel = memo(function CampusDaydreamPanel({
   }, [scheduleId, selectedTerm]);
 
   useEffect(() => {
-    const engine = new SoundscapeEngine();
-    engineRef.current = engine;
     return () => {
-      engine.dispose();
-      engineRef.current = null;
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
       if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
     };
@@ -207,21 +229,19 @@ export const CampusDaydreamPanel = memo(function CampusDaydreamPanel({
   };
 
   const handleToggleMood = (mood: SoundscapeMood, title: string) => {
-    const engine = engineRef.current;
-    if (activeMood === mood) {
-      engine?.stop();
-      setActiveMood(null);
-      setLiveStatus(`已停止播放${title}`);
+    if (isSoundscapeControlled) {
+      controlledToggleMood(mood, title);
       return;
     }
-    engine?.start(mood, volume);
-    setActiveMood(mood);
-    setLiveStatus(`正在播放校园声景：${title}`);
+    fallbackSoundscape.toggleMood(mood, title);
   };
 
   const handleVolumeChange = (nextVolume: number) => {
-    setVolume(nextVolume);
-    engineRef.current?.setVolume(nextVolume);
+    if (isSoundscapeControlled) {
+      controlledVolumeChange?.(nextVolume);
+      return;
+    }
+    fallbackSoundscape.setVolume(nextVolume);
   };
 
   const handleCopyPostcard = async () => {
@@ -301,6 +321,14 @@ export const CampusDaydreamPanel = memo(function CampusDaydreamPanel({
                 <Sparkles className="size-3" aria-hidden="true" />
                 平行学期 · {persona.badge}
               </span>
+              {selectedTerm !== "ALL" && termLabel && (
+                <span
+                  data-testid="daydream-term-scope"
+                  className="inline-flex items-center rounded-full border border-border bg-background/85 px-2 py-0.5 text-[11px] font-medium text-foreground"
+                >
+                  {termLabel}学期视图
+                </span>
+              )}
               <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
                 <MapPin className="size-3" aria-hidden="true" />
                 {persona.campusCoordinate}
@@ -350,7 +378,9 @@ export const CampusDaydreamPanel = memo(function CampusDaydreamPanel({
             </blockquote>
             <dl className="mt-3.5 grid grid-cols-3 gap-2 border-t border-border/70 pt-3 text-center">
               <div>
-                <dt className="text-[11px] text-muted-foreground">已选课程</dt>
+                <dt className="text-[11px] text-muted-foreground">
+                  {selectedTerm !== "ALL" && termLabel ? `${termLabel}课程` : "已选课程"}
+                </dt>
                 <dd className="font-semibold tabular-nums text-foreground">
                   {persona.stats.courseCount} 门
                 </dd>
@@ -380,14 +410,13 @@ export const CampusDaydreamPanel = memo(function CampusDaydreamPanel({
       >
         <button
           type="button"
-          role="tab"
-          aria-selected={lens === "rpg"}
+          {...getTabProps("rpg")}
           onClick={() => setLens("rpg")}
           className={cn(
             "inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs font-medium transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:text-sm",
             lens === "rpg"
               ? "border-daydream bg-daydream text-primary-foreground shadow-xs"
-              : "border-border bg-card text-foreground hover:bg-accent",
+              : "border-input bg-card text-foreground hover:bg-accent",
           )}
         >
           <Swords className="size-4" aria-hidden="true" />
@@ -395,14 +424,13 @@ export const CampusDaydreamPanel = memo(function CampusDaydreamPanel({
         </button>
         <button
           type="button"
-          role="tab"
-          aria-selected={lens === "serendipity"}
+          {...getTabProps("serendipity")}
           onClick={() => setLens("serendipity")}
           className={cn(
             "inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs font-medium transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:text-sm",
             lens === "serendipity"
               ? "border-daydream bg-daydream text-primary-foreground shadow-xs"
-              : "border-border bg-card text-foreground hover:bg-accent",
+              : "border-input bg-card text-foreground hover:bg-accent",
           )}
         >
           <Coffee className="size-4" aria-hidden="true" />
@@ -410,14 +438,13 @@ export const CampusDaydreamPanel = memo(function CampusDaydreamPanel({
         </button>
         <button
           type="button"
-          role="tab"
-          aria-selected={lens === "postcard"}
+          {...getTabProps("postcard")}
           onClick={() => setLens("postcard")}
           className={cn(
             "inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs font-medium transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:text-sm",
             lens === "postcard"
               ? "border-daydream bg-daydream text-primary-foreground shadow-xs"
-              : "border-border bg-card text-foreground hover:bg-accent",
+              : "border-input bg-card text-foreground hover:bg-accent",
           )}
         >
           <MoonStar className="size-4" aria-hidden="true" />
@@ -427,7 +454,10 @@ export const CampusDaydreamPanel = memo(function CampusDaydreamPanel({
 
       {/* Lens 1: RPG Quest Log & Stamina */}
       {lens === "rpg" && (
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
+        <div
+          {...getPanelProps("rpg")}
+          className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]"
+        >
           {/* Stamina Curve + Buffs */}
           <div className="grid content-start gap-4">
             <div className="rounded-xl border border-border bg-card p-4 shadow-sm sm:p-5">
@@ -646,7 +676,10 @@ export const CampusDaydreamPanel = memo(function CampusDaydreamPanel({
 
       {/* Lens 2: Serendipity & Friend Coffee Finder */}
       {lens === "serendipity" && (
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
+        <div
+          {...getPanelProps("serendipity")}
+          className="grid gap-4 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]"
+        >
           {/* Personal Campus Pocket-Time Windows */}
           <div className="rounded-xl border border-border bg-card p-4 shadow-sm sm:p-5">
             <div className="flex items-center gap-1.5">
@@ -693,31 +726,27 @@ export const CampusDaydreamPanel = memo(function CampusDaydreamPanel({
             </p>
 
             <div className="mt-3.5 space-y-2.5">
-              <label className="grid gap-1.5">
-                <span className="text-xs font-medium text-foreground">好友的分享链接</span>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={friendInput}
-                    onChange={(e) => {
-                      setFriendInput(e.target.value);
-                      if (activeFriendPresetId !== null) setActiveFriendPresetId(null);
-                      if (friendError) setFriendError(null);
-                    }}
-                    placeholder="粘贴好友的分享链接（支持 ?plan=... 或 ?s=...）"
-                    className="h-9 min-w-0 flex-1 rounded-md border border-input bg-background px-3 text-xs focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-                  />
-                  <Button type="button" size="sm" onClick={handleApplyFriendLink}>
-                    比对空窗
-                  </Button>
-                </div>
-              </label>
-
-              {friendError && (
-                <p role="alert" className="text-xs text-conflict">
-                  {friendError}
-                </p>
-              )}
+              <FormField label="好友的分享链接" error={friendError}>
+                {(controlProps) => (
+                  <div className="flex gap-2">
+                    <input
+                      {...controlProps}
+                      type="text"
+                      value={friendInput}
+                      onChange={(e) => {
+                        setFriendInput(e.target.value);
+                        if (activeFriendPresetId !== null) setActiveFriendPresetId(null);
+                        if (friendError) setFriendError(null);
+                      }}
+                      placeholder="粘贴好友的分享链接（支持 ?plan=... 或 ?s=...）"
+                      className="h-9 min-w-0 flex-1 rounded-md border border-input bg-background px-3 text-xs focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                    />
+                    <Button type="button" size="sm" onClick={handleApplyFriendLink}>
+                      比对空窗
+                    </Button>
+                  </div>
+                )}
+              </FormField>
 
               <div className="space-y-1.5 pt-1">
                 <p className="text-xs text-muted-foreground">或者试试召唤一位平行宇宙搭子：</p>
@@ -734,7 +763,7 @@ export const CampusDaydreamPanel = memo(function CampusDaydreamPanel({
                           "cursor-pointer rounded-lg border p-2.5 text-left transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
                           active
                             ? "border-daydream bg-daydream-soft text-daydream-foreground"
-                            : "border-border bg-background/60 text-foreground hover:bg-accent/50",
+                            : "border-input bg-background/60 text-foreground hover:bg-accent/50",
                         )}
                       >
                         <p className="text-xs font-semibold">{preset.name}</p>
@@ -782,7 +811,10 @@ export const CampusDaydreamPanel = memo(function CampusDaydreamPanel({
 
       {/* Lens 3: Late-Night Soundscape & Time-Traveler's Postcard */}
       {lens === "postcard" && (
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
+        <div
+          {...getPanelProps("postcard")}
+          className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]"
+        >
           {/* Campus Ambient Soundscape */}
           <div className="rounded-xl border border-border bg-card p-4 shadow-sm sm:p-5">
             <div className="flex items-center justify-between gap-2">
@@ -790,10 +822,15 @@ export const CampusDaydreamPanel = memo(function CampusDaydreamPanel({
                 <Headphones className="size-4 text-daydream" aria-hidden="true" />
                 <h3 className="font-display text-base font-semibold">神仙湖校园声景台</h3>
               </div>
-              {activeMood ? (
+              {activeMood && isSoundscapePlaying ? (
                 <span className="inline-flex items-center gap-1 rounded-full bg-daydream-soft px-2 py-0.5 text-[11px] font-medium text-daydream-foreground">
                   <Volume2 className="size-3" aria-hidden="true" />
                   播放中
+                </span>
+              ) : activeMood ? (
+                <span className="inline-flex items-center gap-1 rounded-full border border-daydream/30 bg-background px-2 py-0.5 text-[11px] font-medium text-daydream-foreground">
+                  <VolumeX className="size-3" aria-hidden="true" />
+                  已暂停
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
@@ -809,7 +846,7 @@ export const CampusDaydreamPanel = memo(function CampusDaydreamPanel({
 
             <div className="mt-4 grid gap-2.5 sm:grid-cols-2">
               {SOUNDSCAPE_PRESETS.map((preset) => {
-                const playing = activeMood === preset.id;
+                const playing = activeMood === preset.id && isSoundscapePlaying;
                 return (
                   <button
                     key={preset.id}
@@ -820,7 +857,7 @@ export const CampusDaydreamPanel = memo(function CampusDaydreamPanel({
                       "cursor-pointer rounded-xl border p-3 text-left transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
                       playing
                         ? "border-daydream bg-daydream-soft text-daydream-foreground shadow-xs"
-                        : "border-border bg-background/60 text-foreground hover:bg-accent/50",
+                        : "border-input bg-background/60 text-foreground hover:bg-accent/50",
                     )}
                   >
                     <div className="flex items-center justify-between gap-2">

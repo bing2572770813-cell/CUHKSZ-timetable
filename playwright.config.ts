@@ -9,7 +9,7 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: isCI,
   retries: isCI ? 1 : 0,
-  workers: isCI ? 2 : undefined,
+  ...(isCI ? { workers: 2 } : {}),
   timeout: 30_000,
   expect: {
     timeout: 10_000,

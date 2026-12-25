@@ -57,11 +57,11 @@ export const ThemeToggle = memo(function ThemeToggle() {
       variant="outline"
       size="icon"
       onClick={toggle}
-      aria-label={isDark ? "切换到浅色模式" : "切换到深色模式"}
+      aria-label="深色模式"
       aria-pressed={isDark}
-      title={isDark ? "切换到浅色模式" : "切换到深色模式"}
+      title={isDark ? "当前：深色模式（点击切换浅色）" : "当前：浅色模式（点击切换深色）"}
       data-testid="theme-toggle"
-      className="size-8 shrink-0"
+      className="size-9 shrink-0 md:size-8"
     >
       {isDark ? (
         <Sun className="size-3.5" aria-hidden="true" />

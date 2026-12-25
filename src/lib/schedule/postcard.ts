@@ -1,4 +1,10 @@
 import type { RpgWeek, SemesterPersona, SerendipityWindow } from "./daydream";
+import {
+  downloadCanvasPng,
+  drawRoundedRect,
+  sanitizeFilenameStem,
+  truncateText,
+} from "./exportHelpers";
 import { dayLabel, formatRange } from "./time";
 
 export interface PostcardRenderInput {
@@ -42,60 +48,9 @@ const STARS: readonly (readonly [number, number, number, number])[] = [
   [828, 168, 1.3, 0.55],
 ];
 
-function drawRoundedRect(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  width: number,
-  height: number,
-  radius: number,
-): void {
-  const r = Math.min(radius, width / 2, height / 2);
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.arcTo(x + width, y, x + width, y + height, r);
-  ctx.arcTo(x + width, y + height, x, y + height, r);
-  ctx.arcTo(x, y + height, x, y, r);
-  ctx.arcTo(x, y, x + width, y, r);
-  ctx.closePath();
-}
-
-function truncateText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
-  if (maxWidth <= 0) return "";
-  if (ctx.measureText(text).width <= maxWidth) return text;
-  const ellipsis = "…";
-  let low = 0;
-  let high = text.length;
-  while (low < high) {
-    const mid = Math.ceil((low + high) / 2);
-    if (ctx.measureText(text.slice(0, mid) + ellipsis).width <= maxWidth) {
-      low = mid;
-    } else {
-      high = mid - 1;
-    }
-  }
-  return low > 0 ? text.slice(0, low) + ellipsis : "";
-}
-
 function safeFilename(name: string): string {
-  const cleaned = name
-    .trim()
-    .replace(/[\\/:*?"<>|]+/g, "-")
-    .replace(/\s+/g, "-")
-    .slice(0, 48);
-  return `${cleaned || "cuhksz-daydream"}-postcard.png`;
-}
-
-function triggerBlobDownload(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  link.style.display = "none";
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  const stem = sanitizeFilenameStem(name, "cuhksz-daydream", 48);
+  return `${stem}-postcard.png`;
 }
 
 function drawTwilightBackdrop(ctx: CanvasRenderingContext2D): void {
@@ -638,19 +593,5 @@ export async function downloadPostcardPng(
   drawPostcardCanvas(ctx, input);
 
   const filename = safeFilename(input.scheduleName || input.persona.title);
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
-  if (blob) {
-    triggerBlobDownload(blob, filename);
-    return true;
-  }
-
-  const dataUrl = canvas.toDataURL("image/png");
-  const link = document.createElement("a");
-  link.href = dataUrl;
-  link.download = filename;
-  link.style.display = "none";
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  return true;
+  return downloadCanvasPng(canvas, filename);
 }

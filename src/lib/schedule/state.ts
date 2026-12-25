@@ -1,5 +1,6 @@
+import { sanitizePlainText } from "../security";
 import { PRESETS, presetAt } from "./palette";
-import { isUsableMeeting } from "./time";
+import { DAY_END, DAY_START, isUsableMeeting } from "./time";
 import {
   CUSTOM_SECTION_ID,
   isCourseMap,
@@ -10,6 +11,7 @@ import {
   type CourseLookup,
   type Meeting,
   type Overrides,
+  type PersonalBlock,
   type PlanState,
   type Section,
   type SectionType,
@@ -20,6 +22,133 @@ import {
 } from "./types";
 
 export const EMPTY_STATE: PlanState = { selections: [], overrides: {} };
+
+export const MAX_PERSONAL_BLOCKS = 30;
+export const MAX_PERSONAL_TITLE_LENGTH = 40;
+export const MAX_PERSONAL_LOCATION_LENGTH = 40;
+export const MAX_PERSONAL_ID_LENGTH = 40;
+export const PERSONAL_BLOCK_COLORS = { bg: "#edf2f7", fg: "#1e293b" } as const;
+
+export function hasPlanContent(state: PlanState): boolean {
+  return state.selections.length > 0 || (state.personalBlocks?.length ?? 0) > 0;
+}
+
+function generatePersonalBlockId(existingIds: ReadonlySet<string>, now: number): string {
+  let counter = existingIds.size + 1;
+  let candidate = `pb-${now.toString(36)}-${counter}`;
+  while (existingIds.has(candidate)) {
+    counter += 1;
+    candidate = `pb-${now.toString(36)}-${counter}`;
+  }
+  return candidate;
+}
+
+/**
+ * Validates and normalizes a single PersonalBlock candidate.
+ * Enforces sanitized text with length caps, days within 1..6 (Mon-Sat), and start < end within calendar hours.
+ */
+export function sanitizePersonalBlock(
+  input: Partial<PersonalBlock> | null | undefined,
+  fallbackId?: string,
+): PersonalBlock | null {
+  if (!input || typeof input !== "object") return null;
+  if (typeof input.title !== "string") return null;
+  const title = sanitizePlainText(input.title, MAX_PERSONAL_TITLE_LENGTH).trim();
+  if (!title) return null;
+
+  if (!Array.isArray(input.days)) return null;
+  const daySet = new Set<number>();
+  for (const day of input.days) {
+    if (typeof day === "number" && Number.isInteger(day) && day >= 1 && day <= 6) {
+      daySet.add(day);
+    }
+  }
+  if (daySet.size === 0) return null;
+  const days = Array.from(daySet).sort((a, b) => a - b);
+
+  if (typeof input.start !== "number" || typeof input.end !== "number") return null;
+  if (!Number.isInteger(input.start) || !Number.isInteger(input.end)) return null;
+  if (input.start < DAY_START || input.end > DAY_END || input.start >= input.end) return null;
+
+  const rawId =
+    typeof input.id === "string" ? sanitizePlainText(input.id, MAX_PERSONAL_ID_LENGTH).trim() : "";
+  const id = rawId || fallbackId || "";
+  if (!id) return null;
+
+  const location =
+    typeof input.location === "string"
+      ? sanitizePlainText(input.location, MAX_PERSONAL_LOCATION_LENGTH).trim()
+      : "";
+  const blocksConflict = input.blocksConflict !== false;
+
+  return {
+    id,
+    title,
+    days,
+    start: input.start,
+    end: input.end,
+    ...(location ? { location } : {}),
+    blocksConflict,
+  };
+}
+
+export function sanitizePersonalBlocks(raw: unknown): PersonalBlock[] {
+  if (!Array.isArray(raw)) return [];
+  const seenIds = new Set<string>();
+  const result: PersonalBlock[] = [];
+  for (let i = 0; i < raw.length && result.length < MAX_PERSONAL_BLOCKS; i += 1) {
+    const item = raw[i];
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const candidate = item as Partial<PersonalBlock>;
+    const rawId =
+      typeof candidate.id === "string"
+        ? sanitizePlainText(candidate.id, MAX_PERSONAL_ID_LENGTH).trim()
+        : "";
+    const fallbackId = rawId && !seenIds.has(rawId) ? rawId : `pb-${i + 1}`;
+    const normalized = sanitizePersonalBlock(
+      { ...candidate, id: rawId && !seenIds.has(rawId) ? rawId : fallbackId },
+      fallbackId,
+    );
+    if (!normalized) continue;
+    let uniqueId = normalized.id;
+    let suffix = 2;
+    while (seenIds.has(uniqueId)) {
+      uniqueId = `${normalized.id}-${suffix}`.slice(0, MAX_PERSONAL_ID_LENGTH);
+      suffix += 1;
+    }
+    seenIds.add(uniqueId);
+    result.push(uniqueId === normalized.id ? normalized : { ...normalized, id: uniqueId });
+  }
+  return result;
+}
+
+function samePersonalBlocks(
+  a: readonly PersonalBlock[] | undefined,
+  b: readonly PersonalBlock[] | undefined,
+): boolean {
+  const listA = a ?? [];
+  const listB = b ?? [];
+  if (listA.length !== listB.length) return false;
+  for (let i = 0; i < listA.length; i += 1) {
+    const pa = listA[i]!;
+    const pb = listB[i]!;
+    if (
+      pa.id !== pb.id ||
+      pa.title !== pb.title ||
+      pa.start !== pb.start ||
+      pa.end !== pb.end ||
+      (pa.location ?? "") !== (pb.location ?? "") ||
+      (pa.blocksConflict !== false) !== (pb.blocksConflict !== false) ||
+      pa.days.length !== pb.days.length
+    ) {
+      return false;
+    }
+    for (let d = 0; d < pa.days.length; d += 1) {
+      if (pa.days[d] !== pb.days[d]) return false;
+    }
+  }
+  return true;
+}
 
 function sameMeetings(a: readonly Meeting[], b: readonly Meeting[]): boolean {
   if (a === b) return true;
@@ -51,6 +180,7 @@ export function arePlanStatesEqual(a: PlanState, b: PlanState): boolean {
     const sa = a.selections[i]!;
     const sb = b.selections[i]!;
     if (sa.code !== sb.code) return false;
+    if (Boolean(sa.hidden) !== Boolean(sb.hidden)) return false;
     if (sa.bg.toLowerCase() !== sb.bg.toLowerCase()) return false;
     if (sa.fg.toLowerCase() !== sb.fg.toLowerCase()) return false;
     for (const type of SECTION_TYPES) {
@@ -73,7 +203,7 @@ export function arePlanStatesEqual(a: PlanState, b: PlanState): boolean {
       if (!ma || !mb || !sameMeetings(ma, mb)) return false;
     }
   }
-  return true;
+  return samePersonalBlocks(a.personalBlocks, b.personalBlocks);
 }
 
 /**
@@ -213,11 +343,12 @@ export function hasIntervalOverlap(
 }
 
 /**
- * Stable signature of only the schedule-affecting parts of selections (course codes and picked
- * sections), deliberately ignoring visual-only fields like `bg`/`fg` colors.
+ * Stable signature of only the schedule-affecting parts of visible selections (course codes and
+ * picked sections), deliberately ignoring hidden courses and visual-only fields like `bg`/`fg`.
  */
 export function scheduleSignature(selections: readonly Selection[]): string {
   return selections
+    .filter((sel) => !sel.hidden)
     .map((sel) => `${sel.code}:${SECTION_TYPES.map((type) => sel.picks[type] ?? "").join(",")}`)
     .join("|");
 }
@@ -233,34 +364,52 @@ export function resolveScheduleBlocks(
   courses: CourseLookup,
   term: TermFilter = "ALL",
   indexByCode?: ReadonlyMap<string, CourseIndexEntry>,
+  personalBlocks?: readonly PersonalBlock[],
 ): Block[] {
-  if (!signature) return [];
-  const selections: Selection[] = signature.split("|").map((entry) => {
-    const colon = entry.indexOf(":");
-    const code = colon === -1 ? entry : entry.slice(0, colon);
-    const pickParts = colon === -1 ? [] : entry.slice(colon + 1).split(",");
-    const picks: Partial<Record<SectionType, string>> = {};
-    SECTION_TYPES.forEach((type, idx) => {
-      const id = pickParts[idx];
-      if (id) picks[type] = id;
-    });
-    return { code, picks, bg: "", fg: "" };
-  });
-  return blocksForTerm(resolveBlocks({ selections, overrides }, courses, indexByCode), term);
+  const hasPersonal = Boolean(personalBlocks && personalBlocks.length > 0);
+  if (!signature && !hasPersonal) return [];
+  const selections: Selection[] = signature
+    ? signature.split("|").map((entry) => {
+        const colon = entry.indexOf(":");
+        const code = colon === -1 ? entry : entry.slice(0, colon);
+        const pickParts = colon === -1 ? [] : entry.slice(colon + 1).split(",");
+        const picks: Partial<Record<SectionType, string>> = {};
+        SECTION_TYPES.forEach((type, idx) => {
+          const id = pickParts[idx];
+          if (id) picks[type] = id;
+        });
+        return { code, picks, bg: "", fg: "" };
+      })
+    : [];
+  const state: PlanState = hasPersonal
+    ? { selections, overrides, personalBlocks: [...personalBlocks!] }
+    : { selections, overrides };
+  return blocksForTerm(resolveBlocks(state, courses, indexByCode), term);
 }
 
 /**
- * Resolves occupied meetings grouped by day directly from a `scheduleSignature` and `overrides`.
- * Because the signature omits colors, memoizing on it ensures color edits never re-resolve blocks.
+ * Resolves occupied meetings grouped by day directly from a `scheduleSignature`, `overrides`,
+ * and active `personalBlocks`. Because the signature omits colors, memoizing on it ensures
+ * color edits never re-resolve blocks.
  */
 export function resolveOccupiedByDayFromSignature(
   signature: string,
   overrides: Overrides,
   courses: CourseLookup,
   term: TermFilter,
+  personalBlocks?: readonly PersonalBlock[],
 ): OccupiedByDay {
-  if (!signature) return groupMeetingsByDay([]);
-  return groupMeetingsByDay(resolveScheduleBlocks(signature, overrides, courses, term));
+  const hasPersonal = Boolean(personalBlocks && personalBlocks.length > 0);
+  if (!signature && !hasPersonal) return groupMeetingsByDay([]);
+  const blocks = resolveScheduleBlocks(
+    signature,
+    overrides,
+    courses,
+    term,
+    undefined,
+    personalBlocks,
+  );
+  return groupMeetingsByDay(blocks.filter((block) => block.blocksConflict !== false));
 }
 
 /** Without a single section that has real times there is nothing to check against the timetable. */
@@ -500,8 +649,57 @@ export function addCourse(
 
 export function removeCourse(state: PlanState, code: string): PlanState {
   return {
+    ...state,
     selections: state.selections.filter((s) => s.code !== code),
     overrides: Object.fromEntries(Object.entries(state.overrides).filter(([key]) => key !== code)),
+  };
+}
+
+export function addPersonalBlock(
+  state: PlanState,
+  input: Omit<PersonalBlock, "id"> & { id?: string },
+  now: number = Date.now(),
+): PlanState {
+  const existing = state.personalBlocks ?? [];
+  if (existing.length >= MAX_PERSONAL_BLOCKS) return state;
+  const existingIds = new Set(existing.map((item) => item.id));
+  const fallbackId = generatePersonalBlockId(existingIds, now);
+  const candidateId =
+    typeof input.id === "string" && input.id.trim() !== "" && !existingIds.has(input.id.trim())
+      ? input.id.trim()
+      : fallbackId;
+  const sanitized = sanitizePersonalBlock({ ...input, id: candidateId }, fallbackId);
+  if (!sanitized) return state;
+  return {
+    ...state,
+    personalBlocks: [...existing, sanitized],
+  };
+}
+
+export function updatePersonalBlock(state: PlanState, input: PersonalBlock): PlanState {
+  const existing = state.personalBlocks ?? [];
+  if (!existing.some((item) => item.id === input.id)) return state;
+  const sanitized = sanitizePersonalBlock(input, input.id);
+  if (!sanitized) return state;
+  return {
+    ...state,
+    personalBlocks: existing.map((item) => (item.id === input.id ? sanitized : item)),
+  };
+}
+
+export function removePersonalBlock(state: PlanState, id: string): PlanState {
+  const existing = state.personalBlocks ?? [];
+  const next = existing.filter((item) => item.id !== id);
+  if (next.length === existing.length) return state;
+  if (next.length === 0) {
+    return {
+      selections: state.selections,
+      overrides: state.overrides,
+    };
+  }
+  return {
+    ...state,
+    personalBlocks: next,
   };
 }
 
@@ -528,6 +726,31 @@ export function setColors(
   colors: Partial<Pick<Selection, "bg" | "fg">>,
 ): PlanState {
   return mapSelection(state, code, (s) => ({ ...s, ...colors }));
+}
+
+function withHiddenFlag(selection: Selection, hidden: boolean): Selection {
+  if (hidden) {
+    return selection.hidden ? selection : { ...selection, hidden: true };
+  }
+  if (!selection.hidden) return selection;
+  const { hidden: _omitted, ...rest } = selection;
+  void _omitted;
+  return rest;
+}
+
+export function toggleCourseHidden(state: PlanState, code: string): PlanState {
+  if (!state.selections.some((s) => s.code === code)) return state;
+  return mapSelection(state, code, (s) => withHiddenFlag(s, !s.hidden));
+}
+
+export function setAllCoursesHidden(state: PlanState, hidden: boolean): PlanState {
+  if (state.selections.length === 0) return state;
+  const changed = state.selections.some((s) => Boolean(s.hidden) !== hidden);
+  if (!changed) return state;
+  return {
+    ...state,
+    selections: state.selections.map((s) => withHiddenFlag(s, hidden)),
+  };
 }
 
 export function setMeetings(
@@ -569,7 +792,67 @@ export function getMeetings(state: PlanState, course: Course, sectionId: string)
   return course.sections.find((s) => s.id === sectionId)?.meetings ?? [];
 }
 
-/** Every time block the current plan puts on the calendar. */
+function appendSelectionBlocks(
+  blocks: Block[],
+  selection: Selection,
+  overrides: Overrides,
+  courses: CourseLookup,
+  indexByCode?: ReadonlyMap<string, CourseIndexEntry>,
+): void {
+  const course = getCourse(courses, selection.code);
+  if (!course) return;
+  const courseOverrides = overrides[course.code];
+  const indexEntry = indexByCode?.get(course.code);
+  const push = (
+    sectionId: string,
+    label: string,
+    instructor: string,
+    meetings: readonly Meeting[],
+    term?: Term,
+  ) => {
+    for (let index = 0; index < meetings.length; index += 1) {
+      const meeting = meetings[index]!;
+      // 目录数据里有 start === end === 0 的坏时间段；它画不出来，也不能参与冲突计算。
+      if (meeting.end <= meeting.start || meeting.day < 1 || meeting.day > 6) continue;
+      blocks.push({
+        key: `${course.code}:${sectionId}:${index}`,
+        code: course.code,
+        sectionId,
+        ...(term ? { term } : {}),
+        label,
+        day: meeting.day,
+        start: meeting.start,
+        end: meeting.end,
+        location: meeting.location,
+        instructor,
+        bg: selection.bg,
+        fg: selection.fg,
+      });
+    }
+  };
+  for (const type of SECTION_TYPES) {
+    const ofType = indexEntry
+      ? indexEntry.sectionsByType[type]
+      : course.sections.filter((s) => s.type === type);
+    if (ofType.length === 0) continue;
+    const pickedId = selection.picks[type];
+    const section = (pickedId ? ofType.find((s) => s.id === pickedId) : undefined) ?? ofType[0];
+    if (!section) continue;
+    push(
+      section.id,
+      section.label,
+      section.instructor,
+      courseOverrides?.[section.id] ?? section.meetings,
+      section.term,
+    );
+  }
+  const customMeetings = courseOverrides?.[CUSTOM_SECTION_ID];
+  if (customMeetings && customMeetings.length > 0) {
+    push(CUSTOM_SECTION_ID, "自定义", "", customMeetings);
+  }
+}
+
+/** Every time block the current plan puts on the calendar (excluding hidden courses). */
 export function resolveBlocks(
   state: PlanState,
   courses: CourseLookup,
@@ -577,59 +860,53 @@ export function resolveBlocks(
 ): Block[] {
   const blocks: Block[] = [];
   for (const selection of state.selections) {
-    const course = getCourse(courses, selection.code);
-    if (!course) continue;
-    const courseOverrides = state.overrides[course.code];
-    const indexEntry = indexByCode?.get(course.code);
-    const push = (
-      sectionId: string,
-      label: string,
-      instructor: string,
-      meetings: readonly Meeting[],
-      term?: Term,
-    ) => {
-      for (let index = 0; index < meetings.length; index += 1) {
-        const meeting = meetings[index]!;
-        // 目录数据里有 start === end === 0 的坏时间段；它画不出来，也不能参与冲突计算。
-        if (meeting.end <= meeting.start || meeting.day < 1 || meeting.day > 6) continue;
-        blocks.push({
-          key: `${course.code}:${sectionId}:${index}`,
-          code: course.code,
-          sectionId,
-          ...(term ? { term } : {}),
-          label,
-          day: meeting.day,
-          start: meeting.start,
-          end: meeting.end,
-          location: meeting.location,
-          instructor,
-          bg: selection.bg,
-          fg: selection.fg,
-        });
-      }
-    };
-    for (const type of SECTION_TYPES) {
-      const ofType = indexEntry
-        ? indexEntry.sectionsByType[type]
-        : course.sections.filter((s) => s.type === type);
-      if (ofType.length === 0) continue;
-      const pickedId = selection.picks[type];
-      const section = (pickedId ? ofType.find((s) => s.id === pickedId) : undefined) ?? ofType[0];
-      if (!section) continue;
-      push(
-        section.id,
-        section.label,
-        section.instructor,
-        courseOverrides?.[section.id] ?? section.meetings,
-        section.term,
-      );
-    }
-    const customMeetings = courseOverrides?.[CUSTOM_SECTION_ID];
-    if (customMeetings && customMeetings.length > 0) {
-      push(CUSTOM_SECTION_ID, "自定义", "", customMeetings);
+    if (selection.hidden) continue;
+    appendSelectionBlocks(blocks, selection, state.overrides, courses, indexByCode);
+  }
+
+  for (const pb of state.personalBlocks ?? []) {
+    if (pb.end <= pb.start) continue;
+    const blocksConflict = pb.blocksConflict !== false;
+    for (const day of pb.days) {
+      if (day < 1 || day > 6) continue;
+      blocks.push({
+        key: `personal:${pb.id}:${day}`,
+        code: pb.title,
+        sectionId: pb.id,
+        label: "个人时间",
+        day,
+        start: pb.start,
+        end: pb.end,
+        location: pb.location ?? "",
+        instructor: "",
+        bg: PERSONAL_BLOCK_COLORS.bg,
+        fg: PERSONAL_BLOCK_COLORS.fg,
+        kind: "personal",
+        personalBlockId: pb.id,
+        blocksConflict,
+      });
     }
   }
+
   return blocks;
+}
+
+/**
+ * Resolves ghost preview blocks for a single hidden selection without mutating plan state.
+ * Returns an empty array if the course is not selected or is already visible.
+ */
+export function resolvePreviewBlocks(
+  state: PlanState,
+  code: string,
+  courses: CourseLookup,
+  term: TermFilter = "ALL",
+  indexByCode?: ReadonlyMap<string, CourseIndexEntry>,
+): Block[] {
+  const selection = state.selections.find((s) => s.code === code);
+  if (!selection?.hidden) return [];
+  const blocks: Block[] = [];
+  appendSelectionBlocks(blocks, selection, state.overrides, courses, indexByCode);
+  return blocksForTerm(blocks, term);
 }
 
 /**

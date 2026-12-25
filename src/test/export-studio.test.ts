@@ -1,6 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Slot } from "@/lib/schedule/conflicts";
+import {
+  downloadCanvasPng,
+  drawRoundedRect,
+  sanitizeFilenameStem,
+  triggerBlobDownload,
+  truncateText,
+} from "@/lib/schedule/exportHelpers";
 import {
   buildDeterministicUid,
   clampIcsWeeks,
@@ -396,5 +403,108 @@ describe("High-DPI Canvas 2D wallpaper renderer (exportWallpaper.ts)", () => {
     expect(emptyResult.width).toBe(2560);
     expect(emptyResult.height).toBe(1440);
     expect(emptyTexts).toContain("暂未排入课程");
+  });
+});
+
+describe("Shared export helpers (exportHelpers.ts)", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("clamps negative and oversized radii in drawRoundedRect to prevent arcTo errors", () => {
+    const radii: number[] = [];
+    const mockCtx = {
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      arcTo: vi.fn((_x1: number, _y1: number, _x2: number, _y2: number, r: number) => {
+        radii.push(r);
+      }),
+      closePath: vi.fn(),
+    } as unknown as CanvasRenderingContext2D;
+
+    drawRoundedRect(mockCtx, 10, 20, 100, 40, -12);
+    expect(radii).toEqual([0, 0, 0, 0]);
+
+    radii.length = 0;
+    drawRoundedRect(mockCtx, 10, 20, 100, 40, 50);
+    expect(radii).toEqual([20, 20, 20, 20]);
+  });
+
+  it("truncates overflowing text with an ellipsis and handles non-positive maxWidth", () => {
+    const mockCtx = {
+      measureText: (text: string) => ({ width: text.length * 10 }),
+    } as unknown as CanvasRenderingContext2D;
+
+    expect(truncateText(mockCtx, "CSC3050", 0)).toBe("");
+    expect(truncateText(mockCtx, "CSC3050", -5)).toBe("");
+    expect(truncateText(mockCtx, "CSC3050", 100)).toBe("CSC3050");
+    expect(truncateText(mockCtx, "Computer Architecture", 60)).toBe("Compu…");
+    expect(truncateText(mockCtx, "Hello", 10)).toBe("");
+  });
+
+  it("sanitizes filename stems with forbidden-character replacement, maxLength slicing, and fallback", () => {
+    expect(sanitizeFilenameStem("  2026/Fall: Plan*A?  ", "cuhksz-timetable", 48)).toBe(
+      "2026-Fall--Plan-A-",
+    );
+    expect(sanitizeFilenameStem("   ", "cuhksz-daydream", 48)).toBe("cuhksz-daydream");
+    expect(sanitizeFilenameStem("a".repeat(80), "cuhksz-timetable", 48)).toHaveLength(48);
+    expect(sanitizeFilenameStem("a".repeat(80), "cuhksz-timetable", 64)).toHaveLength(64);
+  });
+
+  it("triggers hidden anchor download, cleans up DOM, and revokes object URL after 1000 ms", () => {
+    vi.useFakeTimers();
+    const createObjectURL = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:test-url");
+    const revokeObjectURL = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => undefined);
+
+    const blob = new Blob(["hello"], { type: "text/plain" });
+    triggerBlobDownload(blob, "schedule.ics");
+
+    expect(createObjectURL).toHaveBeenCalledWith(blob);
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('a[download="schedule.ics"]')).toBeNull();
+    expect(revokeObjectURL).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(1000);
+    expect(revokeObjectURL).toHaveBeenCalledWith("blob:test-url");
+  });
+
+  it("downloads canvas PNG via Blob when available and falls back to toDataURL when toBlob returns null", async () => {
+    vi.useFakeTimers();
+    const createObjectURL = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:png-url");
+    const revokeObjectURL = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+    const clickedDownloads: { href: string; download: string }[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      clickedDownloads.push({ href: this.href, download: this.download });
+    });
+
+    const blobCanvas = {
+      toBlob: (cb: BlobCallback) => cb(new Blob(["png"], { type: "image/png" })),
+      toDataURL: vi.fn(),
+    } as unknown as HTMLCanvasElement;
+
+    expect(await downloadCanvasPng(blobCanvas, "wallpaper.png")).toBe(true);
+    expect(createObjectURL).toHaveBeenCalledTimes(1);
+    expect(clickedDownloads[0]).toEqual({ href: "blob:png-url", download: "wallpaper.png" });
+    vi.advanceTimersByTime(1000);
+    expect(revokeObjectURL).toHaveBeenCalledWith("blob:png-url");
+
+    const fallbackCanvas = {
+      toBlob: (cb: BlobCallback) => cb(null),
+      toDataURL: vi.fn(() => "data:image/png;base64,AAAA"),
+    } as unknown as HTMLCanvasElement;
+
+    expect(await downloadCanvasPng(fallbackCanvas, "postcard.png")).toBe(true);
+    expect(fallbackCanvas.toDataURL).toHaveBeenCalledWith("image/png");
+    expect(clickedDownloads[1]).toEqual({
+      href: "data:image/png;base64,AAAA",
+      download: "postcard.png",
+    });
+    expect(document.querySelector('a[download="postcard.png"]')).toBeNull();
   });
 });

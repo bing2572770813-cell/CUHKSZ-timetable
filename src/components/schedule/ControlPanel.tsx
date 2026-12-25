@@ -3,6 +3,8 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Eye,
+  EyeOff,
   Loader2,
   Plus,
   RotateCcw,
@@ -24,7 +26,14 @@ import {
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { buildCourseIndex, buildCourseSearchIndex } from "@/lib/schedule/catalog";
+import { StatusMessage } from "@/components/ui/status-message";
+import {
+  buildCourseIndex,
+  buildCourseSearchIndex,
+  getMatchedInstructors,
+  matchesCourseInstructor,
+  parseInstructorNames,
+} from "@/lib/schedule/catalog";
 import { ALL_FILTER, formatTerm, isUsableMeeting, type LevelFilter } from "@/lib/schedule/filters";
 import { hasOpenModalDialog, isSearchShortcut } from "@/lib/schedule/keyboard";
 import {
@@ -146,9 +155,63 @@ function Chips({
   );
 }
 
+function HighlightedInstructorName({ name, keyword }: { name: string; keyword: string }) {
+  if (!keyword) return <>{name}</>;
+  const lower = name.toLowerCase();
+  const terms = lower.includes(keyword) ? [keyword] : keyword.split(/\s+/).filter(Boolean);
+  const ranges: Array<[number, number]> = [];
+  for (const term of terms) {
+    if (!term) continue;
+    let from = 0;
+    while (from < lower.length) {
+      const idx = lower.indexOf(term, from);
+      if (idx === -1) break;
+      ranges.push([idx, idx + term.length]);
+      from = idx + term.length;
+    }
+  }
+  if (ranges.length === 0) return <>{name}</>;
+  ranges.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+  const merged: Array<[number, number]> = [];
+  for (const [start, end] of ranges) {
+    const prev = merged[merged.length - 1];
+    if (prev && start <= prev[1]) {
+      prev[1] = Math.max(prev[1], end);
+    } else {
+      merged.push([start, end]);
+    }
+  }
+  const parts: Array<{ text: string; match: boolean; key: number }> = [];
+  let cursor = 0;
+  for (const [start, end] of merged) {
+    if (start > cursor) {
+      parts.push({ text: name.slice(cursor, start), match: false, key: cursor });
+    }
+    parts.push({ text: name.slice(start, end), match: true, key: start });
+    cursor = end;
+  }
+  if (cursor < name.length) {
+    parts.push({ text: name.slice(cursor), match: false, key: cursor });
+  }
+  return (
+    <>
+      {parts.map((part) =>
+        part.match ? (
+          <span key={part.key} className="font-semibold text-foreground">
+            {part.text}
+          </span>
+        ) : (
+          <span key={part.key}>{part.text}</span>
+        ),
+      )}
+    </>
+  );
+}
+
 const AvailableCourseRow = memo(function AvailableCourseRow({
   course,
   entry,
+  keyword,
   selected,
   fit,
   selectedTerm,
@@ -158,6 +221,7 @@ const AvailableCourseRow = memo(function AvailableCourseRow({
 }: {
   course: Course;
   entry: CourseIndexEntry | undefined;
+  keyword: string;
   selected: boolean;
   fit: CourseFitResult | undefined;
   selectedTerm: TermFilter;
@@ -194,6 +258,18 @@ const AvailableCourseRow = memo(function AvailableCourseRow({
   const lectureMeetings = rawMeetings.some((m) => !isUsableMeeting(m))
     ? rawMeetings.filter(isUsableMeeting)
     : rawMeetings;
+  const matchedInstructors =
+    keyword !== "" ? getMatchedInstructors(course, keyword, selectedTerm, entry) : [];
+  const primaryInstructors = lecture ? parseInstructorNames(lecture.instructor) : [];
+  const metadataSummary = [
+    `${course.credits} 学分`,
+    course.language,
+    `名额 ${course.quota}`,
+    ...(lecture ? [summarizeMeetings(lectureMeetings)] : []),
+    ...(matchedInstructors.length === 0 && primaryInstructors.length > 0
+      ? [primaryInstructors.join("、")]
+      : []),
+  ].join(" · ");
 
   return (
     <li
@@ -206,6 +282,11 @@ const AvailableCourseRow = memo(function AvailableCourseRow({
           <span className="rounded bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-secondary-foreground">
             {course.school}
           </span>
+          {matchedInstructors.length > 0 && (
+            <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+              教师匹配
+            </span>
+          )}
           {!selected && (hasSelections || fitStatus === "no-time") && (
             <span
               className={cn(
@@ -230,9 +311,22 @@ const AvailableCourseRow = memo(function AvailableCourseRow({
         <p className="truncate text-sm" title={course.name}>
           {course.name}
         </p>
-        <p className="truncate text-xs tabular-nums text-muted-foreground">
-          {course.credits} 学分 · {course.language} · 名额 {course.quota}
-          {lecture ? ` · ${summarizeMeetings(lectureMeetings)}` : ""}
+        {matchedInstructors.length > 0 && (
+          <p
+            className="truncate text-xs text-muted-foreground"
+            title={`教师：${matchedInstructors.join("、")}`}
+          >
+            教师：
+            {matchedInstructors.map((name, index) => (
+              <span key={name}>
+                {index > 0 ? "、" : null}
+                <HighlightedInstructorName name={name} keyword={keyword} />
+              </span>
+            ))}
+          </p>
+        )}
+        <p className="truncate text-xs tabular-nums text-muted-foreground" title={metadataSummary}>
+          {metadataSummary}
         </p>
       </div>
       <Button
@@ -290,15 +384,14 @@ export interface ControlPanelProps {
   onColors: (code: string, colors: Partial<Pick<Selection, "bg" | "fg">>) => void;
   onMeetings: (code: string, sectionId: string, meetings: Meeting[]) => void;
   onResetMeetings: (code: string, sectionId: string) => void;
+  onToggleHidden?: (code: string) => void;
+  onSetAllHidden?: (hidden: boolean) => void;
   onLoadExample: () => void;
   onOpenMobileCalendar?: () => void;
   /** Optional external ref for the course search input (used by global keyboard shortcuts). */
   searchInputRef?: RefObject<HTMLInputElement | null>;
   /** Called right before focusing search via keyboard shortcut (e.g. to switch mobile tab). */
   onBeforeSearchFocus?: () => void;
-  /** Bidirectional highlight state shared with WeekCalendar. */
-  highlightedCode?: string | null;
-  onHighlightCourse?: (code: string | null) => void;
 }
 
 export const ControlPanel = memo(function ControlPanel({
@@ -325,12 +418,12 @@ export const ControlPanel = memo(function ControlPanel({
   onColors,
   onMeetings,
   onResetMeetings,
+  onToggleHidden,
+  onSetAllHidden,
   onLoadExample,
   onOpenMobileCalendar,
   searchInputRef,
   onBeforeSearchFocus,
-  highlightedCode = null,
-  onHighlightCourse,
 }: ControlPanelProps) {
   const [query, setQuery] = useState("");
   const [school, setSchool] = useState(ALL_FILTER);
@@ -343,7 +436,7 @@ export const ControlPanel = memo(function ControlPanel({
   const [selectedDays, setSelectedDays] = useState<number[]>([]);
   const [selectedTimeSlot, setSelectedTimeSlot] = useState<TimeSlotId>("ALL");
 
-  // 键盘快捷键：`/` 或 `Cmd/Ctrl+K` 立即聚焦搜索框；`Escape` 在未打开弹层时收起高级筛选抽屉。
+  // 键盘快捷键：`Cmd/Ctrl+K` 立即聚焦搜索框；`Escape` 在未打开弹层时收起高级筛选抽屉。
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (isSearchShortcut(event)) {
@@ -405,18 +498,35 @@ export const ControlPanel = memo(function ControlPanel({
   );
   const selectedCodes = useMemo(() => new Set(selectedCodeList), [selectedCodeList]);
 
+  const activeCodesKey = state.selections
+    .filter((s) => !s.hidden)
+    .map((s) => s.code)
+    .join("\0");
+  const activeCodeList = useMemo(
+    () => (activeCodesKey ? activeCodesKey.split("\0") : []),
+    [activeCodesKey],
+  );
+  const allHidden =
+    state.selections.length > 0 && state.selections.every((selection) => Boolean(selection.hidden));
+
   const scheduleKey = scheduleSignature(state.selections);
   const effectiveOccupiedByDay = useMemo<OccupiedByDay>(
     () =>
       occupiedByDay ??
-      resolveOccupiedByDayFromSignature(scheduleKey, state.overrides, courseIndex, selectedTerm),
-    [occupiedByDay, scheduleKey, state.overrides, courseIndex, selectedTerm],
+      resolveOccupiedByDayFromSignature(
+        scheduleKey,
+        state.overrides,
+        courseIndex,
+        selectedTerm,
+        state.personalBlocks,
+      ),
+    [occupiedByDay, scheduleKey, state.overrides, courseIndex, selectedTerm, state.personalBlocks],
   );
 
-  // 与已选课程互为互斥的课程代码（O(已选数)，基于预建对称互斥索引）。
+  // 与已选且未隐藏课程互为互斥的课程代码（O(已选数)，基于预建对称互斥索引）。
   const excludedBySelection = useMemo(
-    () => getExcludedCodes(selectedCodeList, exclusionIndex),
-    [selectedCodeList, exclusionIndex],
+    () => getExcludedCodes(activeCodeList, exclusionIndex),
+    [activeCodeList, exclusionIndex],
   );
 
   // 统计高级筛选抽屉里当前激活的条件数量（用于在折叠态展示角标）
@@ -521,6 +631,7 @@ export const ControlPanel = memo(function ControlPanel({
     const hasDayFilter = selectedDayMask !== 0;
     const slotBit = activeSlotConfig?.bit ?? 0;
     const hasSlotFilter = slotBit !== 0;
+    const keywordTokens = keyword === "" ? [] : keyword.split(/\s+/).filter(Boolean);
     return courses.filter((c) => {
       if (school !== ALL_FILTER && c.school !== school) return false;
       const entry = searchIndex.get(c.code);
@@ -532,7 +643,12 @@ export const ControlPanel = memo(function ControlPanel({
           const nameMatch = entry
             ? entry.nameLower.includes(keyword)
             : c.name.toLowerCase().includes(keyword);
-          if (!nameMatch) return false;
+          if (
+            !nameMatch &&
+            !matchesCourseInstructor(c, keyword, selectedTerm, entry, keywordTokens)
+          ) {
+            return false;
+          }
         }
       }
 
@@ -661,9 +777,9 @@ export const ControlPanel = memo(function ControlPanel({
             ref={effectiveSearchRef}
             type="search"
             aria-label="搜索课程"
-            aria-keyshortcuts="/ Control+K Meta+K"
-            title="按 / 或 ⌘K 快速搜索，Esc 清空或退出"
-            placeholder="按课号或中文课名搜索，如 STA2001"
+            aria-keyshortcuts="Control+K Meta+K"
+            title="按 Ctrl+K 或 ⌘K 快速搜索，Esc 清空或退出"
+            placeholder="按课号、课名或教师搜索，如 STA2001"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
@@ -678,7 +794,7 @@ export const ControlPanel = memo(function ControlPanel({
             }}
             className={cn(
               "pl-8 [&::-webkit-search-cancel-button]:hidden",
-              query !== "" ? "pr-10" : "pr-3 sm:pr-10",
+              query !== "" ? "pr-10" : "pr-3 sm:pr-16",
             )}
           />
           {query !== "" ? (
@@ -704,7 +820,7 @@ export const ControlPanel = memo(function ControlPanel({
               className="pointer-events-none absolute right-2 top-1/2 hidden -translate-y-1/2 items-center gap-0.5 sm:inline-flex"
             >
               <kbd className="rounded border border-border bg-muted/80 px-1.5 py-0.5 font-mono text-[10px] font-medium leading-none text-muted-foreground shadow-[0_1px_0_var(--border)]">
-                /
+                Ctrl/⌘K
               </kbd>
             </span>
           )}
@@ -977,14 +1093,16 @@ export const ControlPanel = memo(function ControlPanel({
                 {courses.length} 门课程
               </span>
               {hasAnyFilterActive && (
-                <button
+                <Button
                   type="button"
+                  variant="inline-action"
+                  size="inline"
                   onClick={resetAllFilters}
-                  className="inline-flex cursor-pointer items-center gap-1 font-medium text-primary hover:underline"
+                  className="text-[11px] [&_svg]:size-3"
                 >
-                  <RotateCcw className="size-3" />
+                  <RotateCcw className="size-3" aria-hidden="true" />
                   清空筛选
-                </button>
+                </Button>
               )}
             </div>
           </div>
@@ -999,19 +1117,44 @@ export const ControlPanel = memo(function ControlPanel({
               {state.selections.length} 门
             </span>
           </h2>
-          {onOpenMobileCalendar && state.selections.length > 0 && (
-            <button
-              type="button"
-              onClick={onOpenMobileCalendar}
-              className={cn(
-                "inline-flex min-h-7 cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-primary hover:bg-accent/60 hover:underline lg:hidden",
-                FOCUS_RING,
-              )}
-            >
-              <CalendarDays className="size-3.5" aria-hidden="true" />
-              查看课表
-            </button>
-          )}
+          <div className="flex items-center gap-1">
+            {onSetAllHidden && state.selections.length > 0 && (
+              <button
+                type="button"
+                data-testid="toggle-hide-all"
+                onClick={() => onSetAllHidden(!allHidden)}
+                className={cn(
+                  "inline-flex min-h-7 cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground",
+                  FOCUS_RING,
+                )}
+              >
+                {allHidden ? (
+                  <>
+                    <Eye className="size-3.5" aria-hidden="true" />
+                    全部显示
+                  </>
+                ) : (
+                  <>
+                    <EyeOff className="size-3.5" aria-hidden="true" />
+                    全部隐藏
+                  </>
+                )}
+              </button>
+            )}
+            {onOpenMobileCalendar && state.selections.length > 0 && (
+              <button
+                type="button"
+                onClick={onOpenMobileCalendar}
+                className={cn(
+                  "inline-flex min-h-7 cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-primary hover:bg-accent/60 hover:underline lg:hidden",
+                  FOCUS_RING,
+                )}
+              >
+                <CalendarDays className="size-3.5" aria-hidden="true" />
+                查看课表
+              </button>
+            )}
+          </div>
         </div>
         {state.selections.length === 0 ? (
           <div
@@ -1060,9 +1203,8 @@ export const ControlPanel = memo(function ControlPanel({
                   onColors={(colors) => onColors(course.code, colors)}
                   onMeetings={(sectionId, meetings) => onMeetings(course.code, sectionId, meetings)}
                   onResetMeetings={(sectionId) => onResetMeetings(course.code, sectionId)}
+                  {...(onToggleHidden ? { onToggleHidden: () => onToggleHidden(course.code) } : {})}
                   onRemove={() => handleRemoveCourse(course.code)}
-                  isHighlighted={highlightedCode === course.code}
-                  onHighlight={(active) => onHighlightCourse?.(active ? course.code : null)}
                   removeButtonRef={(node) => {
                     if (node) {
                       removeBtnRefs.current.set(course.code, node);
@@ -1120,7 +1262,9 @@ export const ControlPanel = memo(function ControlPanel({
           </div>
         ) : catalogError ? (
           <div className="rounded-lg border border-dashed border-destructive/40 bg-card/60 p-4 text-sm text-muted-foreground">
-            <p>课程目录加载失败：{catalogError}</p>
+            <StatusMessage variant="alert">
+              <p>课程目录加载失败：{catalogError}</p>
+            </StatusMessage>
             {onRetryCatalog && (
               <Button variant="outline" size="sm" className="mt-2.5" onClick={onRetryCatalog}>
                 重试加载
@@ -1129,7 +1273,7 @@ export const ControlPanel = memo(function ControlPanel({
           </div>
         ) : !hasCriteria ? (
           <div className="rounded-lg border border-dashed border-border bg-card/60 p-4 text-sm text-muted-foreground">
-            <p>输入课号或课名开始，也可以先挑一个学院。</p>
+            <p>输入课号、课名或教师开始，也可以先挑一个学院。</p>
             <div className="mt-3 flex flex-wrap gap-2">
               {topSchools.map(([name, count]) => (
                 <button
@@ -1165,11 +1309,14 @@ export const ControlPanel = memo(function ControlPanel({
                   key={course.code}
                   course={course}
                   entry={searchIndex.get(course.code)}
+                  keyword={keyword}
                   selected={selectedCodes.has(course.code)}
                   fit={fitMap.get(course.code)}
                   selectedTerm={selectedTerm}
                   courseOverrides={state.overrides[course.code]}
-                  hasSelections={state.selections.length > 0}
+                  hasSelections={
+                    state.selections.length > 0 || effectiveOccupiedByDay.dayMask !== 0
+                  }
                   onAdd={onAdd}
                 />
               ))}

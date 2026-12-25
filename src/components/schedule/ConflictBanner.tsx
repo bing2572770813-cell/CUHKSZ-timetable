@@ -6,7 +6,7 @@ import { dayLabel, formatRange } from "@/lib/schedule/time";
 import type { Block } from "@/lib/schedule/types";
 
 function describe(block: Block) {
-  return `${block.code} ${block.label}`;
+  return block.kind === "personal" ? block.code : `${block.code} ${block.label}`;
 }
 
 interface ConflictGroup {

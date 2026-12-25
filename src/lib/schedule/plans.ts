@@ -1,11 +1,12 @@
 import { safeJsonParse, sanitizePlainText, stripDangerousKeys } from "../security";
-import { EMPTY_STATE, getCourse } from "./state";
+import { EMPTY_STATE, getCourse, hasPlanContent } from "./state";
 import { parseScheduleStore, sanitizePlanState, STORAGE_KEY, type StorageLike } from "./storage";
 import type { CourseLookup, PlanState } from "./types";
 import { decodeState, type PlanSearch } from "./url-state";
 
 export const PLAN_STORAGE_VERSION = 1 as const;
 export const PLAN_STORAGE_KEY = "cuhksz-timetable:plans:v1";
+export const PLAN_PERSIST_DEBOUNCE_MS = 150;
 export const MAX_PLANS = 4;
 export const MAX_PLAN_NAME_LENGTH = 30;
 
@@ -52,7 +53,7 @@ function getBrowserStorage(): StorageLike | null {
 }
 
 export function clonePlanState(state: PlanState): PlanState {
-  return {
+  const cloned: PlanState = {
     selections: state.selections.map((selection) => ({
       ...selection,
       picks: { ...selection.picks },
@@ -69,6 +70,13 @@ export function clonePlanState(state: PlanState): PlanState {
       ]),
     ),
   };
+  if (state.personalBlocks && state.personalBlocks.length > 0) {
+    cloned.personalBlocks = state.personalBlocks.map((pb) => ({
+      ...pb,
+      days: [...pb.days],
+    }));
+  }
+  return cloned;
 }
 
 function generatePlanId(existingIds: ReadonlySet<string>, now: number): string {
@@ -148,12 +156,14 @@ function parseLegacySingleState(raw: string | null, courses: CourseLookup): Plan
   const parsed = safeJsonParse<unknown>(raw, { maxBytes: 512 * 1024 });
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
   const record = stripDangerousKeys(parsed) as Record<string, unknown>;
-  if (Array.isArray(record["selections"])) {
+  if (Array.isArray(record["selections"]) || Array.isArray(record["personalBlocks"])) {
     return sanitizePlanState(record, courses);
   }
-  if (typeof record["s"] === "string") {
-    const search: PlanSearch = { s: record["s"] };
+  if (typeof record["s"] === "string" || typeof record["p"] === "string") {
+    const search: PlanSearch = {};
+    if (typeof record["s"] === "string") search.s = record["s"];
     if (typeof record["o"] === "string") search.o = record["o"];
+    if (typeof record["p"] === "string") search.p = record["p"];
     return decodeState(search, courses);
   }
   return null;
@@ -172,7 +182,7 @@ export function parsePlansStore(
   // Backward-compatible: if the key holds a legacy single-schedule PlanState, wrap it as Plan A.
   if (!Array.isArray(record.plans)) {
     const legacyState = parseLegacySingleState(raw, courses);
-    if (legacyState && legacyState.selections.length > 0) {
+    if (legacyState && hasPlanContent(legacyState)) {
       return createDefaultPlansStore(legacyState, now);
     }
     return null;
@@ -260,7 +270,7 @@ export function migrateLegacyStorage(
     try {
       const raw = storage.getItem(key);
       const state = parseLegacySingleState(raw, courses);
-      if (state && state.selections.length > 0) {
+      if (state && hasPlanContent(state)) {
         return createDefaultPlansStore(state, now);
       }
     } catch {
@@ -287,17 +297,102 @@ export function loadPlansStore(
   return migrateLegacyStorage(storage, courses, now) ?? createDefaultPlansStore(EMPTY_STATE, now);
 }
 
+export function saveSerializedPlansStore(
+  serialized: string,
+  storage: StorageLike | null = getBrowserStorage(),
+): boolean {
+  if (!storage) return false;
+  try {
+    storage.setItem(PLAN_STORAGE_KEY, serialized);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function savePlansStore(
   store: PlansStore,
   storage: StorageLike | null = getBrowserStorage(),
 ): boolean {
   if (!storage) return false;
-  try {
-    storage.setItem(PLAN_STORAGE_KEY, JSON.stringify(store));
-    return true;
-  } catch {
-    return false;
-  }
+  return saveSerializedPlansStore(JSON.stringify(store), storage);
+}
+
+export interface DebouncedPlansPersisterOptions {
+  delayMs?: number;
+  storage?: StorageLike | null;
+  initialPersistedJson?: string | null;
+}
+
+export interface DebouncedPlansPersister {
+  schedule: (store: PlansStore) => void;
+  flush: () => boolean;
+  cancel: () => void;
+  setLastPersistedJson: (serialized: string | null) => void;
+  getLastPersistedJson: () => string | null;
+}
+
+/**
+ * Coalesces rapid `PlansStore` updates (e.g., color-picker drags) behind a debounce timer,
+ * serializes the snapshot once per write, and supports synchronous flushing on page exit.
+ */
+export function createDebouncedPlansPersister(
+  options: DebouncedPlansPersisterOptions = {},
+): DebouncedPlansPersister {
+  const delayMs = options.delayMs ?? PLAN_PERSIST_DEBOUNCE_MS;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let pendingStore: PlansStore | null = null;
+  let lastPersistedJson: string | null = options.initialPersistedJson ?? null;
+
+  const resolveStorage = (): StorageLike | null =>
+    options.storage !== undefined ? options.storage : getBrowserStorage();
+
+  const clearTimer = () => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
+
+  const flush = (): boolean => {
+    clearTimer();
+    const store = pendingStore;
+    if (!store) return false;
+    pendingStore = null;
+
+    const serialized = JSON.stringify(store);
+    if (serialized === lastPersistedJson) return false;
+
+    const saved = saveSerializedPlansStore(serialized, resolveStorage());
+    if (saved) {
+      lastPersistedJson = serialized;
+    }
+    return saved;
+  };
+
+  const schedule = (store: PlansStore) => {
+    pendingStore = store;
+    clearTimer();
+    timer = setTimeout(() => {
+      timer = null;
+      flush();
+    }, delayMs);
+  };
+
+  const cancel = () => {
+    clearTimer();
+    pendingStore = null;
+  };
+
+  return {
+    schedule,
+    flush,
+    cancel,
+    setLastPersistedJson: (serialized) => {
+      lastPersistedJson = serialized;
+    },
+    getLastPersistedJson: () => lastPersistedJson,
+  };
 }
 
 export function switchPlan(store: PlansStore, id: string): PlansStore {
@@ -421,7 +516,7 @@ export function importPlanIntoStore(
     return { store: next, plan: getActivePlan(next), replaced: false };
   }
 
-  const emptySlot = store.plans.find((p) => p.state.selections.length === 0);
+  const emptySlot = store.plans.find((p) => !hasPlanContent(p.state));
   if (emptySlot) {
     const others = store.plans.filter((p) => p.id !== emptySlot.id);
     const finalName = uniquePlanName(name, others);

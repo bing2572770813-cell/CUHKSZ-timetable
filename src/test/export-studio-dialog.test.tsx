@@ -187,4 +187,70 @@ describe("ExportStudioDialog & ExportMenu", () => {
     expect(downloadBtn.disabled).toBe(true);
     expect(screen.getByText(/当前课表暂无有效上课时间/)).toBeTruthy();
   });
+
+  it("traps Shift+Tab from dialog container and first control, exposes canvas role='img', isolates status region, and swaps sticky footer CTA via roving tabs", () => {
+    render(
+      <ExportStudioDialog
+        open
+        onOpenChange={vi.fn()}
+        scheduleName="默认方案"
+        blocks={[BLOCK]}
+        slots={SLOTS}
+        conflictKeys={new Set()}
+        courses={[COURSE]}
+        selectedTerm="FALL"
+        credits={3}
+        courseCount={1}
+      />,
+    );
+
+    const dialog = screen.getByTestId("export-studio-dialog");
+    const statusRegion = screen.getByTestId("export-studio-status");
+    const closeBtn = screen.getByRole("button", { name: "完成" });
+    const icsDownloadBtn = screen.getByTestId("download-ics-button");
+
+    // Status region must contain only status text, not interactive footer buttons (SC 4.1.3)
+    expect(statusRegion.getAttribute("role")).toBe("status");
+    expect(statusRegion.getAttribute("aria-live")).toBe("polite");
+    expect(statusRegion.contains(closeBtn)).toBe(false);
+    expect(statusRegion.contains(icsDownloadBtn)).toBe(false);
+
+    // Shift+Tab from dialog container wraps to the last focusable control inside the dialog (SC 2.4.3)
+    dialog.focus();
+    expect(document.activeElement).toBe(dialog);
+    fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(icsDownloadBtn);
+
+    // Tab from the last focusable control wraps to the first focusable control (close X button)
+    const headerCloseBtn = screen.getByRole("button", { name: "关闭导出工作室" });
+    fireEvent.keyDown(document, { key: "Tab" });
+    expect(document.activeElement).toBe(headerCloseBtn);
+
+    // Shift+Tab from first control wraps back to last control
+    fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(icsDownloadBtn);
+
+    // Roving tablist: ArrowRight switches to wallpaper tab and swaps sticky footer CTA
+    const icsTab = screen.getByRole("tab", { name: /日历导出/ });
+    const wallpaperTab = screen.getByRole("tab", { name: /高清壁纸/ });
+    expect(icsTab.getAttribute("tabindex")).toBe("0");
+    expect(wallpaperTab.getAttribute("tabindex")).toBe("-1");
+
+    icsTab.focus();
+    fireEvent.keyDown(icsTab, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(wallpaperTab);
+    expect(wallpaperTab.getAttribute("aria-selected")).toBe("true");
+    expect(wallpaperTab.getAttribute("tabindex")).toBe("0");
+    expect(icsTab.getAttribute("tabindex")).toBe("-1");
+
+    // Sticky footer now shows download-wallpaper-button instead of download-ics-button
+    expect(screen.queryByTestId("download-ics-button")).toBeNull();
+    const wallpaperDownloadBtn = screen.getByTestId("download-wallpaper-button");
+    expect(statusRegion.contains(wallpaperDownloadBtn)).toBe(false);
+
+    // Preview canvas exposes role="img" and localized aria-label (SC 1.1.1)
+    const canvas = screen.getByTestId("wallpaper-preview-canvas");
+    expect(canvas.getAttribute("role")).toBe("img");
+    expect(canvas.getAttribute("aria-label")).toContain("课表壁纸预览");
+  });
 });

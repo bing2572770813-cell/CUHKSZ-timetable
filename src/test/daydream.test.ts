@@ -95,7 +95,36 @@ describe("analyzeSemesterPersona", () => {
     const persona = analyzeSemesterPersona([], courseByCode, 0, 0);
     expect(persona.id).toBe("blank-universe");
     expect(persona.stats.courseCount).toBe(0);
-    expect(persona.stats.freeDays).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(persona.stats.freeDays).toEqual([1, 2, 3, 4, 5]);
+  });
+
+  it("counts only Monday-to-Friday free weekdays and does not trigger cloud-wanderer for Mon-Thu schedules", () => {
+    const blocks = [
+      makeBlock({ code: "STA2001", day: 1, start: 600, end: 690 }),
+      makeBlock({ code: "MAT2040", day: 2, start: 600, end: 690 }),
+      makeBlock({ code: "ACT2411", day: 3, start: 600, end: 690 }),
+      makeBlock({ code: "DDA2001", day: 4, start: 600, end: 690 }),
+    ];
+    const persona = analyzeSemesterPersona(blocks, courseByCode, 12, 0);
+    expect(persona.stats.freeDays).toEqual([5]);
+    expect(persona.id).not.toBe("cloud-wanderer");
+
+    const rpg = buildRpgWeek(blocks, courseByCode, 0);
+    const freeBuff = rpg.modifiers.find((m) => m.id === "free-days");
+    expect(freeBuff).toBeDefined();
+    expect(freeBuff!.effect).toContain("周五");
+    expect(freeBuff!.effect).not.toContain("周六");
+  });
+
+  it("includes Saturday hours in weeklyHours and busiestDay without altering weekday freeDays", () => {
+    const blocks = [
+      makeBlock({ code: "STA2001", day: 1, start: 600, end: 660 }),
+      makeBlock({ code: "MAT2040", day: 6, start: 600, end: 780 }),
+    ];
+    const persona = analyzeSemesterPersona(blocks, courseByCode, 6, 0);
+    expect(persona.stats.freeDays).toEqual([2, 3, 4, 5]);
+    expect(persona.stats.weeklyHours).toBe(4);
+    expect(persona.stats.busiestDay).toBe(6);
   });
 
   it("detects quantum-scholar archetype when conflicts exist", () => {

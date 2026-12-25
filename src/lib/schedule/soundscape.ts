@@ -35,8 +35,58 @@ export const SOUNDSCAPE_PRESETS: readonly SoundscapePreset[] = [
 ];
 
 interface ActiveNodes {
-  stop: () => void;
+  stop: (immediate?: boolean) => void;
   setVolume: (value: number) => void;
+}
+
+const DEFAULT_VOLUME = 0.35;
+const MAX_MASTER_GAIN = 0.35;
+const START_RAMP_SECONDS = 0.12;
+const VOLUME_RAMP_SECONDS = 0.05;
+const STOP_RAMP_SECONDS = 0.06;
+const STOP_CLEANUP_DELAY_MS = Math.ceil(STOP_RAMP_SECONDS * 1000) + 20;
+
+function clampVolume(value: number): number {
+  if (typeof value !== "number" || Number.isNaN(value)) {
+    return 0;
+  }
+  if (value <= 0) return 0;
+  if (value >= 1) return 1;
+  return value;
+}
+
+function safeAudioTime(ctx: AudioContext): number {
+  return typeof ctx.currentTime === "number" && Number.isFinite(ctx.currentTime)
+    ? Math.max(0, ctx.currentTime)
+    : 0;
+}
+
+function rampGain(
+  gainParam: AudioParam,
+  currentValue: number,
+  targetValue: number,
+  now: number,
+  durationSeconds: number,
+): void {
+  const safeNow = Number.isFinite(now) ? Math.max(0, now) : 0;
+  const safeCurrent = Number.isFinite(currentValue) ? Math.max(0, currentValue) : 0;
+  const safeTarget = Number.isFinite(targetValue) ? Math.max(0, targetValue) : 0;
+  const safeDuration = Number.isFinite(durationSeconds) ? Math.max(0, durationSeconds) : 0;
+
+  if (typeof gainParam.cancelScheduledValues === "function") {
+    gainParam.cancelScheduledValues(safeNow);
+  }
+  gainParam.setValueAtTime(safeCurrent, safeNow);
+  gainParam.linearRampToValueAtTime(safeTarget, safeNow + safeDuration);
+}
+
+function disconnectNode(node: Pick<AudioNode, "disconnect"> | null | undefined): void {
+  if (!node) return;
+  try {
+    node.disconnect();
+  } catch {
+    // Ignore already-disconnected nodes
+  }
 }
 
 function getAudioContextConstructor(): (new () => AudioContext) | null {
@@ -76,6 +126,7 @@ export class SoundscapeEngine {
   private noiseBuffer: AudioBuffer | null = null;
   private active: ActiveNodes | null = null;
   private currentMood: SoundscapeMood | null = null;
+  private pendingTeardowns = new Set<() => void>();
 
   isSupported(): boolean {
     return getAudioContextConstructor() !== null;
@@ -85,7 +136,7 @@ export class SoundscapeEngine {
     return this.currentMood;
   }
 
-  start(mood: SoundscapeMood, volume = 0.35): boolean {
+  start(mood: SoundscapeMood, volume = DEFAULT_VOLUME): boolean {
     this.stop();
     const AudioCtx = getAudioContextConstructor();
     if (!AudioCtx) {
@@ -94,22 +145,36 @@ export class SoundscapeEngine {
     }
 
     if (!this.ctx || this.ctx.state === "closed") {
-      this.ctx = new AudioCtx();
+      try {
+        this.ctx = new AudioCtx();
+      } catch {
+        this.ctx = null;
+        this.currentMood = mood;
+        return false;
+      }
       this.noiseBuffer = null;
     }
     const ctx = this.ctx;
     if (ctx.state === "suspended") {
-      void ctx.resume();
+      try {
+        void Promise.resolve(ctx.resume()).catch(() => undefined);
+      } catch {
+        // Ignore resume errors in restricted autoplay environments
+      }
     }
     if (!this.noiseBuffer) {
       this.noiseBuffer = createNoiseBuffer(ctx, 3);
     }
 
+    const now = safeAudioTime(ctx);
+    const targetGain = clampVolume(volume) * MAX_MASTER_GAIN;
+    let currentGain = targetGain;
+
     const masterGain = ctx.createGain();
-    masterGain.gain.setValueAtTime(Math.max(0, Math.min(1, volume)) * 0.35, ctx.currentTime);
+    rampGain(masterGain.gain, 0, targetGain, now, START_RAMP_SECONDS);
     masterGain.connect(ctx.destination);
 
-    const cleanups: Array<() => void> = [];
+    const immediateCleanups: Array<() => void> = [];
 
     // Base filtered noise layer (reuses cached 3s pink-noise AudioBuffer per AudioContext)
     const noiseSource = ctx.createBufferSource();
@@ -119,34 +184,25 @@ export class SoundscapeEngine {
     const filter = ctx.createBiquadFilter();
     if (mood === "rain") {
       filter.type = "bandpass";
-      filter.frequency.setValueAtTime(950, ctx.currentTime);
-      filter.Q.setValueAtTime(0.6, ctx.currentTime);
+      filter.frequency.setValueAtTime(950, now);
+      filter.Q.setValueAtTime(0.6, now);
     } else if (mood === "library") {
       filter.type = "lowpass";
-      filter.frequency.setValueAtTime(280, ctx.currentTime);
-      filter.Q.setValueAtTime(0.7, ctx.currentTime);
+      filter.frequency.setValueAtTime(280, now);
+      filter.Q.setValueAtTime(0.7, now);
     } else if (mood === "breeze") {
       filter.type = "bandpass";
-      filter.frequency.setValueAtTime(420, ctx.currentTime);
-      filter.Q.setValueAtTime(1.2, ctx.currentTime);
+      filter.frequency.setValueAtTime(420, now);
+      filter.Q.setValueAtTime(1.2, now);
     } else {
       filter.type = "lowpass";
-      filter.frequency.setValueAtTime(620, ctx.currentTime);
-      filter.Q.setValueAtTime(0.8, ctx.currentTime);
+      filter.frequency.setValueAtTime(620, now);
+      filter.Q.setValueAtTime(0.8, now);
     }
 
     noiseSource.connect(filter);
     filter.connect(masterGain);
-    noiseSource.start();
-    cleanups.push(() => {
-      try {
-        noiseSource.stop();
-      } catch {
-        // Ignore already-stopped nodes
-      }
-      noiseSource.disconnect();
-      filter.disconnect();
-    });
+    noiseSource.start(now);
 
     // Gentle pentatonic wind chimes for "breeze" mood
     if (mood === "breeze") {
@@ -154,52 +210,115 @@ export class SoundscapeEngine {
       const activeChimes = new Set<{ osc: OscillatorNode; env: GainNode }>();
       const intervalId = window.setInterval(() => {
         if (!this.ctx || this.ctx.state !== "running") return;
-        const now = this.ctx.currentTime;
+        const chimeNow = safeAudioTime(this.ctx);
         const osc = this.ctx.createOscillator();
         const env = this.ctx.createGain();
         const entry = { osc, env };
         activeChimes.add(entry);
         const freq = notes[Math.floor(Math.random() * notes.length)] ?? 523.25;
         osc.type = "sine";
-        osc.frequency.setValueAtTime(freq, now);
-        env.gain.setValueAtTime(0.0001, now);
-        env.gain.exponentialRampToValueAtTime(0.08, now + 0.08);
-        env.gain.exponentialRampToValueAtTime(0.0001, now + 2.4);
+        osc.frequency.setValueAtTime(freq, chimeNow);
+        env.gain.setValueAtTime(0.0001, chimeNow);
+        env.gain.exponentialRampToValueAtTime(0.08, chimeNow + 0.08);
+        env.gain.exponentialRampToValueAtTime(0.0001, chimeNow + 2.4);
         osc.connect(env);
         env.connect(masterGain);
         osc.onended = () => {
           activeChimes.delete(entry);
-          osc.disconnect();
-          env.disconnect();
+          disconnectNode(osc);
+          disconnectNode(env);
         };
-        osc.start(now);
-        osc.stop(now + 2.5);
+        osc.start(chimeNow);
+        osc.stop(chimeNow + 2.5);
       }, 2800);
-      cleanups.push(() => {
+      immediateCleanups.push(() => {
         window.clearInterval(intervalId);
+        const stopNow = safeAudioTime(ctx);
         for (const entry of activeChimes) {
           entry.osc.onended = null;
+          rampGain(entry.env.gain, entry.env.gain.value, 0, stopNow, STOP_RAMP_SECONDS);
           try {
-            entry.osc.stop();
+            entry.osc.stop(stopNow + STOP_RAMP_SECONDS);
           } catch {
             // Ignore already-stopped oscillator
           }
-          entry.osc.disconnect();
-          entry.env.disconnect();
+          disconnectNode(entry.osc);
+          disconnectNode(entry.env);
         }
         activeChimes.clear();
       });
     }
 
+    let stopped = false;
+
     this.currentMood = mood;
     this.active = {
       setVolume: (nextVol: number) => {
-        const clamped = Math.max(0, Math.min(1, nextVol)) * 0.35;
-        masterGain.gain.setTargetAtTime(clamped, ctx.currentTime, 0.05);
+        if (stopped) return;
+        const nextGain = clampVolume(nextVol) * MAX_MASTER_GAIN;
+        const updateNow = safeAudioTime(ctx);
+        const fromGain =
+          typeof masterGain.gain.value === "number" &&
+          Number.isFinite(masterGain.gain.value) &&
+          masterGain.gain.value > 0
+            ? masterGain.gain.value
+            : currentGain;
+        rampGain(masterGain.gain, fromGain, nextGain, updateNow, VOLUME_RAMP_SECONDS);
+        currentGain = nextGain;
       },
-      stop: () => {
-        for (const fn of cleanups) fn();
-        masterGain.disconnect();
+      stop: (immediate = false) => {
+        if (stopped) return;
+        stopped = true;
+
+        for (const fn of immediateCleanups) fn();
+
+        const stopNow = safeAudioTime(ctx);
+        const fromGain =
+          typeof masterGain.gain.value === "number" &&
+          Number.isFinite(masterGain.gain.value) &&
+          masterGain.gain.value > 0
+            ? masterGain.gain.value
+            : currentGain;
+        rampGain(masterGain.gain, fromGain, 0, stopNow, immediate ? 0 : STOP_RAMP_SECONDS);
+        currentGain = 0;
+
+        let disconnected = false;
+        let timerId: ReturnType<typeof setTimeout> | null = null;
+
+        const finalizeDisconnect = () => {
+          if (disconnected) return;
+          disconnected = true;
+          if (timerId !== null) {
+            globalThis.clearTimeout(timerId);
+            timerId = null;
+          }
+          this.pendingTeardowns.delete(finalizeDisconnect);
+          noiseSource.onended = null;
+          disconnectNode(noiseSource);
+          disconnectNode(filter);
+          disconnectNode(masterGain);
+        };
+
+        if (immediate) {
+          try {
+            noiseSource.stop(stopNow);
+          } catch {
+            // Ignore already-stopped nodes
+          }
+          finalizeDisconnect();
+          return;
+        }
+
+        noiseSource.onended = finalizeDisconnect;
+        try {
+          noiseSource.stop(stopNow + STOP_RAMP_SECONDS);
+        } catch {
+          finalizeDisconnect();
+          return;
+        }
+
+        this.pendingTeardowns.add(finalizeDisconnect);
+        timerId = globalThis.setTimeout(finalizeDisconnect, STOP_CLEANUP_DELAY_MS);
       },
     };
     return true;
@@ -211,20 +330,35 @@ export class SoundscapeEngine {
 
   stop(): void {
     if (this.active) {
-      this.active.stop();
+      const active = this.active;
       this.active = null;
+      active.stop(false);
     }
     this.currentMood = null;
   }
 
   dispose(): void {
-    this.stop();
+    if (this.active) {
+      const active = this.active;
+      this.active = null;
+      active.stop(true);
+    }
+    this.currentMood = null;
+    for (const finalize of Array.from(this.pendingTeardowns)) {
+      finalize();
+    }
+    this.pendingTeardowns.clear();
     this.noiseBuffer = null;
     if (this.ctx) {
-      if (this.ctx.state !== "closed") {
-        void this.ctx.close();
-      }
+      const ctx = this.ctx;
       this.ctx = null;
+      if (ctx.state !== "closed") {
+        try {
+          void Promise.resolve(ctx.close()).catch(() => undefined);
+        } catch {
+          // Ignore close errors
+        }
+      }
     }
   }
 }
