@@ -1,11 +1,25 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("@/lib/degreeProgress", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/degreeProgress")>();
+  return {
+    ...actual,
+    calculateProgramProgress: vi.fn(actual.calculateProgramProgress),
+    enrichModuleStats: vi.fn(actual.enrichModuleStats),
+  };
+});
 
 import { DegreeProgressPanel } from "@/components/DegreeProgressPanel";
 import {
+  buildRemainingPlanSummary,
   calculateCreditProgress,
   calculateProgramProgress,
+  enrichModuleStats,
+  filterModuleProgress,
+  formatRemainingSummaryText,
   getCourseProgressStatus,
+  getRequirementFilterCounts,
   normalizeCourseCode,
 } from "@/lib/degreeProgress";
 import {
@@ -515,5 +529,211 @@ describe("study scheme picker", () => {
     expect(liveRegion.textContent).toContain("已修 3 / 70 学分");
     fireEvent.click(screen.getByRole("button", { name: /^CSC1003\b/ }));
     expect(liveRegion.textContent).toContain("已修 3 / 70 学分");
+  });
+});
+
+describe("requirement filtering, enrichment, and remaining summary helpers", () => {
+  it("enriches module stats with course counts, equivalent hints, and filter counts", () => {
+    const csePlan = MAJOR_PLANS.find((p) => p.id === "cse-2026")!;
+    const completed = new Set(["CSC1001", "MAT1001", "CSC3001"]);
+    const planned = new Set(["DDA3020H"]);
+
+    const { moduleStats } = calculateProgramProgress([csePlan], completed, planned);
+    const enriched = enrichModuleStats(moduleStats, completed, planned);
+    const schoolPkg = enriched.find((m) => m.id === "school-package")!;
+    const majorCore = enriched.find((m) => m.id === "major-core")!;
+
+    expect(schoolPkg.completedCount).toBe(2);
+    expect(schoolPkg.remainingAfterPlanned).toBe(17);
+    expect(schoolPkg.completionPct).toBe(Math.round((6 / 23) * 100));
+
+    // STA2001H has equivalentCodes: ["STA2001"] and no note -> exposes equivalentLabel
+    const sta2001H = schoolPkg.courseEntries.find((e) => e.course.code === "STA2001H")!;
+    expect(sta2001H.equivalentLabel).toBe("等效 STA2001");
+    // STA2001 already mentions STA2001H in note -> no redundant equivalentLabel
+    const sta2001 = schoolPkg.courseEntries.find((e) => e.course.code === "STA2001")!;
+    expect(sta2001.equivalentLabel).toBeNull();
+
+    // DDA3020H planned counts as planned for DDA3020
+    expect(majorCore.plannedCount).toBe(1);
+    expect(majorCore.remainingAfterPlanned).toBe(14);
+
+    const counts = getRequirementFilterCounts(enriched);
+    expect(counts.all).toBe(csePlan.courses.length);
+    expect(counts.completed).toBe(3);
+    expect(counts.remaining).toBe(csePlan.courses.length - 3);
+    expect(counts.remainingModules).toBe(3);
+    expect(counts.completedModules).toBe(2);
+  });
+
+  it("filters modules by all, remaining, and completed without hiding planned courses in remaining", () => {
+    const csePlan = MAJOR_PLANS.find((p) => p.id === "cse-2026")!;
+    const allElectives = csePlan.courses
+      .filter((c) => c.category === "major-elective")
+      .slice(0, 9) // 9 * 3 = 27 credits -> satisfies major-elective completely
+      .map((c) => c.code);
+    const completed = new Set(allElectives);
+    const planned = new Set(["CSC3001"]);
+
+    const { moduleStats } = calculateProgramProgress([csePlan], completed, planned);
+    const enriched = enrichModuleStats(moduleStats, completed, planned);
+
+    const remainingMods = filterModuleProgress(enriched, "remaining");
+    expect(remainingMods.map((m) => m.id)).toEqual(["school-package", "major-core"]);
+    const coreMod = remainingMods.find((m) => m.id === "major-core")!;
+    expect(coreMod.visibleCourses.some((e) => e.course.code === "CSC3001")).toBe(true);
+
+    const completedMods = filterModuleProgress(enriched, "completed");
+    expect(completedMods.map((m) => m.id)).toEqual(["major-elective"]);
+    expect(completedMods[0]!.visibleCourses).toHaveLength(9);
+  });
+
+  it("builds and formats remaining requirement summaries for both unmet and completed states", () => {
+    const csePlan = MAJOR_PLANS.find((p) => p.id === "cse-2026")!;
+    const completed = new Set(["CSC1001", "MAT1001"]);
+    const planned = new Set(["CSC3001"]);
+    const { summary, moduleStats } = calculateProgramProgress([csePlan], completed, planned);
+    const enriched = enrichModuleStats(moduleStats, completed, planned);
+
+    const breakdown = buildRemainingPlanSummary([csePlan], summary, enriched);
+    expect(breakdown.remainingModules).toHaveLength(3);
+    const text = formatRemainingSummaryText(breakdown);
+    expect(text).toContain("培养方案待修清单");
+    expect(text).toContain("本学期拟选 +3 学分");
+    expect(text).toContain("规则：");
+    expect(text).toContain("待选参考：");
+
+    const allCompletedCodes = new Set(csePlan.courses.map((c) => c.code));
+    const fullResult = calculateProgramProgress([csePlan], allCompletedCodes, new Set());
+    const fullEnriched = enrichModuleStats(fullResult.moduleStats, allCompletedCodes, new Set());
+    const fullBreakdown = buildRemainingPlanSummary([csePlan], fullResult.summary, fullEnriched);
+    expect(fullBreakdown.remainingModules).toHaveLength(0);
+    expect(formatRemainingSummaryText(fullBreakdown)).toContain("所选方案学分要求已全部满足");
+  });
+});
+
+describe("DegreeProgressPanel upgraded filter, summary breakdown, and accessibility", () => {
+  it("supports All / Remaining / Completed quick-filter switching, keyboard navigation, and empty-state reset", () => {
+    localStorage.clear();
+    render(<DegreeProgressPanel plannedCourseCodes={["CSC3001"]} />);
+
+    const filterGroup = screen.getByRole("group", { name: "课程修读状态筛选" });
+    const allBtn = within(filterGroup).getByRole("button", { name: /^全部/ });
+    const remainingBtn = within(filterGroup).getByRole("button", { name: /^待修/ });
+    const completedBtn = within(filterGroup).getByRole("button", { name: /^已修/ });
+
+    expect(allBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(remainingBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(completedBtn.getAttribute("aria-pressed")).toBe("false");
+
+    // Switching to Completed with 0 completed courses shows empty state with reset action
+    fireEvent.click(completedBtn);
+    expect(completedBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByTestId("degree-filter-empty")).toBeTruthy();
+    expect(screen.getByTestId("degree-action-live-region").textContent).toContain("已修");
+
+    fireEvent.click(screen.getByRole("button", { name: "查看全部课程" }));
+    expect(allBtn.getAttribute("aria-pressed")).toBe("true");
+
+    // Keyboard ArrowRight / ArrowLeft / End / Home navigation across filter controls
+    allBtn.focus();
+    fireEvent.keyDown(allBtn, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(remainingBtn);
+    expect(remainingBtn.getAttribute("aria-pressed")).toBe("true");
+
+    fireEvent.keyDown(remainingBtn, { key: "End" });
+    expect(document.activeElement).toBe(completedBtn);
+    expect(completedBtn.getAttribute("aria-pressed")).toBe("true");
+
+    fireEvent.keyDown(completedBtn, { key: "Home" });
+    expect(document.activeElement).toBe(allBtn);
+    expect(allBtn.getAttribute("aria-pressed")).toBe("true");
+
+    // Mark CSC1001 completed and verify Remaining hides it while Completed shows only it
+    fireEvent.click(screen.getByRole("button", { name: /^CSC1001\b/ }));
+    fireEvent.click(remainingBtn);
+    expect(screen.queryByRole("button", { name: /^CSC1001\b/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /^CSC3001\b/ })).toBeTruthy();
+
+    fireEvent.click(completedBtn);
+    expect(screen.getByRole("button", { name: /^CSC1001\b/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^CSC3001\b/ })).toBeNull();
+  });
+
+  it("displays per-category credit summaries, highlighted rule hints, course notes, and aria-controls", () => {
+    localStorage.clear();
+    render(<DegreeProgressPanel plannedCourseCodes={["CSC3001"]} />);
+
+    const schoolModule = screen.getByTestId("degree-module-school-package");
+    expect(schoolModule.textContent).toContain("已修");
+    expect(schoolModule.textContent).toContain("拟选");
+    expect(schoolModule.textContent).toContain("待修");
+    expect(schoolModule.textContent).toContain("规则提示：");
+    // Course note & equivalent hint are visibly rendered
+    expect(within(schoolModule).getByText("与 CSC1003 二选一")).toBeTruthy();
+    expect(within(schoolModule).getByText("等效 STA2001")).toBeTruthy();
+
+    const toggleBtn = within(schoolModule).getByRole("button", { name: /收起.*School Package/ });
+    expect(toggleBtn.getAttribute("aria-expanded")).toBe("true");
+    expect(toggleBtn.getAttribute("aria-controls")).toBe("degree-module-panel-school-package");
+  });
+
+  it("renders remaining planning breakdown and copies formatted summary to clipboard with live announcement", async () => {
+    localStorage.clear();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    render(<DegreeProgressPanel plannedCourseCodes={["CSC3001"]} />);
+
+    const summaryCard = screen.getByTestId("remaining-plan-summary");
+    expect(summaryCard.textContent).toContain("待修规划摘要");
+    expect(summaryCard.textContent).toContain("本学期已拟选 +3 学分");
+
+    const copyBtn = within(summaryCard).getByRole("button", { name: "复制待修清单" });
+    await act(async () => {
+      fireEvent.click(copyBtn);
+    });
+
+    expect(writeText).toHaveBeenCalledTimes(1);
+    const copiedText = writeText.mock.calls[0]?.[0] as string;
+    expect(copiedText).toContain("培养方案待修清单");
+    expect(copiedText).toContain("本学期拟选 +3 学分");
+
+    await waitFor(() => {
+      expect(within(summaryCard).getByRole("button", { name: "已复制清单" })).toBeTruthy();
+      expect(screen.getByTestId("degree-action-live-region").textContent).toContain(
+        "已复制待修学分清单",
+      );
+    });
+  });
+
+  it("memoizes degree progress calculation and module enrichment across filter and collapse toggles", () => {
+    localStorage.clear();
+    vi.mocked(calculateProgramProgress).mockClear();
+    vi.mocked(enrichModuleStats).mockClear();
+
+    render(<DegreeProgressPanel plannedCourseCodes={["CSC3001"]} />);
+
+    expect(calculateProgramProgress).toHaveBeenCalledTimes(1);
+    expect(enrichModuleStats).toHaveBeenCalledTimes(1);
+
+    // Toggling filters and expanding/collapsing modules must not recompute progress or enrichment
+    const filterGroup = screen.getByRole("group", { name: "课程修读状态筛选" });
+    fireEvent.click(within(filterGroup).getByRole("button", { name: /^待修/ }));
+    fireEvent.click(within(filterGroup).getByRole("button", { name: /^已修/ }));
+    fireEvent.click(within(filterGroup).getByRole("button", { name: /^全部/ }));
+    fireEvent.click(screen.getByRole("button", { name: /全部收起/ }));
+    fireEvent.click(screen.getByRole("button", { name: /全部展开/ }));
+
+    expect(calculateProgramProgress).toHaveBeenCalledTimes(1);
+    expect(enrichModuleStats).toHaveBeenCalledTimes(1);
+
+    // Changing actual completed state should recompute once
+    fireEvent.click(screen.getByRole("button", { name: /^CSC1001\b/ }));
+    expect(calculateProgramProgress).toHaveBeenCalledTimes(2);
+    expect(enrichModuleStats).toHaveBeenCalledTimes(2);
   });
 });
