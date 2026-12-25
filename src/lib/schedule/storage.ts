@@ -53,16 +53,24 @@ export function sanitizePlanState(raw: unknown, courses: CourseLookup): PlanStat
   if (!hasSelectionsArray && personalBlocks.length === 0) return EMPTY_STATE;
   const safeCandidate: PlanState = {
     selections: hasSelectionsArray
-      ? candidate.selections!.filter(
-          (item): item is PlanState["selections"][number] =>
-            Boolean(item) &&
-            typeof item === "object" &&
-            typeof item.code === "string" &&
-            typeof item.bg === "string" &&
-            typeof item.fg === "string" &&
-            Boolean(item.picks) &&
-            typeof item.picks === "object",
-        )
+      ? candidate
+          .selections!.filter(
+            (item): item is PlanState["selections"][number] =>
+              Boolean(item) &&
+              typeof item === "object" &&
+              typeof item.code === "string" &&
+              typeof item.bg === "string" &&
+              typeof item.fg === "string" &&
+              Boolean(item.picks) &&
+              typeof item.picks === "object",
+          )
+          .map((item) => ({
+            code: item.code,
+            picks: item.picks,
+            bg: item.bg,
+            fg: item.fg,
+            ...(item.hidden === true ? { hidden: true } : {}),
+          }))
       : [],
     overrides:
       candidate.overrides && typeof candidate.overrides === "object" ? candidate.overrides : {},

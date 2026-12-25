@@ -640,4 +640,56 @@ test.describe("CUHKSZ Timetable E2E & WCAG 2.2 Accessibility", () => {
 
     expect(errors.pageErrors, "Expected 0 uncaught page errors").toEqual([]);
   });
+
+  test("supports per-course hide toggle, desktop hover ghost preview, bulk toggle, and reload persistence", async ({
+    page,
+  }, testInfo) => {
+    const errors = trackPageErrors(page);
+    const isMobile = testInfo.project.name === "mobile";
+
+    await gotoAndWaitForCatalog(page);
+    await page.getByRole("button", { name: "载入示例课表" }).click();
+    await expect(page.getByTestId("summary")).toContainText("已选 4 门");
+
+    // Hide STA2001 via per-course eye button
+    await page.getByTestId("toggle-hide-STA2001").click();
+    await expect(page.getByTestId("selected-STA2001")).toHaveAttribute("data-hidden", "true");
+    await expect(page.getByTestId("hidden-badge-STA2001")).toBeVisible();
+    await expect(page.getByTestId("summary")).toContainText("已选 3 门");
+    await expect(page.getByTestId("summary")).toContainText("已隐藏 1 门");
+
+    if (!isMobile) {
+      // Hidden course is removed from active calendar blocks
+      await expect(page.locator('[data-testid="cal-block"][data-code="STA2001"]')).toHaveCount(0);
+
+      // Hovering hidden card renders dashed ghost preview blocks without mutating state
+      await page.getByTestId("selected-STA2001").hover();
+      await expect(
+        page.locator('[data-testid="cal-preview-block"][data-code="STA2001"]').first(),
+      ).toBeVisible();
+
+      // Moving pointer away clears ghost preview
+      await page.mouse.move(10, 10);
+      await expect(page.getByTestId("cal-preview-block")).toHaveCount(0);
+    }
+
+    // Reload preserves hidden state in localStorage / URL
+    await page.reload();
+    await expect(page.getByTestId("summary")).toContainText("已选 3 门");
+    await expect(page.getByTestId("summary")).toContainText("已隐藏 1 门");
+    await expect(page.getByTestId("selected-STA2001")).toHaveAttribute("data-hidden", "true");
+
+    // Bulk hide all, then bulk show all
+    await page.getByTestId("toggle-hide-all").click();
+    await expect(page.getByTestId("summary")).toContainText("已选 0 门");
+    await expect(page.getByTestId("summary")).toContainText("已隐藏 4 门");
+    await expect(page.getByTestId("toggle-hide-all")).toContainText("全部显示");
+
+    await page.getByTestId("toggle-hide-all").click();
+    await expect(page.getByTestId("summary")).toContainText("已选 4 门");
+    await expect(page.getByTestId("summary")).not.toContainText("已隐藏");
+
+    await assertNoHorizontalOverflow(page, `${testInfo.project.name} hide toggle flow`);
+    errors.assertNoErrors();
+  });
 });

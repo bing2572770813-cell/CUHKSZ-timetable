@@ -51,6 +51,7 @@ export interface Selection {
   picks: Partial<Record<SectionType, string>>;
   bg: string;
   fg: string;
+  hidden?: boolean;
 }
 
 /** Standalone recurring personal commitment stored per plan. */

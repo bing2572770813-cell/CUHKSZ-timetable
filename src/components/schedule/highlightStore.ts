@@ -87,6 +87,24 @@ export function useIsCourseHighlighted(
   );
 }
 
+/**
+ * Subscribes only to highlight transitions that land on or leave a hidden course,
+ * so hovering visible courses never triggers a parent re-render.
+ */
+export function useHiddenHighlightCode(
+  store: CourseHighlightStore | null,
+  hiddenCodes: ReadonlySet<string>,
+): string | null {
+  return useSyncExternalStore(
+    store ? store.subscribe : noopSubscribe,
+    () => {
+      const code = store?.getSnapshot() ?? null;
+      return code !== null && hiddenCodes.has(code) ? code : null;
+    },
+    () => null,
+  );
+}
+
 export function useBlockHighlightState(
   code: string,
   store: CourseHighlightStore,

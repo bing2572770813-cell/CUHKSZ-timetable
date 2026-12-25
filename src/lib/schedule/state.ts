@@ -180,6 +180,7 @@ export function arePlanStatesEqual(a: PlanState, b: PlanState): boolean {
     const sa = a.selections[i]!;
     const sb = b.selections[i]!;
     if (sa.code !== sb.code) return false;
+    if (Boolean(sa.hidden) !== Boolean(sb.hidden)) return false;
     if (sa.bg.toLowerCase() !== sb.bg.toLowerCase()) return false;
     if (sa.fg.toLowerCase() !== sb.fg.toLowerCase()) return false;
     for (const type of SECTION_TYPES) {
@@ -342,11 +343,12 @@ export function hasIntervalOverlap(
 }
 
 /**
- * Stable signature of only the schedule-affecting parts of selections (course codes and picked
- * sections), deliberately ignoring visual-only fields like `bg`/`fg` colors.
+ * Stable signature of only the schedule-affecting parts of visible selections (course codes and
+ * picked sections), deliberately ignoring hidden courses and visual-only fields like `bg`/`fg`.
  */
 export function scheduleSignature(selections: readonly Selection[]): string {
   return selections
+    .filter((sel) => !sel.hidden)
     .map((sel) => `${sel.code}:${SECTION_TYPES.map((type) => sel.picks[type] ?? "").join(",")}`)
     .join("|");
 }
@@ -726,6 +728,31 @@ export function setColors(
   return mapSelection(state, code, (s) => ({ ...s, ...colors }));
 }
 
+function withHiddenFlag(selection: Selection, hidden: boolean): Selection {
+  if (hidden) {
+    return selection.hidden ? selection : { ...selection, hidden: true };
+  }
+  if (!selection.hidden) return selection;
+  const { hidden: _omitted, ...rest } = selection;
+  void _omitted;
+  return rest;
+}
+
+export function toggleCourseHidden(state: PlanState, code: string): PlanState {
+  if (!state.selections.some((s) => s.code === code)) return state;
+  return mapSelection(state, code, (s) => withHiddenFlag(s, !s.hidden));
+}
+
+export function setAllCoursesHidden(state: PlanState, hidden: boolean): PlanState {
+  if (state.selections.length === 0) return state;
+  const changed = state.selections.some((s) => Boolean(s.hidden) !== hidden);
+  if (!changed) return state;
+  return {
+    ...state,
+    selections: state.selections.map((s) => withHiddenFlag(s, hidden)),
+  };
+}
+
 export function setMeetings(
   state: PlanState,
   code: string,
@@ -765,7 +792,67 @@ export function getMeetings(state: PlanState, course: Course, sectionId: string)
   return course.sections.find((s) => s.id === sectionId)?.meetings ?? [];
 }
 
-/** Every time block the current plan puts on the calendar. */
+function appendSelectionBlocks(
+  blocks: Block[],
+  selection: Selection,
+  overrides: Overrides,
+  courses: CourseLookup,
+  indexByCode?: ReadonlyMap<string, CourseIndexEntry>,
+): void {
+  const course = getCourse(courses, selection.code);
+  if (!course) return;
+  const courseOverrides = overrides[course.code];
+  const indexEntry = indexByCode?.get(course.code);
+  const push = (
+    sectionId: string,
+    label: string,
+    instructor: string,
+    meetings: readonly Meeting[],
+    term?: Term,
+  ) => {
+    for (let index = 0; index < meetings.length; index += 1) {
+      const meeting = meetings[index]!;
+      // 目录数据里有 start === end === 0 的坏时间段；它画不出来，也不能参与冲突计算。
+      if (meeting.end <= meeting.start || meeting.day < 1 || meeting.day > 6) continue;
+      blocks.push({
+        key: `${course.code}:${sectionId}:${index}`,
+        code: course.code,
+        sectionId,
+        ...(term ? { term } : {}),
+        label,
+        day: meeting.day,
+        start: meeting.start,
+        end: meeting.end,
+        location: meeting.location,
+        instructor,
+        bg: selection.bg,
+        fg: selection.fg,
+      });
+    }
+  };
+  for (const type of SECTION_TYPES) {
+    const ofType = indexEntry
+      ? indexEntry.sectionsByType[type]
+      : course.sections.filter((s) => s.type === type);
+    if (ofType.length === 0) continue;
+    const pickedId = selection.picks[type];
+    const section = (pickedId ? ofType.find((s) => s.id === pickedId) : undefined) ?? ofType[0];
+    if (!section) continue;
+    push(
+      section.id,
+      section.label,
+      section.instructor,
+      courseOverrides?.[section.id] ?? section.meetings,
+      section.term,
+    );
+  }
+  const customMeetings = courseOverrides?.[CUSTOM_SECTION_ID];
+  if (customMeetings && customMeetings.length > 0) {
+    push(CUSTOM_SECTION_ID, "自定义", "", customMeetings);
+  }
+}
+
+/** Every time block the current plan puts on the calendar (excluding hidden courses). */
 export function resolveBlocks(
   state: PlanState,
   courses: CourseLookup,
@@ -773,57 +860,8 @@ export function resolveBlocks(
 ): Block[] {
   const blocks: Block[] = [];
   for (const selection of state.selections) {
-    const course = getCourse(courses, selection.code);
-    if (!course) continue;
-    const courseOverrides = state.overrides[course.code];
-    const indexEntry = indexByCode?.get(course.code);
-    const push = (
-      sectionId: string,
-      label: string,
-      instructor: string,
-      meetings: readonly Meeting[],
-      term?: Term,
-    ) => {
-      for (let index = 0; index < meetings.length; index += 1) {
-        const meeting = meetings[index]!;
-        // 目录数据里有 start === end === 0 的坏时间段；它画不出来，也不能参与冲突计算。
-        if (meeting.end <= meeting.start || meeting.day < 1 || meeting.day > 6) continue;
-        blocks.push({
-          key: `${course.code}:${sectionId}:${index}`,
-          code: course.code,
-          sectionId,
-          ...(term ? { term } : {}),
-          label,
-          day: meeting.day,
-          start: meeting.start,
-          end: meeting.end,
-          location: meeting.location,
-          instructor,
-          bg: selection.bg,
-          fg: selection.fg,
-        });
-      }
-    };
-    for (const type of SECTION_TYPES) {
-      const ofType = indexEntry
-        ? indexEntry.sectionsByType[type]
-        : course.sections.filter((s) => s.type === type);
-      if (ofType.length === 0) continue;
-      const pickedId = selection.picks[type];
-      const section = (pickedId ? ofType.find((s) => s.id === pickedId) : undefined) ?? ofType[0];
-      if (!section) continue;
-      push(
-        section.id,
-        section.label,
-        section.instructor,
-        courseOverrides?.[section.id] ?? section.meetings,
-        section.term,
-      );
-    }
-    const customMeetings = courseOverrides?.[CUSTOM_SECTION_ID];
-    if (customMeetings && customMeetings.length > 0) {
-      push(CUSTOM_SECTION_ID, "自定义", "", customMeetings);
-    }
+    if (selection.hidden) continue;
+    appendSelectionBlocks(blocks, selection, state.overrides, courses, indexByCode);
   }
 
   for (const pb of state.personalBlocks ?? []) {
@@ -851,6 +889,24 @@ export function resolveBlocks(
   }
 
   return blocks;
+}
+
+/**
+ * Resolves ghost preview blocks for a single hidden selection without mutating plan state.
+ * Returns an empty array if the course is not selected or is already visible.
+ */
+export function resolvePreviewBlocks(
+  state: PlanState,
+  code: string,
+  courses: CourseLookup,
+  term: TermFilter = "ALL",
+  indexByCode?: ReadonlyMap<string, CourseIndexEntry>,
+): Block[] {
+  const selection = state.selections.find((s) => s.code === code);
+  if (!selection?.hidden) return [];
+  const blocks: Block[] = [];
+  appendSelectionBlocks(blocks, selection, state.overrides, courses, indexByCode);
+  return blocksForTerm(blocks, term);
 }
 
 /**

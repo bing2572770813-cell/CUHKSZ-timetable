@@ -1,4 +1,4 @@
-import { CalendarClock, Palette, X } from "lucide-react";
+import { CalendarClock, Eye, EyeOff, Palette, X } from "lucide-react";
 import { memo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -34,6 +34,7 @@ export interface SelectedCourseCardProps {
   onColors: (colors: Partial<Pick<Selection, "bg" | "fg">>) => void;
   onMeetings: (sectionId: string, meetings: Meeting[]) => void;
   onResetMeetings: (sectionId: string) => void;
+  onToggleHidden?: () => void;
   onRemove: () => void;
   removeButtonRef?: (node: HTMLButtonElement | null) => void;
   isHighlighted?: boolean;
@@ -68,6 +69,7 @@ export const SelectedCourseCard = memo(function SelectedCourseCard({
   onColors,
   onMeetings,
   onResetMeetings,
+  onToggleHidden,
   onRemove,
   removeButtonRef,
   isHighlighted = false,
@@ -77,6 +79,9 @@ export const SelectedCourseCard = memo(function SelectedCourseCard({
   const [showColors, setShowColors] = useState(false);
   const highlightStore = useCourseHighlightStore();
   const highlighted = useIsCourseHighlighted(course.code, highlightStore, isHighlighted);
+  const isHidden = Boolean(selection.hidden);
+  const effectiveConflict = !isHidden && hasConflict;
+  const effectiveExclusion = !isHidden && hasExclusion;
 
   const picked = SECTION_TYPES.flatMap((type) => {
     const rawOfType = indexEntry
@@ -121,6 +126,7 @@ export const SelectedCourseCard = memo(function SelectedCourseCard({
     <li
       data-testid={`selected-${course.code}`}
       data-highlighted={highlighted}
+      data-hidden={isHidden}
       onMouseEnter={() => {
         highlightStore?.setHovered(course.code);
         onHighlight?.(true);
@@ -140,31 +146,50 @@ export const SelectedCourseCard = memo(function SelectedCourseCard({
         }
       }}
       className={cn(
-        "rounded-lg border bg-card p-2.5 shadow-xs transition-[box-shadow,border-color] duration-150 sm:p-3",
-        hasConflict ? "border-conflict" : hasExclusion ? "border-caution" : "border-border",
+        "rounded-lg border p-2.5 shadow-xs transition-[box-shadow,border-color,background-color] duration-150 sm:p-3",
+        isHidden
+          ? "border-border/80 bg-muted/50"
+          : effectiveConflict
+            ? "border-conflict bg-card"
+            : effectiveExclusion
+              ? "border-caution bg-card"
+              : "border-border bg-card",
         highlighted && "ring-2 ring-ring/50 shadow-sm",
       )}
     >
       <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-2">
         <span
           aria-hidden
-          className="mt-0.5 grid size-6 place-items-center rounded text-[10px] font-semibold"
+          className={cn(
+            "mt-0.5 grid size-6 place-items-center rounded text-[10px] font-semibold transition-opacity",
+            isHidden && "opacity-60",
+          )}
           style={{ backgroundColor: selection.bg, color: selection.fg }}
         >
           Aa
         </span>
         <div className="min-w-0">
           <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-            <span className="font-semibold tabular-nums">{course.code}</span>
+            <span className={cn("font-semibold tabular-nums", isHidden && "text-muted-foreground")}>
+              {course.code}
+            </span>
             <span className="text-xs text-muted-foreground">
               {course.credits} 学分 · {course.language}
             </span>
-            {hasConflict && (
+            {isHidden && (
+              <span
+                data-testid={`hidden-badge-${course.code}`}
+                className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground"
+              >
+                已隐藏
+              </span>
+            )}
+            {effectiveConflict && (
               <span className="rounded bg-conflict px-1.5 py-0.5 text-[10px] font-semibold text-background">
                 时间冲突
               </span>
             )}
-            {hasExclusion && (
+            {effectiveExclusion && (
               <span className="rounded bg-caution px-1.5 py-0.5 text-[10px] font-semibold text-background">
                 互斥
               </span>
@@ -174,15 +199,32 @@ export const SelectedCourseCard = memo(function SelectedCourseCard({
             {course.name}
           </p>
         </div>
-        <button
-          ref={removeButtonRef}
-          type="button"
-          aria-label={`移除 ${course.code}`}
-          onClick={onRemove}
-          className="grid size-8 cursor-pointer place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-        >
-          <X className="size-4" aria-hidden="true" />
-        </button>
+        <div className="flex items-center gap-0.5">
+          <button
+            type="button"
+            data-testid={`toggle-hide-${course.code}`}
+            aria-label={isHidden ? `显示 ${course.code}` : `隐藏 ${course.code}`}
+            aria-pressed={isHidden}
+            title={isHidden ? "显示课程" : "隐藏课程"}
+            onClick={onToggleHidden}
+            className="grid size-8 cursor-pointer place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+          >
+            {isHidden ? (
+              <EyeOff className="size-4" aria-hidden="true" />
+            ) : (
+              <Eye className="size-4" aria-hidden="true" />
+            )}
+          </button>
+          <button
+            ref={removeButtonRef}
+            type="button"
+            aria-label={`移除 ${course.code}`}
+            onClick={onRemove}
+            className="grid size-8 cursor-pointer place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+          >
+            <X className="size-4" aria-hidden="true" />
+          </button>
+        </div>
       </div>
 
       <div className="mt-2.5 grid gap-1.5">
@@ -220,7 +262,7 @@ export const SelectedCourseCard = memo(function SelectedCourseCard({
         {course.exclusions.length > 0 && (
           <>
             <dt className="text-muted-foreground">互斥</dt>
-            <dd className={cn(hasExclusion && "font-semibold text-caution-foreground")}>
+            <dd className={cn(effectiveExclusion && "font-semibold text-caution-foreground")}>
               {course.exclusions.join("、")}
             </dd>
           </>
