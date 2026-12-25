@@ -1,13 +1,84 @@
 import { isCourseMap, type Block, type Course, type CourseLookup } from "./types";
 
+const MIN_DAY = 1;
+const MAX_DAY = 6;
+const MINUTES_PER_DAY = 24 * 60;
+
 interface TimeSpan {
   day: number;
   start: number;
   end: number;
 }
 
-/** Two spans clash only when they share time: one ending as the other starts is fine. */
+function normalizeZero(value: number): number {
+  return value === 0 ? 0 : value;
+}
+
+function isValidDay(day: unknown): day is number {
+  return typeof day === "number" && Number.isInteger(day) && day >= MIN_DAY && day <= MAX_DAY;
+}
+
+function isValidTimeSpan(span: unknown): span is TimeSpan {
+  if (!span || typeof span !== "object") return false;
+  const candidate = span as Partial<TimeSpan>;
+  return (
+    isValidDay(candidate.day) &&
+    typeof candidate.start === "number" &&
+    typeof candidate.end === "number" &&
+    Number.isFinite(candidate.start) &&
+    Number.isFinite(candidate.end) &&
+    candidate.start >= 0 &&
+    candidate.end <= MINUTES_PER_DAY &&
+    candidate.start < candidate.end
+  );
+}
+
+function isValidBlock(block: unknown): block is Block {
+  if (!isValidTimeSpan(block)) return false;
+  const candidate = block as Partial<Block>;
+  return typeof candidate.key === "string" && candidate.key.length > 0;
+}
+
+function compareStrings(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function compareBlocks(a: Block, b: Block): number {
+  return a.start - b.start || a.end - b.end || compareStrings(a.key, b.key);
+}
+
+function compareConflicts(x: Conflict, y: Conflict): number {
+  return (
+    x.day - y.day ||
+    x.start - y.start ||
+    compareStrings(x.a.key, y.a.key) ||
+    compareStrings(x.b.key, y.b.key) ||
+    x.end - y.end
+  );
+}
+
+function bucketValidBlocksByDay(
+  blocks: readonly Block[],
+  options: { onlyConflictParticipating: boolean },
+): Block[][] {
+  const byDay: Block[][] = [[], [], [], [], [], [], []];
+  if (!Array.isArray(blocks) || blocks.length === 0) return byDay;
+
+  const seenKeys = new Set<string>();
+  for (let i = 0; i < blocks.length; i += 1) {
+    const block = blocks[i];
+    if (!isValidBlock(block)) continue;
+    if (options.onlyConflictParticipating && block.blocksConflict === false) continue;
+    if (seenKeys.has(block.key)) continue;
+    seenKeys.add(block.key);
+    byDay[block.day]!.push(block);
+  }
+  return byDay;
+}
+
+/** Two spans clash only when both are valid and share positive time on the same day. */
 export function overlaps(a: TimeSpan, b: TimeSpan): boolean {
+  if (!isValidTimeSpan(a) || !isValidTimeSpan(b)) return false;
   return a.day === b.day && a.start < b.end && b.start < a.end;
 }
 
@@ -26,6 +97,12 @@ export interface BlockConflictDetail {
   end: number;
 }
 
+function isValidConflict(conflict: unknown): conflict is Conflict {
+  if (!isValidTimeSpan(conflict)) return false;
+  const candidate = conflict as Partial<Conflict>;
+  return isValidBlock(candidate.a) && isValidBlock(candidate.b);
+}
+
 /**
  * Indexes an already-computed list of pairwise conflicts by each participating block's unique key,
  * avoiding redundant `findConflicts` scans when callers already hold the conflict list.
@@ -34,7 +111,15 @@ export function indexConflictsFromList(
   conflicts: readonly Conflict[],
 ): Map<string, BlockConflictDetail[]> {
   const byKey = new Map<string, BlockConflictDetail[]>();
-  for (const conflict of conflicts) {
+  if (!Array.isArray(conflicts) || conflicts.length === 0) return byKey;
+
+  for (let i = 0; i < conflicts.length; i += 1) {
+    const conflict = conflicts[i];
+    if (!isValidConflict(conflict)) continue;
+
+    const start = normalizeZero(conflict.start);
+    const end = normalizeZero(conflict.end);
+
     let forA = byKey.get(conflict.a.key);
     if (!forA) {
       forA = [];
@@ -43,8 +128,8 @@ export function indexConflictsFromList(
     forA.push({
       other: conflict.b,
       day: conflict.day,
-      start: conflict.start,
-      end: conflict.end,
+      start,
+      end,
     });
 
     let forB = byKey.get(conflict.b.key);
@@ -55,8 +140,8 @@ export function indexConflictsFromList(
     forB.push({
       other: conflict.a,
       day: conflict.day,
-      start: conflict.start,
-      end: conflict.end,
+      start,
+      end,
     });
   }
   return byKey;
@@ -72,35 +157,48 @@ export function indexConflictsByBlockKey(
   return indexConflictsFromList(findConflicts(blocks));
 }
 
+/**
+ * Finds all pairwise time conflicts using day-bucketed sorted interval sweeps.
+ * Deduplicates blocks by key, ignores invalid or non-participating blocks, and returns
+ * conflicts in deterministic (day, start, a.key, b.key, end) order without mutating inputs.
+ */
 export function findConflicts(blocks: readonly Block[]): Conflict[] {
-  const byDay: Block[][] = [[], [], [], [], [], [], []];
-  for (const block of blocks) {
-    if (block.blocksConflict === false) continue;
-    if (block.day >= 1 && block.day <= 6) {
-      byDay[block.day]!.push(block);
-    }
-  }
+  if (!Array.isArray(blocks) || blocks.length < 2) return [];
+
+  const byDay = bucketValidBlocksByDay(blocks, { onlyConflictParticipating: true });
   const conflicts: Conflict[] = [];
-  for (let day = 1; day <= 6; day += 1) {
+
+  for (let day = MIN_DAY; day <= MAX_DAY; day += 1) {
     const dayBlocks = byDay[day]!;
     if (dayBlocks.length < 2) continue;
-    dayBlocks.sort((a, b) => a.start - b.start || a.end - b.end);
+
+    dayBlocks.sort(compareBlocks);
+    const dayConflicts: Conflict[] = [];
+
     for (let i = 0; i < dayBlocks.length; i += 1) {
       const a = dayBlocks[i]!;
       for (let j = i + 1; j < dayBlocks.length; j += 1) {
         const b = dayBlocks[j]!;
         if (b.start >= a.end) break;
-        conflicts.push({
+        dayConflicts.push({
           a,
           b,
           day,
-          start: b.start,
-          end: Math.min(a.end, b.end),
+          start: normalizeZero(b.start),
+          end: normalizeZero(Math.min(a.end, b.end)),
         });
       }
     }
+
+    if (dayConflicts.length > 1) {
+      dayConflicts.sort(compareConflicts);
+    }
+    for (let i = 0; i < dayConflicts.length; i += 1) {
+      conflicts.push(dayConflicts[i]!);
+    }
   }
-  return conflicts.sort((x, y) => x.day - y.day || x.start - y.start);
+
+  return conflicts;
 }
 
 export interface ExclusionPair {
@@ -114,15 +212,26 @@ export function findExclusions(
   courses: CourseLookup,
   exclusionIndex?: ReadonlyMap<string, ReadonlySet<string>>,
 ): ExclusionPair[] {
-  if (codes.length < 2) return [];
+  if (!Array.isArray(codes) || codes.length < 2) return [];
+
+  const uniqueCodes: string[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < codes.length; i += 1) {
+    const code = codes[i];
+    if (typeof code !== "string" || code.length === 0 || seen.has(code)) continue;
+    seen.add(code);
+    uniqueCodes.push(code);
+  }
+  if (uniqueCodes.length < 2) return [];
+
   const pairs: ExclusionPair[] = [];
-  if (exclusionIndex) {
-    for (let i = 0; i < codes.length; i += 1) {
-      const a = codes[i]!;
+  if (exclusionIndex && typeof exclusionIndex.get === "function") {
+    for (let i = 0; i < uniqueCodes.length; i += 1) {
+      const a = uniqueCodes[i]!;
       const related = exclusionIndex.get(a);
-      if (!related) continue;
-      for (let j = i + 1; j < codes.length; j += 1) {
-        const b = codes[j]!;
+      if (!related || typeof related.has !== "function") continue;
+      for (let j = i + 1; j < uniqueCodes.length; j += 1) {
+        const b = uniqueCodes[j]!;
         if (related.has(b)) {
           pairs.push({ a, b });
         }
@@ -131,17 +240,37 @@ export function findExclusions(
     return pairs;
   }
 
-  const byCode: ReadonlyMap<string, Course> = isCourseMap(courses)
-    ? courses
-    : new Map(courses.map((course) => [course.code, course]));
-  const selected = codes.map((code) => byCode.get(code));
-  for (let i = 0; i < codes.length; i += 1) {
-    const a = codes[i]!;
-    const courseA = selected[i];
-    for (let j = i + 1; j < codes.length; j += 1) {
-      const b = codes[j]!;
-      const courseB = selected[j];
-      if (courseA?.exclusions.includes(b) || courseB?.exclusions.includes(a)) {
+  let byCode: ReadonlyMap<string, Course>;
+  if (isCourseMap(courses)) {
+    byCode = courses;
+  } else if (Array.isArray(courses)) {
+    const map = new Map<string, Course>();
+    for (let i = 0; i < courses.length; i += 1) {
+      const course = courses[i];
+      if (course && typeof course === "object" && typeof course.code === "string") {
+        map.set(course.code, course);
+      }
+    }
+    byCode = map;
+  } else {
+    return [];
+  }
+
+  const exclusionSets = uniqueCodes.map((code) => {
+    const course = byCode.get(code);
+    if (!course || !Array.isArray(course.exclusions) || course.exclusions.length === 0) {
+      return null;
+    }
+    return new Set(course.exclusions);
+  });
+
+  for (let i = 0; i < uniqueCodes.length; i += 1) {
+    const a = uniqueCodes[i]!;
+    const setA = exclusionSets[i];
+    for (let j = i + 1; j < uniqueCodes.length; j += 1) {
+      const b = uniqueCodes[j]!;
+      const setB = exclusionSets[j];
+      if (setA?.has(b) || setB?.has(a)) {
         pairs.push({ a, b });
       }
     }
@@ -161,24 +290,23 @@ export interface Slot {
  */
 export function layoutBlocks(blocks: readonly Block[]): Map<string, Slot> {
   const slots = new Map<string, Slot>();
-  if (blocks.length === 0) return slots;
-  const byDay: Block[][] = [[], [], [], [], [], [], []];
-  for (const block of blocks) {
-    if (block.day >= 1 && block.day <= 6) {
-      byDay[block.day]!.push(block);
-    }
-  }
-  for (let day = 1; day <= 6; day += 1) {
+  if (!Array.isArray(blocks) || blocks.length === 0) return slots;
+
+  const byDay = bucketValidBlocksByDay(blocks, { onlyConflictParticipating: false });
+
+  for (let day = MIN_DAY; day <= MAX_DAY; day += 1) {
     const sorted = byDay[day]!;
     if (sorted.length === 0) continue;
     if (sorted.length === 1) {
       slots.set(sorted[0]!.key, { col: 0, cols: 1 });
       continue;
     }
-    sorted.sort((a, b) => a.start - b.start || a.end - b.end);
+
+    sorted.sort(compareBlocks);
     let cluster: { key: string; col: number }[] = [];
     let columnEnds: number[] = [];
     let clusterEnd = -1;
+
     const flush = () => {
       const cols = columnEnds.length;
       for (let i = 0; i < cluster.length; i += 1) {
@@ -188,7 +316,9 @@ export function layoutBlocks(blocks: readonly Block[]): Map<string, Slot> {
       cluster = [];
       columnEnds = [];
     };
-    for (const block of sorted) {
+
+    for (let i = 0; i < sorted.length; i += 1) {
+      const block = sorted[i]!;
       if (block.start >= clusterEnd) flush();
       let col = -1;
       for (let c = 0; c < columnEnds.length; c += 1) {
