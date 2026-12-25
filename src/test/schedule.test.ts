@@ -27,6 +27,13 @@ import { filterCoursesByTermAndLevel, formatTerm, optionalTermLabel } from "@/li
 import { isEditableTarget, isSearchShortcut } from "@/lib/schedule/keyboard";
 import { PRESETS } from "@/lib/schedule/palette";
 import {
+  AUTO_FILTER_CLASH_FREE_THRESHOLD,
+  buildSwitchOverlayData,
+  getEligibleSectionsForType,
+  getSwitchableSectionTypes,
+  resolveTermFilterFromLabel,
+} from "@/lib/schedule/section-switching";
+import {
   addCourse,
   arePlanStatesEqual,
   blocksForTerm,
@@ -1211,5 +1218,121 @@ describe("per-course hide toggle, persistence, and ghost previews", () => {
     const token = encodeSharePlan(state, "Plan A");
     const shared = decodeSharePlan(token, FIXTURES);
     expect(shared?.state).toEqual(state);
+  });
+});
+
+describe("on-grid section switching logic", () => {
+  it("resolves term filter from localized termLabel", () => {
+    expect(resolveTermFilterFromLabel("秋季")).toBe("FALL");
+    expect(resolveTermFilterFromLabel("春季")).toBe("SPRING");
+    expect(resolveTermFilterFromLabel(undefined)).toBe("ALL");
+  });
+
+  it("filters eligible sections by term and respects custom meeting overrides", () => {
+    const act = course("ACT2111");
+    let state = addCourse(EMPTY_STATE, act, { LEC: "FALL_L04" });
+
+    // ACT2111 has 5 Fall LEC sections with usable meetings, and 2 Spring LEC sections with empty meetings.
+    expect(getEligibleSectionsForType(act, state, "LEC", "FALL")).toHaveLength(5);
+    expect(getEligibleSectionsForType(act, state, "LEC", "SPRING")).toHaveLength(0);
+    expect(getSwitchableSectionTypes(act, state, "FALL")).toEqual(["LEC"]);
+    expect(getSwitchableSectionTypes(act, state, "SPRING")).toEqual([]);
+
+    // Adding custom meeting overrides to both Spring sections makes SPRING switchable.
+    state = setMeetings(state, "ACT2111", "SPRING_L01", [
+      { day: 1, start: 540, end: 620, location: "Room 101" },
+    ]);
+    state = setMeetings(state, "ACT2111", "SPRING_L02", [
+      { day: 3, start: 540, end: 620, location: "Room 102" },
+    ]);
+    expect(getEligibleSectionsForType(act, state, "LEC", "SPRING")).toHaveLength(2);
+    expect(getSwitchableSectionTypes(act, state, "SPRING")).toEqual(["LEC"]);
+  });
+
+  it("computes paired multi-day alternatives, clash detection, clash-free filtering, and side-by-side layout", () => {
+    const act = course("ACT2111");
+    // ACT2111 FALL_L04: Mon/Wed 10:30-11:50 (630-710)
+    // ACT2111 FALL_L05: Mon/Wed 13:30-14:50 (810-890)
+    // ACT2111 FALL_L07: Tue/Thu 08:30-09:50 (510-590)
+    const state = addCourse(EMPTY_STATE, act, { LEC: "FALL_L04" });
+    const baseBlocks = blocksForTerm(resolveBlocks(state, COURSES), "FALL");
+    // Add a synthetic other-course block clashing with FALL_L05 on Monday 13:30-14:50.
+    const clashingOther: Block = {
+      key: "STA2001:FALL_L01:0",
+      code: "STA2001",
+      sectionId: "FALL_L01",
+      term: "FALL",
+      label: "LEC 01",
+      day: 1,
+      start: 810,
+      end: 890,
+      location: "Teaching A 101",
+      instructor: "Prof. Test",
+      bg: "#cccccc",
+      fg: "#111111",
+    };
+
+    const overlay = buildSwitchOverlayData({
+      course: act,
+      selection: state.selections[0]!,
+      state,
+      type: "LEC",
+      term: "FALL",
+      baseBlocks: [...baseBlocks, clashingOther],
+      onlyClashFree: false,
+    });
+
+    expect(overlay).not.toBeNull();
+    expect(overlay!.totalCandidates).toBe(5);
+    expect(overlay!.alternativeCount).toBe(4);
+    expect(overlay!.clashFreeAlternativeCount).toBe(3);
+    expect(overlay!.shouldAutoFilter).toBe(false);
+    expect(overlay!.currentBlocks).toHaveLength(2); // Mon & Wed for FALL_L04
+    expect(overlay!.dimmedBlocks).toEqual([clashingOther]);
+
+    const l05Blocks = overlay!.alternativeBlocks.filter((b) => b.sectionId === "FALL_L05");
+    expect(l05Blocks).toHaveLength(2);
+    expect(l05Blocks.every((b) => b.sectionHasConflict)).toBe(true);
+    expect(l05Blocks[0]!.collidingCodes).toEqual(["STA2001"]);
+
+    // Side-by-side slot layout places clashingOther and FALL_L05 Mon meeting in adjacent columns.
+    const monL05 = l05Blocks.find((b) => b.day === 1)!;
+    expect(overlay!.slots.get(clashingOther.key)?.cols).toBe(2);
+    expect(overlay!.slots.get(monL05.key)?.cols).toBe(2);
+
+    // Enabling onlyClashFree hides both meetings of FALL_L05 while keeping clash-free alternatives.
+    const filtered = buildSwitchOverlayData({
+      course: act,
+      selection: state.selections[0]!,
+      state,
+      type: "LEC",
+      term: "FALL",
+      baseBlocks: [...baseBlocks, clashingOther],
+      onlyClashFree: true,
+    });
+    expect(filtered!.hiddenConflictCount).toBe(1);
+    expect(filtered!.alternativeBlocks.some((b) => b.sectionId === "FALL_L05")).toBe(false);
+    expect(filtered!.alternativeBlocks.some((b) => b.sectionId === "FALL_L07")).toBe(true);
+  });
+
+  it("auto-enables clash-free filtering when alternatives exceed 12 (e.g. ENG1001)", () => {
+    const eng = course("ENG1001");
+    const fallLecs = eng.sections.filter((s) => s.term === "FALL" && s.type === "LEC");
+    const state = addCourse(EMPTY_STATE, eng, { LEC: fallLecs[0]!.id });
+    const baseBlocks = blocksForTerm(resolveBlocks(state, COURSES), "FALL");
+
+    const overlay = buildSwitchOverlayData({
+      course: eng,
+      selection: state.selections[0]!,
+      state,
+      type: "LEC",
+      term: "FALL",
+      baseBlocks,
+      onlyClashFree: true,
+    });
+
+    expect(overlay).not.toBeNull();
+    expect(overlay!.alternativeCount).toBeGreaterThan(AUTO_FILTER_CLASH_FREE_THRESHOLD);
+    expect(overlay!.shouldAutoFilter).toBe(true);
   });
 });

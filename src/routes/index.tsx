@@ -1071,6 +1071,7 @@ function Index() {
       conflictKeys={conflictKeys}
       conflicts={conflicts}
       termLabel={termLabel}
+      selectedTerm={selectedTerm}
       hasSelections={state.selections.length > 0}
       allHidden={state.selections.length > 0 && activeSelections.length === 0}
       previewBlocks={previewBlocks}
@@ -1083,6 +1084,7 @@ function Index() {
       onFocusCourse={focusCourseInPanel}
       onSavePersonalBlock={handleSavePersonalBlock}
       onDeletePersonalBlock={handleDeletePersonalBlock}
+      onAnnounce={setLiveAnnouncement}
     />
   );
 
