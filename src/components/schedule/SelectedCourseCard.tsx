@@ -132,7 +132,7 @@ export const SelectedCourseCard = memo(function SelectedCourseCard({
         onHighlight?.(true);
       }}
       onMouseLeave={() => {
-        highlightStore?.clearHovered(course.code);
+        highlightStore?.clearAll(course.code);
         onHighlight?.(false);
       }}
       onFocus={() => {
