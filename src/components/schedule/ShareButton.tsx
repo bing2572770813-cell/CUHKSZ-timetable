@@ -3,6 +3,7 @@ import { memo, useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { buildShareUrl } from "@/lib/schedule/shareLink";
+import { hasPlanContent } from "@/lib/schedule/state";
 import type { PlanState } from "@/lib/schedule/types";
 import type { PlanSearch } from "@/lib/schedule/url-state";
 
@@ -48,12 +49,13 @@ export const ShareButton = memo(function ShareButton({
 
   const copy = async () => {
     let url: string;
-    if (state && state.selections.length > 0) {
+    if (state && hasPlanContent(state)) {
       url = buildShareUrl(window.location.origin, window.location.pathname, state, planName);
     } else {
       const params = new URLSearchParams();
       if (search.s) params.set("s", search.s);
       if (search.o) params.set("o", search.o);
+      if (search.p) params.set("p", search.p);
       const query = params.toString();
       url = `${window.location.origin}${window.location.pathname}${query ? `?${query}` : ""}`;
     }

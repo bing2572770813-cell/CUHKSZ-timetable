@@ -19,6 +19,7 @@ export function SharedPlanBanner({
 }: SharedPlanBannerProps) {
   const previewCodes = plan.state.selections.slice(0, 6).map((s) => s.code);
   const extraCount = Math.max(0, plan.state.selections.length - previewCodes.length);
+  const personalCount = plan.state.personalBlocks?.length ?? 0;
 
   return (
     <div
@@ -34,6 +35,7 @@ export function SharedPlanBanner({
             <p className="text-sm font-semibold text-foreground">分享课表：「{plan.name}」</p>
             <span className="rounded-full bg-background/80 px-2 py-0.5 text-xs font-medium tabular-nums text-muted-foreground ring-1 ring-border/70">
               {plan.courseCount} 门课程 · {plan.credits} 学分
+              {personalCount > 0 ? ` · ${personalCount} 项个人时间` : ""}
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">

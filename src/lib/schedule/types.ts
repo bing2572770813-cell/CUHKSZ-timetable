@@ -53,12 +53,29 @@ export interface Selection {
   fg: string;
 }
 
+/** Standalone recurring personal commitment stored per plan. */
+export interface PersonalBlock {
+  id: string;
+  title: string;
+  /** Days of week from 1 (Mon) to 6 (Sat), sorted and unique. */
+  days: number[];
+  /** Start time in minutes since midnight (within calendar hours). */
+  start: number;
+  /** End time in minutes since midnight (strictly greater than start). */
+  end: number;
+  /** Optional location label. */
+  location?: string;
+  /** Whether this personal block participates in conflict checks (defaults to true). */
+  blocksConflict?: boolean;
+}
+
 /** course code -> section id -> meetings replacing the built-in ones. */
 export type Overrides = Record<string, Record<string, Meeting[]>>;
 
 export interface PlanState {
   selections: Selection[];
   overrides: Overrides;
+  personalBlocks?: PersonalBlock[];
 }
 
 export interface Block {
@@ -75,6 +92,12 @@ export interface Block {
   instructor: string;
   bg: string;
   fg: string;
+  /** Distinguishes standalone personal commitments from catalog course blocks. */
+  kind?: "course" | "personal";
+  /** Source PersonalBlock id when kind === "personal". */
+  personalBlockId?: string;
+  /** Whether this block participates in conflict checks / no-conflict filtering (defaults to true). */
+  blocksConflict?: boolean;
 }
 
 /** Half-open minute interval [start, end) within a single day. */

@@ -11,6 +11,7 @@ import {
   MAX_PLANS,
   type SchedulePlan,
 } from "@/lib/schedule/plans";
+import { hasPlanContent } from "@/lib/schedule/state";
 import type { CourseLookup } from "@/lib/schedule/types";
 import { cn } from "@/lib/utils";
 
@@ -69,7 +70,7 @@ export const PlanSwitcher = memo(function PlanSwitcher({
 
   const canAddMore = plans.length < MAX_PLANS;
   const activeStats = activePlan ? statsById.get(activePlan.id) : undefined;
-  const activeHasCourses = (activeStats?.courseCount ?? 0) > 0;
+  const activeHasContent = activePlan ? hasPlanContent(activePlan.state) : false;
   const statsTooltip = termFiltered ? "方案总计（全部学期）" : undefined;
 
   const startRename = () => {
@@ -183,7 +184,9 @@ export const PlanSwitcher = memo(function PlanSwitcher({
                         >
                           {stats.courseCount > 0
                             ? `${stats.courseCount}门·${stats.credits}分`
-                            : "空"}
+                            : (plan.state.personalBlocks?.length ?? 0) > 0
+                              ? `${plan.state.personalBlocks!.length}项个人`
+                              : "空"}
                         </span>
                       </button>
                     );
@@ -285,7 +288,7 @@ export const PlanSwitcher = memo(function PlanSwitcher({
                       variant="outline"
                       size="sm"
                       data-testid="plan-mobile-clear-btn"
-                      disabled={!activeHasCourses}
+                      disabled={!activeHasContent}
                       onClick={() => {
                         onClear(activePlan.id);
                         setMobileOpen(false);
@@ -355,7 +358,11 @@ export const PlanSwitcher = memo(function PlanSwitcher({
                       isActive ? "bg-primary/12 text-primary" : "bg-muted text-muted-foreground",
                     )}
                   >
-                    {stats.courseCount > 0 ? `${stats.courseCount}门·${stats.credits}分` : "空"}
+                    {stats.courseCount > 0
+                      ? `${stats.courseCount}门·${stats.credits}分`
+                      : (plan.state.personalBlocks?.length ?? 0) > 0
+                        ? `${plan.state.personalBlocks!.length}项个人`
+                        : "空"}
                   </span>
                 </button>
               );
@@ -463,9 +470,9 @@ export const PlanSwitcher = memo(function PlanSwitcher({
               variant="outline"
               size="icon"
               data-testid="plan-clear-btn"
-              disabled={!activeHasCourses}
+              disabled={!activeHasContent}
               onClick={() => onClear(activePlan.id)}
-              title={`清空「${activePlan.name}」中的课程`}
+              title={`清空「${activePlan.name}」中的安排`}
               aria-label={`清空 ${activePlan.name}`}
               className="size-8"
             >

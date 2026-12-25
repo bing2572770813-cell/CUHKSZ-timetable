@@ -1,5 +1,5 @@
 import { safeJsonParse, stripDangerousKeys } from "../security";
-import { EMPTY_STATE } from "./state";
+import { EMPTY_STATE, sanitizePersonalBlocks } from "./state";
 import type { CourseLookup, PlanState } from "./types";
 import { decodeState, encodeState } from "./url-state";
 
@@ -48,20 +48,25 @@ function nextDefaultName(schedules: readonly SavedSchedule[]): string {
 export function sanitizePlanState(raw: unknown, courses: CourseLookup): PlanState {
   if (!raw || typeof raw !== "object") return EMPTY_STATE;
   const candidate = stripDangerousKeys(raw) as Partial<PlanState>;
-  if (!Array.isArray(candidate.selections)) return EMPTY_STATE;
+  const hasSelectionsArray = Array.isArray(candidate.selections);
+  const personalBlocks = sanitizePersonalBlocks(candidate.personalBlocks);
+  if (!hasSelectionsArray && personalBlocks.length === 0) return EMPTY_STATE;
   const safeCandidate: PlanState = {
-    selections: candidate.selections.filter(
-      (item): item is PlanState["selections"][number] =>
-        Boolean(item) &&
-        typeof item === "object" &&
-        typeof item.code === "string" &&
-        typeof item.bg === "string" &&
-        typeof item.fg === "string" &&
-        Boolean(item.picks) &&
-        typeof item.picks === "object",
-    ),
+    selections: hasSelectionsArray
+      ? candidate.selections!.filter(
+          (item): item is PlanState["selections"][number] =>
+            Boolean(item) &&
+            typeof item === "object" &&
+            typeof item.code === "string" &&
+            typeof item.bg === "string" &&
+            typeof item.fg === "string" &&
+            Boolean(item.picks) &&
+            typeof item.picks === "object",
+        )
+      : [],
     overrides:
       candidate.overrides && typeof candidate.overrides === "object" ? candidate.overrides : {},
+    ...(personalBlocks.length > 0 ? { personalBlocks } : {}),
   };
   return decodeState(encodeState(safeCandidate), courses);
 }
