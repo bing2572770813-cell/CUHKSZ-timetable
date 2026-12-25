@@ -1,5 +1,5 @@
-import { safeJsonParse, sanitizePlainText } from "../security";
-import { isHexColor, presetAt } from "./palette";
+import { isDangerousKey, safeJsonParse, sanitizePlainText } from "../security";
+import { isHexColor, normalizeHexColor, presetAt } from "./palette";
 import { MAX_PERSONAL_BLOCKS, sanitizePersonalBlocks } from "./state";
 import {
   CUSTOM_SECTION_ID,
@@ -35,11 +35,35 @@ const MAX_S_PARAM_LENGTH = 4096;
 export const MAX_O_PARAM_LENGTH = 16384;
 const MAX_P_PARAM_LENGTH = 16384;
 const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
+const BASE64_CHUNK_SIZE = 8192;
+
+const UTF8_ENCODER = new TextEncoder();
+const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
 
 /** Separates selections in `s`; "~" survives URLs untouched and occurs in no code or section id. */
 const SELECTION_SEPARATOR = "~";
 /** Links made before the course data moved to "SPRING_L01" ids joined selections with "_". */
 const LEGACY_SELECTION_SEPARATOR = "_";
+
+function compareAscii(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function isValidMeetingBounds(day: unknown, start: unknown, end: unknown): boolean {
+  return (
+    typeof day === "number" &&
+    typeof start === "number" &&
+    typeof end === "number" &&
+    Number.isInteger(day) &&
+    Number.isInteger(start) &&
+    Number.isInteger(end) &&
+    day >= 1 &&
+    day <= 6 &&
+    start >= 0 &&
+    end <= 24 * 60 &&
+    start < end
+  );
+}
 
 /**
  * Splits `s` into one chunk per course. Section ids contain "_", so a single-course link has no
@@ -57,10 +81,13 @@ function splitSelections(raw: string, byCode: ReadonlyMap<string, Course>): stri
 }
 
 export function toBase64Url(text: string): string {
+  if (typeof text !== "string" || text.length === 0) return "";
+  const bytes = UTF8_ENCODER.encode(text);
   let binary = "";
-  new TextEncoder().encode(text).forEach((byte) => {
-    binary += String.fromCharCode(byte);
-  });
+  for (let i = 0; i < bytes.length; i += BASE64_CHUNK_SIZE) {
+    const chunk = bytes.subarray(i, Math.min(i + BASE64_CHUNK_SIZE, bytes.length));
+    binary += String.fromCharCode(...chunk);
+  }
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
@@ -68,13 +95,26 @@ export function fromBase64Url(
   value: string,
   maxLength: number = MAX_O_PARAM_LENGTH,
 ): string | null {
-  if (value.length === 0 || value.length > maxLength || !BASE64URL_RE.test(value)) {
+  if (
+    typeof value !== "string" ||
+    !Number.isFinite(maxLength) ||
+    maxLength <= 0 ||
+    value.length === 0 ||
+    value.length > maxLength ||
+    value.length % 4 === 1 ||
+    !BASE64URL_RE.test(value)
+  ) {
     return null;
   }
   try {
     const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
-    const binary = atob(base64 + "=".repeat((4 - (base64.length % 4)) % 4));
-    return new TextDecoder().decode(Uint8Array.from(binary, (char) => char.charCodeAt(0)));
+    const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
+    const binary = atob(padded);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return UTF8_DECODER.decode(bytes);
   } catch {
     return null;
   }
@@ -82,35 +122,74 @@ export function fromBase64Url(
 
 export function encodeState(state: PlanState): PlanSearch {
   const search: PlanSearch = {};
-  if (state.selections.length > 0) {
-    search.s = state.selections
-      .map((sel) =>
-        [
-          sel.code,
-          SECTION_TYPES.map((type) => sel.picks[type])
-            .filter((id) => id !== undefined)
-            .join("."),
-          sel.bg.replace("#", "").toLowerCase(),
-          sel.fg.replace("#", "").toLowerCase(),
-          ...(sel.hidden ? ["h"] : []),
-        ].join("-"),
-      )
-      .join(SELECTION_SEPARATOR);
+  if (!state || typeof state !== "object") return search;
 
+  const rawSelections = Array.isArray(state.selections) ? state.selections : [];
+  if (rawSelections.length > 0) {
+    const seenCodes = new Set<string>();
+    const chunks: string[] = [];
     const compact: Record<string, Record<string, (number | string)[][]>> = {};
-    for (const sel of state.selections) {
-      const entries = Object.entries(state.overrides[sel.code] ?? {}).filter(
-        ([sectionId, meetings]) => sectionId !== CUSTOM_SECTION_ID || meetings.length > 0,
-      );
-      if (entries.length === 0) continue;
-      compact[sel.code] = Object.fromEntries(
-        entries.map(([sectionId, meetings]) => [
-          sectionId,
-          meetings.map((m) => [m.day, m.start, m.end, m.location]),
-        ]),
-      );
+    const overrides =
+      state.overrides && typeof state.overrides === "object" ? state.overrides : undefined;
+
+    for (const sel of rawSelections) {
+      if (chunks.length >= MAX_SELECTIONS) break;
+      if (!sel || typeof sel !== "object" || typeof sel.code !== "string") continue;
+      const code = sel.code;
+      if (code.length === 0 || isDangerousKey(code) || seenCodes.has(code)) continue;
+      seenCodes.add(code);
+
+      const picks = sel.picks && typeof sel.picks === "object" ? sel.picks : {};
+      const sectionIds: string[] = [];
+      for (const type of SECTION_TYPES) {
+        const id = picks[type];
+        if (typeof id === "string" && id.length > 0) {
+          sectionIds.push(id);
+        }
+      }
+
+      const preset = presetAt(chunks.length);
+      const bg = (normalizeHexColor(sel.bg) ?? preset.bg).slice(1);
+      const fg = (normalizeHexColor(sel.fg) ?? preset.fg).slice(1);
+      chunks.push([code, sectionIds.join("."), bg, fg, ...(sel.hidden ? ["h"] : [])].join("-"));
+
+      if (!overrides || !Object.prototype.hasOwnProperty.call(overrides, code)) continue;
+      const perCourse = overrides[code];
+      if (!perCourse || typeof perCourse !== "object" || Array.isArray(perCourse)) continue;
+
+      const sortedEntries = Object.entries(perCourse)
+        .filter(
+          ([sectionId, meetings]) =>
+            sectionId.length > 0 && !isDangerousKey(sectionId) && Array.isArray(meetings),
+        )
+        .sort(([a], [b]) => compareAscii(a, b));
+
+      const compactCourse: Record<string, (number | string)[][]> = {};
+      for (const [sectionId, rawMeetings] of sortedEntries) {
+        const compactMeetings: (number | string)[][] = [];
+        for (const m of rawMeetings) {
+          if (compactMeetings.length >= MAX_MEETINGS) break;
+          if (!m || typeof m !== "object") continue;
+          if (!isValidMeetingBounds(m.day, m.start, m.end)) continue;
+          const location =
+            typeof m.location === "string" ? sanitizePlainText(m.location, MAX_LOCATION) : "";
+          compactMeetings.push([m.day, m.start, m.end, location]);
+        }
+        if (sectionId === CUSTOM_SECTION_ID && compactMeetings.length === 0) continue;
+        compactCourse[sectionId] = compactMeetings;
+      }
+
+      if (Object.keys(compactCourse).length > 0) {
+        compact[code] = compactCourse;
+      }
     }
-    if (Object.keys(compact).length > 0) search.o = toBase64Url(JSON.stringify(compact));
+
+    if (chunks.length > 0) {
+      search.s = chunks.join(SELECTION_SEPARATOR);
+      if (Object.keys(compact).length > 0) {
+        search.o = toBase64Url(JSON.stringify(compact));
+      }
+    }
   }
 
   const sanitizedPersonal = sanitizePersonalBlocks(state.personalBlocks);
@@ -132,16 +211,15 @@ export function encodeState(state: PlanState): PlanSearch {
 function parseMeetings(raw: unknown): Meeting[] | null {
   if (!Array.isArray(raw)) return null;
   const meetings: Meeting[] = [];
-  for (const item of raw.slice(0, MAX_MEETINGS)) {
+  for (const item of raw) {
+    if (meetings.length >= MAX_MEETINGS) break;
     if (!Array.isArray(item)) continue;
     const [day, start, end, location] = item as unknown[];
-    if (typeof day !== "number" || typeof start !== "number" || typeof end !== "number") continue;
-    if (!Number.isInteger(day) || !Number.isInteger(start) || !Number.isInteger(end)) continue;
-    if (day < 1 || day > 6 || start < 0 || end > 24 * 60 || start >= end) continue;
+    if (!isValidMeetingBounds(day, start, end)) continue;
     meetings.push({
-      day,
-      start,
-      end,
+      day: day as number,
+      start: start as number,
+      end: end as number,
       location: typeof location === "string" ? sanitizePlainText(location, MAX_LOCATION) : "",
     });
   }
@@ -149,23 +227,25 @@ function parseMeetings(raw: unknown): Meeting[] | null {
 }
 
 function parseOverrides(value: string | undefined, selected: Course[]): Overrides {
-  if (!value) return {};
-  const decoded = fromBase64Url(value);
+  if (typeof value !== "string" || value.length === 0) return {};
+  const decoded = fromBase64Url(value, MAX_O_PARAM_LENGTH);
   if (!decoded) return {};
   const raw = safeJsonParse<unknown>(decoded, { maxBytes: MAX_O_PARAM_LENGTH });
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return {};
   const data = raw as Record<string, unknown>;
   const overrides: Overrides = {};
   for (const course of selected) {
+    if (isDangerousKey(course.code)) continue;
     if (!Object.prototype.hasOwnProperty.call(data, course.code)) continue;
     const perCourse = data[course.code];
     if (typeof perCourse !== "object" || perCourse === null || Array.isArray(perCourse)) continue;
+    const knownSectionIds = new Set<string>(course.sections.map((s) => s.id));
+    knownSectionIds.add(CUSTOM_SECTION_ID);
     const result: Record<string, Meeting[]> = {};
     for (const [sectionId, rawMeetings] of Object.entries(perCourse as Record<string, unknown>)) {
-      const known =
-        sectionId === CUSTOM_SECTION_ID || course.sections.some((s) => s.id === sectionId);
+      if (isDangerousKey(sectionId) || !knownSectionIds.has(sectionId)) continue;
       const meetings = parseMeetings(rawMeetings);
-      if (known && meetings) result[sectionId] = meetings;
+      if (meetings) result[sectionId] = meetings;
     }
     if (Object.keys(result).length > 0) overrides[course.code] = result;
   }
@@ -173,8 +253,8 @@ function parseOverrides(value: string | undefined, selected: Course[]): Override
 }
 
 function parsePersonalBlocks(value: string | undefined): PersonalBlock[] {
-  if (!value) return [];
-  const decoded = fromBase64Url(value);
+  if (typeof value !== "string" || value.length === 0) return [];
+  const decoded = fromBase64Url(value, MAX_P_PARAM_LENGTH);
   if (!decoded) return [];
   const raw = safeJsonParse<unknown>(decoded, { maxBytes: MAX_P_PARAM_LENGTH });
   if (!Array.isArray(raw)) return [];
@@ -185,9 +265,14 @@ function parsePersonalBlocks(value: string | undefined): PersonalBlock[] {
     const candidate: Partial<PersonalBlock> = {};
     if (typeof id === "string") candidate.id = id;
     if (typeof title === "string") candidate.title = title;
-    if (Array.isArray(days)) candidate.days = days as number[];
-    if (typeof start === "number") candidate.start = start;
-    if (typeof end === "number") candidate.end = end;
+    if (Array.isArray(days)) {
+      candidate.days = days.filter(
+        (day): day is number =>
+          typeof day === "number" && Number.isInteger(day) && day >= 1 && day <= 6,
+      );
+    }
+    if (typeof start === "number" && Number.isInteger(start)) candidate.start = start;
+    if (typeof end === "number" && Number.isInteger(end)) candidate.end = end;
     if (typeof location === "string") candidate.location = location;
     if (blocksConflict === 0 || blocksConflict === false) {
       candidate.blocksConflict = false;
@@ -199,12 +284,30 @@ function parsePersonalBlocks(value: string | undefined): PersonalBlock[] {
   return sanitizePersonalBlocks(candidates);
 }
 
+/** Normalizes raw `s` input without throwing on malformed percent-encoding or control characters. */
+function normalizeSelectionParam(raw: unknown): string {
+  if (typeof raw !== "string" || raw.length === 0) return "";
+  // Cap raw input before URI decoding to bound work on oversized strings.
+  const bounded = raw.slice(0, MAX_S_PARAM_LENGTH * 3);
+  let decoded = bounded;
+  if (bounded.includes("%")) {
+    try {
+      decoded = decodeURIComponent(bounded);
+    } catch {
+      decoded = bounded;
+    }
+  }
+  return sanitizePlainText(decoded, MAX_S_PARAM_LENGTH);
+}
+
 /** Rebuilds the timetable from a link; unknown courses, sections and broken values are dropped. */
 export function decodeState(search: PlanSearch, courses: CourseLookup): PlanState {
   const state: PlanState = { selections: [], overrides: {} };
+  if (!search || typeof search !== "object") return state;
+
   const selected: Course[] = [];
   const selectedSet = new Set<string>();
-  const raw = typeof search.s === "string" ? search.s.slice(0, MAX_S_PARAM_LENGTH) : "";
+  const raw = normalizeSelectionParam(search.s);
   if (raw !== "") {
     const byCode: ReadonlyMap<string, Course> = isCourseMap(courses)
       ? courses
@@ -212,14 +315,24 @@ export function decodeState(search: PlanSearch, courses: CourseLookup): PlanStat
     const chunks = splitSelections(raw, byCode).slice(0, MAX_SELECTIONS);
     for (const chunk of chunks) {
       const [code, sectionPart, bgPart, fgPart, flagPart] = chunk.split("-");
-      const course = code ? byCode.get(code) : undefined;
+      if (!code || isDangerousKey(code)) continue;
+      const course = byCode.get(code);
       if (!course || selectedSet.has(course.code)) continue;
-      const ids = (sectionPart ?? "").split(".");
+      const idSet = new Set((sectionPart ?? "").split("."));
       const picks: Partial<Record<SectionType, string>> = {};
       for (const type of SECTION_TYPES) {
-        const ofType = course.sections.filter((s) => s.type === type);
-        const section = ofType.find((s) => ids.includes(s.id)) ?? ofType[0];
-        if (section) picks[type] = section.id;
+        let firstOfType: string | undefined;
+        let matched: string | undefined;
+        for (const section of course.sections) {
+          if (section.type !== type) continue;
+          if (firstOfType === undefined) firstOfType = section.id;
+          if (idSet.has(section.id)) {
+            matched = section.id;
+            break;
+          }
+        }
+        const chosen = matched ?? firstOfType;
+        if (chosen !== undefined) picks[type] = chosen;
       }
       const preset = presetAt(selected.length);
       const bg = `#${bgPart ?? ""}`.toLowerCase();
