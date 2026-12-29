@@ -59,7 +59,15 @@ import {
 } from "@/lib/schedule/state";
 import { decodeSharePlan, encodeSharePlan } from "@/lib/schedule/shareLink";
 import { parseScheduleStore, sanitizePlanState } from "@/lib/schedule/storage";
-import { parseCatalogTime } from "@/lib/schedule/time";
+import {
+  bucketByDay,
+  compareIntervals,
+  isScheduleDay,
+  mergedIntervalMinutes,
+  mergeIntervals,
+  parseCatalogTime,
+  sumIntervalMinutes,
+} from "@/lib/schedule/time";
 import {
   CUSTOM_SECTION_ID,
   TIME_SLOT_BIT,
@@ -1334,5 +1342,92 @@ describe("on-grid section switching logic", () => {
     expect(overlay).not.toBeNull();
     expect(overlay!.alternativeCount).toBeGreaterThan(AUTO_FILTER_CLASH_FREE_THRESHOLD);
     expect(overlay!.shouldAutoFilter).toBe(true);
+  });
+});
+
+describe("shared schedule time helpers (time.ts)", () => {
+  it("merges overlapping, touching, and nested half-open intervals without mutating input", () => {
+    const input = [
+      { start: 600, end: 720 }, // outer
+      { start: 620, end: 680 }, // nested inside [600, 720)
+      { start: 720, end: 780 }, // touching at 720
+      { start: 510, end: 560 }, // disjoint earlier
+      { start: 560, end: 590 }, // touching at 560
+      { start: 900, end: 900 }, // empty (dropped)
+      { start: 960, end: 900 }, // inverted (dropped)
+    ];
+    const snapshot = input.map((iv) => ({ ...iv }));
+
+    const merged = mergeIntervals(input);
+    expect(merged).toEqual([
+      { start: 510, end: 590 },
+      { start: 600, end: 780 },
+    ]);
+    expect(input).toEqual(snapshot);
+    expect(sumIntervalMinutes(merged)).toBe(260);
+    expect(mergedIntervalMinutes(input)).toBe(260);
+  });
+
+  it("handles empty and all-invalid interval lists", () => {
+    expect(mergeIntervals([])).toEqual([]);
+    expect(sumIntervalMinutes([])).toBe(0);
+    expect(mergedIntervalMinutes([])).toBe(0);
+    expect(
+      mergeIntervals([
+        { start: 600, end: 600 },
+        { start: 700, end: 650 },
+        { start: Number.NaN, end: 700 },
+      ]),
+    ).toEqual([]);
+    expect(compareIntervals({ start: 540, end: 600 }, { start: 540, end: 620 })).toBeLessThan(0);
+  });
+
+  it("buckets day 1-6 items while skipping out-of-range days and applying validOnly/filter/sort", () => {
+    expect(isScheduleDay(1)).toBe(true);
+    expect(isScheduleDay(6)).toBe(true);
+    expect(isScheduleDay(0)).toBe(false);
+    expect(isScheduleDay(7)).toBe(false);
+    expect(isScheduleDay(-1)).toBe(false);
+    expect(isScheduleDay(2.5)).toBe(false);
+    expect(isScheduleDay(Number.NaN)).toBe(false);
+
+    const emptyBuckets = bucketByDay([]);
+    expect(emptyBuckets).toEqual({ 1: [], 2: [], 3: [], 4: [], 5: [], 6: [] });
+
+    const items = [
+      block("mon-late", 1, 700, 780),
+      block("mon-early", 1, 540, 620),
+      block("mon-empty", 1, 650, 650),
+      block("sat", 6, 600, 680),
+      block("sun-0", 0, 540, 620),
+      block("sun-7", 7, 540, 620),
+      block("frac", 1.5, 540, 620),
+      block("neg", -2, 540, 620),
+    ];
+
+    const buckets = bucketByDay(items, {
+      validOnly: true,
+      sort: true,
+      filter: (b) => b.key !== "sat",
+    });
+
+    expect(buckets[1].map((b) => b.key)).toEqual(["mon-early", "mon-late"]);
+    expect(buckets[2]).toEqual([]);
+    expect(buckets[6]).toEqual([]);
+  });
+
+  it("ignores out-of-range days in findConflicts and layoutBlocks", () => {
+    const blocks = [
+      block("sun-a", 0, 540, 620),
+      block("sun-b", 0, 560, 640),
+      block("day7-a", 7, 540, 620),
+      block("day7-b", 7, 560, 640),
+      block("frac-a", 1.5, 540, 620),
+      block("mon-a", 1, 540, 620),
+    ];
+    expect(findConflicts(blocks)).toEqual([]);
+    const slots = layoutBlocks(blocks);
+    expect(slots.size).toBe(1);
+    expect(slots.get("mon-a")).toEqual({ col: 0, cols: 1 });
   });
 });

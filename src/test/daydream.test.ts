@@ -63,17 +63,20 @@ function makeCourse(code: string, school: string, credits = 3): Course {
 }
 
 describe("interval helpers", () => {
-  it("merges overlapping and adjacent intervals into sorted disjoint intervals", () => {
+  it("merges overlapping, touching, and nested intervals into sorted disjoint intervals", () => {
     const merged = mergeIntervals([
       { start: 600, end: 700 },
+      { start: 620, end: 660 }, // nested
       { start: 540, end: 610 },
-      { start: 700, end: 760 },
+      { start: 700, end: 760 }, // touching
       { start: 900, end: 960 },
+      { start: 800, end: 800 }, // empty
     ]);
     expect(merged).toEqual([
       { start: 540, end: 760 },
       { start: 900, end: 960 },
     ]);
+    expect(mergeIntervals([])).toEqual([]);
   });
 
   it("computes free intervals and intersects two schedules cleanly", () => {

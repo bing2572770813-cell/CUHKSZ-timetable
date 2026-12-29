@@ -1,4 +1,4 @@
-import { dayLabel, DAYS, WEEKDAYS } from "./time";
+import { bucketByDay, dayLabel, DAYS, mergedIntervalMinutes, WEEKDAYS } from "./time";
 import type { Block } from "./types";
 
 /** Standard CUHK-Shenzhen passing interval between consecutive periods is 10 minutes. */
@@ -72,26 +72,6 @@ function roundHours(minutes: number): number {
   return Math.round((minutes / 60) * 10) / 10;
 }
 
-function mergeIntervalsMinutes(blocks: readonly Block[]): number {
-  if (blocks.length === 0) return 0;
-  const sorted = [...blocks].sort((a, b) => a.start - b.start || a.end - b.end);
-  let total = 0;
-  let curStart = sorted[0]!.start;
-  let curEnd = sorted[0]!.end;
-  for (let i = 1; i < sorted.length; i += 1) {
-    const next = sorted[i]!;
-    if (next.start <= curEnd) {
-      if (next.end > curEnd) curEnd = next.end;
-    } else {
-      total += curEnd - curStart;
-      curStart = next.start;
-      curEnd = next.end;
-    }
-  }
-  total += curEnd - curStart;
-  return total;
-}
-
 function detectDayStreaks(
   day: number,
   sortedDayBlocks: readonly Block[],
@@ -148,13 +128,7 @@ export function computeScheduleInsights(
   const warningStreakCount = options.warningStreakCount ?? DEFAULT_WARNING_STREAK_COUNT;
   const warningStreakMinutes = options.warningStreakMinutes ?? DEFAULT_WARNING_STREAK_MINUTES;
 
-  const byDay = new Map<number, Block[]>();
-  for (const day of DAYS) byDay.set(day, []);
-
-  for (const block of blocks) {
-    if (block.day < 1 || block.day > 6 || block.end <= block.start) continue;
-    byDay.get(block.day)!.push(block);
-  }
+  const byDay = bucketByDay(blocks, { validOnly: true, sort: true });
 
   const dailyLoads: DayLoad[] = [];
   const activeDays: number[] = [];
@@ -165,8 +139,7 @@ export function computeScheduleInsights(
   let busiestDay: ScheduleInsights["busiestDay"] = null;
 
   for (const day of DAYS) {
-    const dayBlocks = byDay.get(day)!;
-    dayBlocks.sort((a, b) => a.start - b.start || a.end - b.end);
+    const dayBlocks = byDay[day];
 
     if (dayBlocks.length === 0) {
       dailyLoads.push({
@@ -182,7 +155,7 @@ export function computeScheduleInsights(
     }
 
     activeDays.push(day);
-    const minutes = mergeIntervalsMinutes(dayBlocks);
+    const minutes = mergedIntervalMinutes(dayBlocks);
     const hours = roundHours(minutes);
     const dayEarliest = dayBlocks[0]!.start;
     const dayLatest = dayBlocks.reduce((max, b) => Math.max(max, b.end), dayBlocks[0]!.end);

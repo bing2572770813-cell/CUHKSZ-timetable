@@ -2,9 +2,22 @@ import { sanitizeSearchParam } from "@/lib/security";
 
 import { computeFreeWeekdays } from "./analytics";
 import { decodeSharePlan, extractShareTokenFromUrl } from "./shareLink";
-import { DAYS, DAY_END, DAY_START, dayLabel, formatRange, WEEKDAYS } from "./time";
+import {
+  bucketByDay,
+  DAYS,
+  DAY_END,
+  DAY_START,
+  dayLabel,
+  formatRange,
+  mergedIntervalMinutes,
+  mergeIntervals,
+  sumIntervalMinutes,
+  WEEKDAYS,
+} from "./time";
 import type { Block, Course, PlanState, SectionType, TimeInterval } from "./types";
 import { decodeState, type PlanSearch } from "./url-state";
+
+export { mergeIntervals } from "./time";
 
 export {
   clearAllCompletedQuestIdsForSchedule,
@@ -116,25 +129,6 @@ const MIN_GAP_MINUTES = 30;
 const LUNCH_START = 11 * 60 + 30;
 const LUNCH_END = 14 * 60;
 
-/** Merges overlapping or contiguous half-open intervals [start, end) into sorted disjoint intervals. */
-export function mergeIntervals(intervals: readonly TimeInterval[]): TimeInterval[] {
-  const valid = intervals
-    .filter((iv) => iv.end > iv.start)
-    .map((iv) => ({ start: iv.start, end: iv.end }))
-    .sort((a, b) => a.start - b.start || a.end - b.end);
-
-  const merged: { start: number; end: number }[] = [];
-  for (const iv of valid) {
-    const last = merged[merged.length - 1];
-    if (last && iv.start <= last.end) {
-      last.end = Math.max(last.end, iv.end);
-    } else {
-      merged.push({ start: iv.start, end: iv.end });
-    }
-  }
-  return merged;
-}
-
 /** Computes free intervals within [windowStart, windowEnd) given occupied intervals. */
 export function computeFreeIntervals(
   occupied: readonly TimeInterval[],
@@ -186,20 +180,6 @@ export function intersectIntervals(
     }
   }
   return result;
-}
-
-function blocksByDay(blocks: readonly Block[]): Map<number, Block[]> {
-  const map = new Map<number, Block[]>();
-  for (const day of DAYS) map.set(day, []);
-  for (const block of blocks) {
-    if (block.end <= block.start) continue;
-    const list = map.get(block.day);
-    if (list) list.push(block);
-  }
-  for (const list of map.values()) {
-    list.sort((a, b) => a.start - b.start || a.end - b.end);
-  }
-  return map;
 }
 
 function pickCampusSuggestion(
@@ -289,7 +269,7 @@ export function analyzeSemesterPersona(
     };
   }
 
-  const byDay = blocksByDay(blocks);
+  const byDay = bucketByDay(blocks, { validOnly: true, sort: true });
   let totalMinutes = 0;
   let earlyMorningCount = 0;
   let eveningCount = 0;
@@ -300,12 +280,11 @@ export function analyzeSemesterPersona(
   const freeDays = computeFreeWeekdays(blocks);
 
   for (const day of DAYS) {
-    const dayBlocks = byDay.get(day) ?? [];
+    const dayBlocks = byDay[day];
     if (dayBlocks.length === 0) {
       continue;
     }
-    const merged = mergeIntervals(dayBlocks);
-    const dayMinutes = merged.reduce((sum, iv) => sum + (iv.end - iv.start), 0);
+    const dayMinutes = mergedIntervalMinutes(dayBlocks);
     totalMinutes += dayMinutes;
     if (dayMinutes > maxDayMinutes) {
       maxDayMinutes = dayMinutes;
@@ -519,16 +498,16 @@ export function buildRpgWeek(
   courseByCode: ReadonlyMap<string, Course>,
   conflictCount: number,
 ): RpgWeek {
-  const byDay = blocksByDay(blocks);
+  const byDay = bucketByDay(blocks, { validOnly: true, sort: true });
   const daily: DailyStamina[] = [];
   let earlyCount = 0;
   let eveningCount = 0;
   let marathonDays = 0;
 
   for (const day of DAYS) {
-    const dayBlocks = byDay.get(day) ?? [];
+    const dayBlocks = byDay[day];
     const merged = mergeIntervals(dayBlocks);
-    const classMinutes = merged.reduce((sum, iv) => sum + (iv.end - iv.start), 0);
+    const classMinutes = sumIntervalMinutes(merged);
     const modifiers: string[] = [];
 
     if (dayBlocks.length === 0) {
@@ -746,11 +725,11 @@ export function buildRpgWeek(
 
 /** Finds enjoyable campus serendipity gaps between classes and full free days. */
 export function findSerendipityWindows(blocks: readonly Block[]): SerendipityWindow[] {
-  const byDay = blocksByDay(blocks);
+  const byDay = bucketByDay(blocks, { validOnly: true, sort: true });
   const windows: SerendipityWindow[] = [];
 
   for (const day of DAYS) {
-    const dayBlocks = byDay.get(day) ?? [];
+    const dayBlocks = byDay[day];
     if (dayBlocks.length === 0) {
       const suggestion = pickCampusSuggestion(DAY_START, DAY_END, true);
       windows.push({
@@ -811,13 +790,13 @@ export function findFriendSerendipity(
   myBlocks: readonly Block[],
   friendBlocks: readonly Block[],
 ): SerendipityWindow[] {
-  const myByDay = blocksByDay(myBlocks);
-  const friendByDay = blocksByDay(friendBlocks);
+  const myByDay = bucketByDay(myBlocks, { validOnly: true, sort: true });
+  const friendByDay = bucketByDay(friendBlocks, { validOnly: true, sort: true });
   const shared: SerendipityWindow[] = [];
 
   for (const day of DAYS) {
-    const myFree = computeFreeIntervals(myByDay.get(day) ?? [], 9 * 60, 21 * 60);
-    const friendFree = computeFreeIntervals(friendByDay.get(day) ?? [], 9 * 60, 21 * 60);
+    const myFree = computeFreeIntervals(myByDay[day], 9 * 60, 21 * 60);
+    const friendFree = computeFreeIntervals(friendByDay[day], 9 * 60, 21 * 60);
     const overlaps = intersectIntervals(myFree, friendFree);
 
     for (const iv of overlaps) {
