@@ -11,9 +11,20 @@ describe("in-repo accessible toast module", () => {
     vi.useRealTimers();
   });
 
-  it("mounts zero DOM nodes when the toast queue is empty", () => {
-    const { container } = render(<Toaster position="bottom-center" />);
-    expect(container.firstChild).toBeNull();
+  it("keeps persistent polite and assertive live regions mounted even when the toast queue is empty", () => {
+    render(<Toaster position="bottom-center" />);
+
+    const region = screen.getByTestId("toaster");
+    expect(region).toHaveAttribute("role", "region");
+    expect(region).toHaveAttribute("aria-label", "通知提示");
+
+    const polite = screen.getByTestId("toaster-live-polite");
+    expect(polite).toHaveAttribute("aria-live", "polite");
+    expect(polite.childElementCount).toBe(0);
+
+    const assertive = screen.getByTestId("toaster-live-assertive");
+    expect(assertive).toHaveAttribute("aria-live", "assertive");
+    expect(assertive.childElementCount).toBe(0);
   });
 
   it("renders default, success, and error toasts with proper ARIA roles and descriptions", () => {
@@ -43,7 +54,7 @@ describe("in-repo accessible toast module", () => {
     expect(items[2]).toHaveTextContent("导出壁纸失败");
   });
 
-  it("invokes undo action, dismisses immediately, and clears the auto-dismiss timer", () => {
+  it("keeps action toasts persistent without auto-dismissing after 5 seconds and supports undo + manual close", () => {
     vi.useFakeTimers();
     const onUndo = vi.fn();
     render(<Toaster position="bottom-center" />);
@@ -55,17 +66,32 @@ describe("in-repo accessible toast module", () => {
     });
 
     expect(screen.getAllByTestId("toast")).toHaveLength(1);
-    expect(vi.getTimerCount()).toBe(1);
+    expect(vi.getTimerCount()).toBe(0);
+
+    // Must NOT auto-dismiss after 5 seconds or even 60 seconds
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+    });
+    expect(screen.getByTestId("toast")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "撤销" }));
     expect(onUndo).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId("toast")).toBeNull();
-    expect(vi.getTimerCount()).toBe(0);
+
+    // Explicit close button dismisses an action toast without invoking undo
+    act(() => {
+      toast("已移除 CSC3050", {
+        action: { label: "撤销", onClick: onUndo },
+      });
+    });
+    fireEvent.click(screen.getByRole("button", { name: "关闭通知" }));
+    expect(screen.queryByTestId("toast")).toBeNull();
+    expect(onUndo).toHaveBeenCalledTimes(1);
   });
 
-  it("auto-dismisses toasts after 5000 ms and unmounts the container when empty", () => {
+  it("auto-dismisses non-action toasts after 5000 ms while keeping live regions mounted", () => {
     vi.useFakeTimers();
-    const { container } = render(<Toaster position="bottom-center" />);
+    render(<Toaster position="bottom-center" />);
 
     act(() => {
       toast("已重命名为「Plan B」");
@@ -81,7 +107,51 @@ describe("in-repo accessible toast module", () => {
       vi.advanceTimersByTime(1);
     });
     expect(screen.queryByTestId("toast")).toBeNull();
-    expect(container.firstChild).toBeNull();
+    expect(screen.getByTestId("toaster")).toBeInTheDocument();
+    expect(screen.getByTestId("toaster-live-polite")).toBeInTheDocument();
+  });
+
+  it("pauses auto-dismiss timer on hover and focus, and resumes on leave/blur", () => {
+    vi.useFakeTimers();
+    render(<Toaster position="bottom-center" />);
+
+    act(() => {
+      toast("已复制分享链接", { duration: 4000 });
+    });
+
+    const toastEl = screen.getByTestId("toast");
+
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+    fireEvent.mouseEnter(toastEl);
+
+    // While hovered, advancing far past original duration must not dismiss
+    act(() => {
+      vi.advanceTimersByTime(10_000);
+    });
+    expect(screen.getByTestId("toast")).toBeInTheDocument();
+
+    // After mouseLeave, remaining ~2000 ms resumes
+    fireEvent.mouseLeave(toastEl);
+    act(() => {
+      vi.advanceTimersByTime(1999);
+    });
+    expect(screen.getByTestId("toast")).toBeInTheDocument();
+
+    // Focusing close button pauses again
+    const closeBtn = screen.getByRole("button", { name: "关闭通知" });
+    fireEvent.focus(closeBtn);
+    act(() => {
+      vi.advanceTimersByTime(10_000);
+    });
+    expect(screen.getByTestId("toast")).toBeInTheDocument();
+
+    fireEvent.blur(closeBtn);
+    act(() => {
+      vi.advanceTimersByTime(5);
+    });
+    expect(screen.queryByTestId("toast")).toBeNull();
   });
 
   it("caps visible toasts to 3, evicting oldest toast and cleaning up its timer", () => {

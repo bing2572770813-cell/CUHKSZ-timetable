@@ -27,30 +27,32 @@ function computePopoverPosition(
   viewportHeight: number,
 ): PositionResult {
   const pad = Math.max(0, collisionPadding);
+  const clampedWidth = Math.min(contentWidth, Math.max(0, viewportWidth - pad * 2));
+  const clampedHeight = Math.min(contentHeight, Math.max(0, viewportHeight - pad * 2));
   let resolvedSide = side;
 
   if (side === "right") {
     const rightSpace = viewportWidth - pad - (anchorRect.right + sideOffset);
     const leftSpace = anchorRect.left - sideOffset - pad;
-    if (rightSpace < contentWidth && leftSpace > rightSpace) {
+    if (rightSpace < clampedWidth && leftSpace > rightSpace) {
       resolvedSide = "left";
     }
   } else if (side === "left") {
     const leftSpace = anchorRect.left - sideOffset - pad;
     const rightSpace = viewportWidth - pad - (anchorRect.right + sideOffset);
-    if (leftSpace < contentWidth && rightSpace > leftSpace) {
+    if (leftSpace < clampedWidth && rightSpace > leftSpace) {
       resolvedSide = "right";
     }
   } else if (side === "bottom") {
     const bottomSpace = viewportHeight - pad - (anchorRect.bottom + sideOffset);
     const topSpace = anchorRect.top - sideOffset - pad;
-    if (bottomSpace < contentHeight && topSpace > bottomSpace) {
+    if (bottomSpace < clampedHeight && topSpace > bottomSpace) {
       resolvedSide = "top";
     }
   } else if (side === "top") {
     const topSpace = anchorRect.top - sideOffset - pad;
     const bottomSpace = viewportHeight - pad - (anchorRect.bottom + sideOffset);
-    if (topSpace < contentHeight && bottomSpace > topSpace) {
+    if (topSpace < clampedHeight && bottomSpace > topSpace) {
       resolvedSide = "bottom";
     }
   }
@@ -61,33 +63,33 @@ function computePopoverPosition(
   if (resolvedSide === "right") {
     left = anchorRect.right + sideOffset;
   } else if (resolvedSide === "left") {
-    left = anchorRect.left - sideOffset - contentWidth;
+    left = anchorRect.left - sideOffset - clampedWidth;
   } else if (resolvedSide === "bottom") {
     top = anchorRect.bottom + sideOffset;
   } else {
-    top = anchorRect.top - sideOffset - contentHeight;
+    top = anchorRect.top - sideOffset - clampedHeight;
   }
 
   if (resolvedSide === "left" || resolvedSide === "right") {
     if (align === "start") {
       top = anchorRect.top;
     } else if (align === "end") {
-      top = anchorRect.bottom - contentHeight;
+      top = anchorRect.bottom - clampedHeight;
     } else {
-      top = anchorRect.top + (anchorRect.height - contentHeight) / 2;
+      top = anchorRect.top + (anchorRect.height - clampedHeight) / 2;
     }
   } else {
     if (align === "start") {
       left = anchorRect.left;
     } else if (align === "end") {
-      left = anchorRect.right - contentWidth;
+      left = anchorRect.right - clampedWidth;
     } else {
-      left = anchorRect.left + (anchorRect.width - contentWidth) / 2;
+      left = anchorRect.left + (anchorRect.width - clampedWidth) / 2;
     }
   }
 
-  const maxLeft = Math.max(pad, viewportWidth - contentWidth - pad);
-  const maxTop = Math.max(pad, viewportHeight - contentHeight - pad);
+  const maxLeft = Math.max(pad, viewportWidth - clampedWidth - pad);
+  const maxTop = Math.max(pad, viewportHeight - clampedHeight - pad);
 
   return {
     left: Math.round(Math.min(Math.max(left, pad), maxLeft)),
@@ -119,6 +121,8 @@ export function AnchoredPopover({
   className,
   style,
   children,
+  "aria-label": ariaLabel,
+  "aria-labelledby": ariaLabelledBy,
   ...props
 }: AnchoredPopoverProps) {
   const contentRef = React.useRef<HTMLDivElement | null>(null);
@@ -219,20 +223,32 @@ export function AnchoredPopover({
     return null;
   }
 
+  const anchorLabel =
+    anchorEl.getAttribute("aria-label")?.trim() ||
+    anchorEl.textContent?.trim().replace(/\s+/g, " ").slice(0, 60) ||
+    "";
+  const resolvedAriaLabel =
+    ariaLabel ?? (ariaLabelledBy || role !== "dialog" ? undefined : anchorLabel || "弹出菜单");
+  const safePad = Math.max(0, collisionPadding);
+
   return createPortal(
     <div
       ref={contentRef}
       role={role}
+      aria-label={resolvedAriaLabel}
+      aria-labelledby={ariaLabelledBy}
       tabIndex={-1}
       data-state="open"
       data-side={position?.side ?? side}
       className={cn(
-        "fixed z-50 w-72 rounded-md border bg-popover p-4 text-popover-foreground shadow-md outline-none",
+        "fixed z-50 max-h-[calc(100dvh-1.5rem)] w-72 max-w-[calc(100vw-1.5rem)] overflow-x-hidden overflow-y-auto overscroll-contain rounded-md border bg-popover p-4 text-popover-foreground shadow-md outline-none",
         className,
       )}
       style={{
-        top: position?.top ?? collisionPadding,
-        left: position?.left ?? collisionPadding,
+        top: position?.top ?? safePad,
+        left: position?.left ?? safePad,
+        maxHeight: `calc(100dvh - ${safePad * 2}px)`,
+        maxWidth: `calc(100vw - ${safePad * 2}px)`,
         ...style,
       }}
       {...props}

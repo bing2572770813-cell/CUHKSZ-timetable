@@ -1,3 +1,4 @@
+import { X } from "lucide-react";
 import { useSyncExternalStore } from "react";
 
 import { cn } from "@/lib/utils";
@@ -33,6 +34,12 @@ export interface ToasterProps {
   className?: string | undefined;
 }
 
+interface ToastTimerState {
+  timer: ReturnType<typeof setTimeout> | null;
+  remainingMs: number;
+  startedAt: number | null;
+}
+
 const DEFAULT_DURATION_MS = 5000;
 const MAX_VISIBLE_TOASTS = 3;
 const EMPTY_TOASTS: readonly ToastItem[] = [];
@@ -40,7 +47,7 @@ const EMPTY_TOASTS: readonly ToastItem[] = [];
 let toasts: readonly ToastItem[] = EMPTY_TOASTS;
 let nextToastId = 1;
 const listeners = new Set<() => void>();
-const timers = new Map<string, ReturnType<typeof setTimeout>>();
+const timers = new Map<string, ToastTimerState>();
 
 function notify() {
   for (const listener of listeners) {
@@ -49,18 +56,50 @@ function notify() {
 }
 
 function clearToastTimer(id: string) {
-  const timer = timers.get(id);
-  if (timer !== undefined) {
-    clearTimeout(timer);
+  const state = timers.get(id);
+  if (state) {
+    if (state.timer !== null) {
+      clearTimeout(state.timer);
+    }
     timers.delete(id);
   }
+}
+
+function scheduleToastTimer(id: string, delayMs: number) {
+  if (!(delayMs > 0 && Number.isFinite(delayMs))) return;
+  const startedAt = Date.now();
+  const timer = setTimeout(() => {
+    dismissToast(id);
+  }, delayMs);
+  timers.set(id, { timer, remainingMs: delayMs, startedAt });
+}
+
+function pauseToastTimer(id: string) {
+  const state = timers.get(id);
+  if (!state || state.timer === null || state.startedAt === null) return;
+  clearTimeout(state.timer);
+  const elapsed = Math.max(0, Date.now() - state.startedAt);
+  const remainingMs = Math.max(0, state.remainingMs - elapsed);
+  timers.set(id, { timer: null, remainingMs, startedAt: null });
+}
+
+function resumeToastTimer(id: string) {
+  const state = timers.get(id);
+  if (!state || state.timer !== null) return;
+  if (state.remainingMs <= 0) {
+    dismissToast(id);
+    return;
+  }
+  scheduleToastTimer(id, state.remainingMs);
 }
 
 function dismissToast(id?: string) {
   if (id === undefined) {
     if (toasts.length === 0 && timers.size === 0) return;
-    for (const timer of timers.values()) {
-      clearTimeout(timer);
+    for (const state of timers.values()) {
+      if (state.timer !== null) {
+        clearTimeout(state.timer);
+      }
     }
     timers.clear();
     toasts = EMPTY_TOASTS;
@@ -78,7 +117,9 @@ function dismissToast(id?: string) {
 
 function enqueueToast(title: string, variant: ToastVariant, options?: ToastOptions): string {
   const id = String(nextToastId++);
-  const duration = options?.duration ?? DEFAULT_DURATION_MS;
+  // Action toasts (such as Undo) stay persistent unless a finite duration is explicitly requested,
+  // preventing keyboard, screen-reader, and motor-impaired users from losing recovery actions.
+  const duration = options?.duration ?? (options?.action ? Infinity : DEFAULT_DURATION_MS);
   const entry: ToastItem = {
     id,
     title,
@@ -98,14 +139,7 @@ function enqueueToast(title: string, variant: ToastVariant, options?: ToastOptio
   }
   toasts = next;
 
-  if (duration > 0 && Number.isFinite(duration)) {
-    timers.set(
-      id,
-      setTimeout(() => {
-        dismissToast(id);
-      }, duration),
-    );
-  }
+  scheduleToastTimer(id, duration);
 
   notify();
   return id;
@@ -151,61 +185,103 @@ const POSITION_CLASSES: Record<ToasterPosition, string> = {
   "bottom-right": "bottom-4 right-4 items-end",
 };
 
+function ToastCard({ item }: { item: ToastItem }) {
+  const isError = item.variant === "error";
+  return (
+    <div
+      data-testid="toast"
+      data-variant={item.variant}
+      role={isError ? "alert" : "status"}
+      aria-live={isError ? "assertive" : "polite"}
+      aria-atomic="true"
+      onMouseEnter={() => pauseToastTimer(item.id)}
+      onMouseLeave={() => resumeToastTimer(item.id)}
+      onFocus={() => pauseToastTimer(item.id)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          resumeToastTimer(item.id);
+        }
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          event.stopPropagation();
+          dismissToast(item.id);
+        }
+      }}
+      className={cn(
+        "pointer-events-auto flex w-full items-center justify-between gap-2.5 rounded-lg border bg-background px-4 py-3 text-sm text-foreground shadow-lg",
+        isError ? "border-destructive/60" : "border-border",
+      )}
+    >
+      <div className="min-w-0 flex-1">
+        <p className="font-medium leading-snug text-foreground">{item.title}</p>
+        {item.description ? (
+          <p className="mt-0.5 text-xs leading-snug text-muted-foreground">{item.description}</p>
+        ) : null}
+      </div>
+      <div className="flex shrink-0 items-center gap-1.5">
+        {item.action ? (
+          <button
+            type="button"
+            onClick={() => {
+              const action = item.action;
+              dismissToast(item.id);
+              action?.onClick();
+            }}
+            className="min-h-7 shrink-0 cursor-pointer rounded-md bg-primary px-3 py-1 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+          >
+            {item.action.label}
+          </button>
+        ) : null}
+        <button
+          type="button"
+          aria-label="关闭通知"
+          onClick={() => dismissToast(item.id)}
+          className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+        >
+          <X className="size-3.5" aria-hidden="true" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
 const Toaster = ({ position = "bottom-center", className }: ToasterProps) => {
   const items = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
-
-  if (items.length === 0) {
-    return null;
-  }
+  const politeItems = items.filter((item) => item.variant !== "error");
+  const assertiveItems = items.filter((item) => item.variant === "error");
 
   return (
     <div
       data-testid="toaster"
+      role="region"
+      aria-label="通知提示"
       className={cn(
         "pointer-events-none fixed z-50 flex w-full max-w-sm flex-col gap-2 px-4",
         POSITION_CLASSES[position],
         className,
       )}
     >
-      {items.map((item) => {
-        const isError = item.variant === "error";
-        return (
-          <div
-            key={item.id}
-            data-testid="toast"
-            data-variant={item.variant}
-            role={isError ? "alert" : "status"}
-            aria-live={isError ? "assertive" : "polite"}
-            aria-atomic="true"
-            className={cn(
-              "pointer-events-auto flex w-full items-center justify-between gap-3 rounded-lg border bg-background px-4 py-3 text-sm text-foreground shadow-lg",
-              isError ? "border-destructive/60" : "border-border",
-            )}
-          >
-            <div className="min-w-0 flex-1">
-              <p className="font-medium leading-snug text-foreground">{item.title}</p>
-              {item.description ? (
-                <p className="mt-0.5 text-xs leading-snug text-muted-foreground">
-                  {item.description}
-                </p>
-              ) : null}
-            </div>
-            {item.action ? (
-              <button
-                type="button"
-                onClick={() => {
-                  const action = item.action;
-                  dismissToast(item.id);
-                  action?.onClick();
-                }}
-                className="shrink-0 cursor-pointer rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-              >
-                {item.action.label}
-              </button>
-            ) : null}
-          </div>
-        );
-      })}
+      <div
+        data-testid="toaster-live-polite"
+        aria-live="polite"
+        aria-atomic="false"
+        className="flex w-full flex-col gap-2 empty:hidden"
+      >
+        {politeItems.map((item) => (
+          <ToastCard key={item.id} item={item} />
+        ))}
+      </div>
+      <div
+        data-testid="toaster-live-assertive"
+        aria-live="assertive"
+        aria-atomic="false"
+        className="flex w-full flex-col gap-2 empty:hidden"
+      >
+        {assertiveItems.map((item) => (
+          <ToastCard key={item.id} item={item} />
+        ))}
+      </div>
     </div>
   );
 };

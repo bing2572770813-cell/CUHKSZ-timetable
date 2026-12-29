@@ -252,5 +252,80 @@ describe("ExportStudioDialog & ExportMenu", () => {
     const canvas = screen.getByTestId("wallpaper-preview-canvas");
     expect(canvas.getAttribute("role")).toBe("img");
     expect(canvas.getAttribute("aria-label")).toContain("课表壁纸预览");
+
+    // Dialog allows vertical scrolling on short viewports (400% zoom / 320x256 reflow)
+    expect(dialog.className).toContain("overflow-y-auto");
+    expect(dialog.className).not.toContain("overflow-hidden");
+  });
+
+  it("supports JSON backup export, schema-validated import, and inline validation errors", async () => {
+    localStorage.clear();
+    const onBackupRestored = vi.fn();
+
+    render(
+      <ExportStudioDialog
+        open
+        onOpenChange={vi.fn()}
+        scheduleName="默认方案"
+        blocks={[BLOCK]}
+        slots={SLOTS}
+        conflictKeys={new Set()}
+        courses={[COURSE]}
+        selectedTerm="FALL"
+        credits={3}
+        courseCount={1}
+        onBackupRestored={onBackupRestored}
+      />,
+    );
+
+    const backupTab = screen.getByRole("tab", { name: /数据备份/ });
+    fireEvent.click(backupTab);
+    expect(backupTab.getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByTestId("download-json-backup-button")).toBeTruthy();
+
+    // Import an invalid JSON file and verify inline error alert
+    const fileInput = screen.getByTestId("json-backup-file-input") as HTMLInputElement;
+    const badFile = new File(["{not-valid-json"], "broken.json", { type: "application/json" });
+    fireEvent.change(fileInput, { target: { files: [badFile] } });
+
+    const errorAlert = await screen.findByTestId("json-backup-error");
+    expect(errorAlert.getAttribute("role")).toBe("alert");
+    expect(errorAlert.textContent).toContain("无法解析 JSON");
+
+    // Import a valid backup file and verify restoration feedback + callback
+    const validPayload = JSON.stringify({
+      schema: "cuhksz-timetable-backup",
+      version: 1,
+      exportedAt: "2026-09-01T00:00:00.000Z",
+      plansStore: {
+        version: 1,
+        activeId: "plan-a",
+        plans: [
+          {
+            id: "plan-a",
+            name: "导入方案",
+            updatedAt: 1_700_000_000_000,
+            state: {
+              selections: [
+                { code: "CSC3050", picks: { LEC: "FALL_L01" }, bg: "#2f6f5e", fg: "#ffffff" },
+              ],
+              overrides: {},
+            },
+          },
+        ],
+      },
+      degreeProgress: {
+        majorId: "cs-2024",
+        minorId: "none",
+        completedCodes: ["CSC1001"],
+      },
+    });
+    const goodFile = new File([validPayload], "backup.json", { type: "application/json" });
+    fireEvent.change(fileInput, { target: { files: [goodFile] } });
+
+    const restoredBanner = await screen.findByTestId("json-backup-restored");
+    expect(restoredBanner.textContent).toContain("已写入 1 套方案");
+    expect(onBackupRestored).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("json-backup-error")).toBeNull();
   });
 });
