@@ -7,7 +7,17 @@ const TEXT_ALIGN_RE = /^text-(?:left|center|right|justify|start|end)$/;
 const TEXT_NON_COLOR_RE = /^text-(?:wrap|nowrap|balance|pretty|ellipsis|clip)$/;
 const BG_NON_COLOR_RE =
   /^bg-(?:clip-|origin-|repeat|no-repeat|cover|contain|auto|fixed|local|scroll|center|top|bottom|left|right|none|gradient-|linear-|radial-|conic-|blend-)/;
+const BORDER_NON_COLOR_RE =
+  /^border-(?:(?:0|2|4|8)$|[xytrblse](?:-|$)|(?:solid|dashed|dotted|double|hidden|none|collapse|separate)$|spacing-)/;
 const ROUNDED_ALL_RE = /^rounded(?:-(?:none|xs|sm|md|lg|xl|2xl|3xl|4xl|full|\[[^\]]+\]))?$/;
+const DISPLAY_RE =
+  /^(?:block|inline-block|inline|flex|inline-flex|table|inline-table|table-caption|table-cell|table-column|table-column-group|table-footer-group|table-header-group|table-row-group|table-row|flow-root|grid|inline-grid|contents|list-item|hidden)$/;
+const JUSTIFY_CONTENT_RE = /^justify-(?:normal|start|end|center|between|around|evenly|stretch)$/;
+const ITEMS_RE = /^items-(?:start|end|center|baseline|stretch)$/;
+const FONT_WEIGHT_RE =
+  /^font-(?:thin|extralight|light|normal|medium|semibold|bold|extrabold|black)$/;
+const WHITESPACE_RE = /^whitespace-(?:normal|nowrap|pre|pre-line|pre-wrap|break-spaces)$/;
+const SHADOW_SIZE_RE = /^shadow(?:-(?:2xs|xs|sm|md|lg|xl|2xl|inner|none))?$/;
 
 interface ConflictSpec {
   own: string;
@@ -70,6 +80,17 @@ function getConflictSpec(rawUtility: string): ConflictSpec | null {
     if (TEXT_SIZE_RE.test(utility)) return { own: "text-size" };
     if (TEXT_ALIGN_RE.test(utility)) return { own: "text-align" };
     if (!TEXT_NON_COLOR_RE.test(utility)) return { own: "text-color" };
+  }
+
+  if (DISPLAY_RE.test(utility)) return { own: "display" };
+  if (JUSTIFY_CONTENT_RE.test(utility)) return { own: "justify-content" };
+  if (ITEMS_RE.test(utility)) return { own: "items" };
+  if (FONT_WEIGHT_RE.test(utility)) return { own: "font-weight" };
+  if (WHITESPACE_RE.test(utility)) return { own: "whitespace" };
+  if (SHADOW_SIZE_RE.test(utility)) return { own: "shadow" };
+
+  if (utility.startsWith("border-") && !BORDER_NON_COLOR_RE.test(utility)) {
+    return { own: "border-color" };
   }
 
   if (ROUNDED_ALL_RE.test(utility)) return { own: "rounded" };

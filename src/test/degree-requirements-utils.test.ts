@@ -397,6 +397,17 @@ describe("utils.ts cn()", () => {
       "bg-daydream hover:bg-daydream/90",
     );
     expect(cn("text-sm text-foreground", "text-[11px]")).toBe("text-foreground text-[11px]");
+    expect(
+      cn("inline-flex items-center justify-center gap-2", "hidden gap-1.5 lg:inline-flex"),
+    ).toBe("items-center justify-center hidden gap-1.5 lg:inline-flex");
+    expect(cn("inline-flex gap-2", "hidden md:inline-flex")).toBe("gap-2 hidden md:inline-flex");
+    expect(cn("justify-center items-center font-medium", "justify-start font-semibold")).toBe(
+      "items-center justify-start font-semibold",
+    );
+    expect(cn("border border-input shadow-sm", "border-daydream/40 shadow-none")).toBe(
+      "border border-daydream/40 shadow-none",
+    );
+    expect(cn("whitespace-nowrap", "whitespace-normal")).toBe("whitespace-normal");
   });
 
   it("produces consistent results across repeated cached calls and cache eviction", () => {
