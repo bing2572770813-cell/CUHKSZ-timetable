@@ -401,12 +401,12 @@ describe("Personal blocks UI & conflict filter integration", () => {
     );
   }
 
-  it("creates, edits, and deletes a personal block via the calendar header button and modal", () => {
+  it("creates, edits, and deletes a personal block via the calendar header button and modal", async () => {
     render(<CalendarHarness />);
 
     // Open modal from calendar header button
     fireEvent.click(screen.getByTestId("add-personal-block-trigger"));
-    const modal = screen.getByTestId("personal-block-modal");
+    const modal = await screen.findByTestId("personal-block-modal");
     expect(within(modal).getByText("添加个人时间段")).toBeInTheDocument();
 
     // Fill title and location, keep default Tue/Thu 14:00-16:00, save
@@ -429,7 +429,7 @@ describe("Personal blocks UI & conflict filter integration", () => {
 
     // Click existing personal block to edit
     fireEvent.click(personalBlocks[0]!);
-    const editModal = screen.getByTestId("personal-block-modal");
+    const editModal = await screen.findByTestId("personal-block-modal");
     expect(within(editModal).getByText("编辑个人时间段")).toBeInTheDocument();
     expect(within(editModal).getByLabelText("事项名称")).toHaveValue("实验室助教值班");
 
@@ -443,7 +443,7 @@ describe("Personal blocks UI & conflict filter integration", () => {
 
     // Click again and delete
     fireEvent.click(screen.getAllByTestId("cal-block")[0]!);
-    fireEvent.click(screen.getByTestId("personal-block-delete"));
+    fireEvent.click(await screen.findByTestId("personal-block-delete"));
     expect(screen.queryByTestId("cal-block")).not.toBeInTheDocument();
   });
 

@@ -1,10 +1,13 @@
 import {
   AlertTriangle,
   ArrowLeftRight,
+  ArrowRightLeft,
   BookOpen,
   ChevronDown,
   ChevronUp,
   Clock,
+  Copy,
+  Eye,
   Focus,
   MapPin,
   Palette,
@@ -12,7 +15,19 @@ import {
   User,
   X,
 } from "lucide-react";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  memo,
+  Suspense,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MutableRefObject,
+  type RefObject,
+} from "react";
 
 import { Button } from "@/components/ui/button";
 import { AnchoredPopover } from "@/components/ui/popover";
@@ -60,9 +75,20 @@ import {
   createCourseHighlightStore,
   useBlockHighlightState,
   useCourseHighlightStore,
+  useIsCourseHighlighted,
   type CourseHighlightStore,
 } from "./highlightStore";
-import { PersonalBlockModal, type PersonalBlockDraft } from "./PersonalBlockModal";
+import type { PersonalBlockDraft } from "./PersonalBlockModal";
+import { CoursePlanTransferContext } from "./SelectedCourseCard";
+
+const PersonalBlockModal = lazy(() =>
+  import("./PersonalBlockModal").then((m) => ({ default: m.PersonalBlockModal })),
+);
+
+export interface WeekCalendarActions {
+  enterSwitchingMode: (code: string, type: SectionType) => void;
+  editPersonalBlockById: (id: string) => void;
+}
 
 const COLUMNS =
   "grid grid-cols-[2.5rem_repeat(6,minmax(0,1fr))] sm:grid-cols-[2.85rem_repeat(6,minmax(0,1fr))]";
@@ -88,7 +114,7 @@ export interface WeekCalendarProps {
   /** 是否所有已选课程均处于隐藏状态。 */
   allHidden?: boolean;
   /** 桌面端悬停/聚焦隐藏课程卡片时的半透明虚线预览块（不影响计划状态与冲突计算）。 */
-  previewBlocks?: readonly Block[];
+  previewBlocks?: readonly Block[] | undefined;
   /** 课程目录与当前状态：传入后可在课表块弹层里查看详情、切换班别/配色或移除课程。 */
   courses?: readonly Course[];
   /** 可选预建课程索引 Map，传入后可避免在组件内重复遍历全量课程目录。 */
@@ -96,18 +122,22 @@ export interface WeekCalendarProps {
   /** 可选预计算冲突列表，传入后可避免颜色变更时重复运行 findConflicts。 */
   conflicts?: readonly Conflict[];
   state?: PlanState;
-  onPick?: (code: string, type: SectionType, sectionId: string) => void;
-  onColors?: (code: string, colors: Partial<Pick<Selection, "bg" | "fg">>) => void;
-  onRemove?: (code: string) => void;
-  onFocusCourse?: (code: string) => void;
+  onPick?: ((code: string, type: SectionType, sectionId: string) => void) | undefined;
+  onColors?: ((code: string, colors: Partial<Pick<Selection, "bg" | "fg">>) => void) | undefined;
+  onRemove?: ((code: string) => void) | undefined;
+  onFocusCourse?: ((code: string) => void) | undefined;
   /** 外部联动高亮的课程代码（用于独立渲染或测试回退）。 */
   highlightedCode?: string | null;
   onHighlightCourse?: (code: string | null) => void;
   /** 个人时间段新增/编辑与删除回调。 */
-  onSavePersonalBlock?: (draft: PersonalBlockDraft) => void;
-  onDeletePersonalBlock?: (id: string) => void;
+  onSavePersonalBlock?: ((draft: PersonalBlockDraft) => void) | undefined;
+  onDeletePersonalBlock?: ((id: string) => void) | undefined;
   /** 无障碍实时区域播报回调（例如进入/完成/取消课表切换模式）。 */
   onAnnounce?: ((message: string) => void) | undefined;
+  /** 只读预览模式（例如预览他人分享课表时，仅保留块详情与冲突查看，隐藏编辑控件）。 */
+  readOnly?: boolean;
+  /** 外部操作引用（供冲突横幅直接触发课表内班别切换或个人时间段编辑）。 */
+  actionsRef?: MutableRefObject<WeekCalendarActions | null>;
 }
 
 interface CalendarBlockProps {
@@ -236,6 +266,7 @@ const CalendarBlock = memo(function CalendarBlock({
         data-testid="cal-block"
         data-kind="personal"
         data-personal-id={personalId}
+        data-section-id={b.sectionId}
         data-code={b.code}
         data-conflict={conflict}
         data-highlighted={isCourseHighlighted}
@@ -323,6 +354,7 @@ const CalendarBlock = memo(function CalendarBlock({
       type="button"
       data-testid="cal-block"
       data-code={b.code}
+      data-section-id={b.sectionId}
       data-conflict={conflict}
       data-highlighted={isCourseHighlighted}
       data-dimmed={isDimmed}
@@ -421,6 +453,284 @@ const CalendarBlock = memo(function CalendarBlock({
   );
 });
 
+interface SwitchDimmedBlockProps {
+  block: Block;
+  rangeStart: number;
+  rangeEnd: number;
+  span: number;
+  slot: Slot;
+}
+
+const SwitchDimmedBlock = memo(function SwitchDimmedBlock({
+  block: b,
+  rangeStart,
+  rangeEnd,
+  span,
+  slot,
+}: SwitchDimmedBlockProps) {
+  const start = Math.max(b.start, rangeStart);
+  const end = Math.min(b.end, rangeEnd);
+  if (end <= start) return null;
+  const minutes = end - start;
+  const range = formatRange(b.start, b.end);
+  return (
+    <div
+      data-testid="switch-dimmed-block"
+      data-code={b.code}
+      data-dimmed="true"
+      aria-hidden="true"
+      className="absolute p-px"
+      style={{
+        top: `${((start - rangeStart) / span) * 100}%`,
+        height: `${(minutes / span) * 100}%`,
+        left: `${(slot.col / slot.cols) * 100}%`,
+        width: `${100 / slot.cols}%`,
+      }}
+    >
+      <div
+        className="h-full overflow-hidden rounded-md border border-foreground/10 px-1 py-0.5 text-[10px] leading-[1.2] opacity-45 saturate-50 transition-opacity sm:px-1.5 sm:py-1 sm:text-[11px] sm:leading-[1.25]"
+        style={{ backgroundColor: b.bg, color: b.fg }}
+      >
+        <div className="flex items-baseline gap-0.5 overflow-hidden sm:gap-1">
+          <span className="min-w-0 truncate font-semibold tabular-nums">{b.code}</span>
+          <span className="hidden truncate font-normal sm:inline">{b.label}</span>
+        </div>
+        {minutes >= 40 && <p className="truncate tabular-nums">{range}</p>}
+      </div>
+    </div>
+  );
+});
+
+interface SwitchCurrentBlockProps {
+  block: SwitchCandidateBlock;
+  rangeStart: number;
+  rangeEnd: number;
+  span: number;
+  slot: Slot;
+  isFirstCurrent: boolean;
+  firstCurrentRef: RefObject<HTMLButtonElement | null>;
+  switchHighlightStore: CourseHighlightStore;
+  onCancel: () => void;
+}
+
+const SwitchCurrentBlock = memo(function SwitchCurrentBlock({
+  block: b,
+  rangeStart,
+  rangeEnd,
+  span,
+  slot,
+  isFirstCurrent,
+  firstCurrentRef,
+  switchHighlightStore,
+  onCancel,
+}: SwitchCurrentBlockProps) {
+  const isGroupActive = useIsCourseHighlighted(b.sectionId, switchHighlightStore);
+  const start = Math.max(b.start, rangeStart);
+  const end = Math.min(b.end, rangeEnd);
+  if (end <= start) return null;
+  const minutes = end - start;
+  const range = formatRange(b.start, b.end);
+  const termText = b.term ? formatTerm(b.term) : "";
+  const showInstructor = minutes >= 60 && Boolean(b.instructor);
+  const showRange = minutes >= 40;
+  const details = [
+    `${b.code} ${b.label}（当前班别）`,
+    `${dayLabel(b.day)} ${range}`,
+    termText,
+    b.instructor,
+    b.location,
+    "点击保持当前班别并退出切换",
+  ].filter(Boolean);
+  const ariaLabel = [
+    b.label,
+    "当前",
+    showInstructor ? b.instructor : "",
+    showRange ? range : "",
+    b.code,
+    `${dayLabel(b.day)} ${range}`,
+    termText,
+    b.location,
+    "当前班别，点击保持并退出切换",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  return (
+    <button
+      ref={isFirstCurrent ? firstCurrentRef : undefined}
+      type="button"
+      data-testid="switch-current-block"
+      data-code={b.code}
+      data-section-id={b.sectionId}
+      data-group-hovered={isGroupActive}
+      title={details.join("\n")}
+      aria-label={ariaLabel}
+      onMouseEnter={() => switchHighlightStore.setHovered(b.sectionId)}
+      onMouseLeave={() => switchHighlightStore.clearHovered(b.sectionId)}
+      onFocus={() => switchHighlightStore.setFocused(b.sectionId)}
+      onBlur={() => switchHighlightStore.clearFocused(b.sectionId)}
+      onClick={(e) => {
+        e.stopPropagation();
+        onCancel();
+      }}
+      className={cn(
+        "absolute cursor-pointer p-px text-left focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
+        isGroupActive ? "z-30" : "z-20",
+      )}
+      style={{
+        top: `${((start - rangeStart) / span) * 100}%`,
+        height: `${(minutes / span) * 100}%`,
+        left: `${(slot.col / slot.cols) * 100}%`,
+        width: `${100 / slot.cols}%`,
+      }}
+    >
+      <span
+        className={cn(
+          "flex h-full flex-col justify-between overflow-hidden rounded-md border-2 border-foreground/30 px-1 py-0.5 text-[10px] leading-[1.2] shadow-md ring-2 ring-primary ring-offset-1 ring-offset-card transition-all sm:px-1.5 sm:py-1 sm:text-[11px] sm:leading-[1.25]",
+          isGroupActive && "scale-[1.01] brightness-[1.03]",
+        )}
+        style={{ backgroundColor: b.bg, color: b.fg }}
+      >
+        <span className="flex items-start justify-between gap-1 overflow-hidden">
+          <span className="min-w-0 truncate font-bold tabular-nums">{b.label}</span>{" "}
+          <span className="shrink-0 rounded bg-black/20 px-1 py-0.5 text-[9px] font-semibold leading-none">
+            当前
+          </span>
+        </span>{" "}
+        <span className="block min-w-0">
+          {showInstructor && <span className="block truncate opacity-95">{b.instructor}</span>}{" "}
+          {showRange && <span className="block truncate tabular-nums opacity-90">{range}</span>}
+        </span>
+      </span>
+    </button>
+  );
+});
+
+interface SwitchOptionBlockProps {
+  block: SwitchCandidateBlock;
+  rangeStart: number;
+  rangeEnd: number;
+  span: number;
+  slot: Slot;
+  switchHighlightStore: CourseHighlightStore;
+  onCommit: (block: SwitchCandidateBlock) => void;
+}
+
+const SwitchOptionBlock = memo(function SwitchOptionBlock({
+  block: b,
+  rangeStart,
+  rangeEnd,
+  span,
+  slot,
+  switchHighlightStore,
+  onCommit,
+}: SwitchOptionBlockProps) {
+  const isGroupActive = useIsCourseHighlighted(b.sectionId, switchHighlightStore);
+  const start = Math.max(b.start, rangeStart);
+  const end = Math.min(b.end, rangeEnd);
+  if (end <= start) return null;
+  const minutes = end - start;
+  const range = formatRange(b.start, b.end);
+  const termText = b.term ? formatTerm(b.term) : "";
+  const badgeText = b.sectionHasConflict ? "冲突" : isGroupActive ? "点击切换" : "无冲突";
+  const showInstructor = minutes >= 50 && Boolean(b.instructor);
+  const showRange = minutes >= 40;
+  const clashStatus = b.sectionHasConflict
+    ? b.collidingCodes.length > 0
+      ? `与 ${b.collidingCodes.join("/")} 冲突`
+      : "时间冲突"
+    : "无冲突";
+  const details = [
+    `${b.code} ${b.label}`,
+    `${dayLabel(b.day)} ${range}`,
+    termText,
+    b.instructor,
+    b.location,
+    clashStatus,
+    "点击切换为此班别",
+  ].filter(Boolean);
+  const ariaLabel = [
+    b.label,
+    badgeText,
+    showInstructor ? b.instructor : "",
+    showRange ? range : "",
+    b.code,
+    `${dayLabel(b.day)} ${range}`,
+    termText,
+    b.location,
+    clashStatus,
+    "点击切换为此班别",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  return (
+    <button
+      type="button"
+      data-testid="switch-option-block"
+      data-code={b.code}
+      data-section-id={b.sectionId}
+      data-conflict={b.sectionHasConflict}
+      data-group-hovered={isGroupActive}
+      title={details.join("\n")}
+      aria-label={ariaLabel}
+      onMouseEnter={() => switchHighlightStore.setHovered(b.sectionId)}
+      onMouseLeave={() => switchHighlightStore.clearHovered(b.sectionId)}
+      onFocus={() => switchHighlightStore.setFocused(b.sectionId)}
+      onBlur={() => switchHighlightStore.clearFocused(b.sectionId)}
+      onClick={(e) => {
+        e.stopPropagation();
+        onCommit(b);
+      }}
+      className={cn(
+        "absolute cursor-pointer p-px text-left focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
+        isGroupActive ? "z-30" : "z-10",
+      )}
+      style={{
+        top: `${((start - rangeStart) / span) * 100}%`,
+        height: `${(minutes / span) * 100}%`,
+        left: `${(slot.col / slot.cols) * 100}%`,
+        width: `${100 / slot.cols}%`,
+      }}
+    >
+      <span
+        className={cn(
+          "flex h-full flex-col justify-between overflow-hidden rounded-md border-dashed px-1 py-0.5 text-[10px] leading-[1.2] transition-all sm:px-1.5 sm:py-1 sm:text-[11px] sm:leading-[1.25]",
+          b.sectionHasConflict
+            ? isGroupActive
+              ? "border-2 border-conflict bg-conflict-soft text-conflict-foreground shadow-md ring-2 ring-conflict/25"
+              : "border border-conflict/75 bg-conflict-soft/90 text-conflict-foreground hover:bg-conflict-soft"
+            : isGroupActive
+              ? "border-2 border-available bg-available-soft text-available-foreground shadow-md ring-2 ring-available/25"
+              : "border border-available-border bg-available-soft/90 text-available-foreground hover:bg-available-soft",
+        )}
+      >
+        <span className="flex items-start justify-between gap-0.5 overflow-hidden">
+          <span className="min-w-0 truncate font-bold tabular-nums">{b.label}</span>{" "}
+          <span
+            className={cn(
+              "shrink-0 rounded px-1 py-0.5 text-[9px] font-semibold leading-none",
+              b.sectionHasConflict
+                ? "bg-conflict text-background"
+                : isGroupActive
+                  ? "bg-available text-primary-foreground"
+                  : "bg-available/15 text-available-foreground",
+            )}
+          >
+            {badgeText}
+          </span>
+        </span>{" "}
+        <span className="block min-w-0">
+          {showInstructor && (
+            <span className="block truncate font-medium opacity-90">{b.instructor}</span>
+          )}{" "}
+          {showRange && <span className="block truncate tabular-nums opacity-85">{range}</span>}
+        </span>
+      </span>
+    </button>
+  );
+});
+
 export const WeekCalendar = memo(function WeekCalendar({
   blocks,
   slots,
@@ -443,6 +753,8 @@ export const WeekCalendar = memo(function WeekCalendar({
   onSavePersonalBlock,
   onDeletePersonalBlock,
   onAnnounce,
+  readOnly = false,
+  actionsRef,
 }: WeekCalendarProps) {
   const [fullDay, setFullDay] = useState(false);
   const [activePopover, setActivePopover] = useState<{
@@ -459,11 +771,14 @@ export const WeekCalendar = memo(function WeekCalendar({
   const [editingPersonalBlock, setEditingPersonalBlock] = useState<PersonalBlock | null>(null);
   const [switchTarget, setSwitchTarget] = useState<SectionSwitchTarget | null>(null);
   const [onlyClashFree, setOnlyClashFree] = useState(false);
-  const [hoveredSwitchSectionId, setHoveredSwitchSectionId] = useState<string | null>(null);
-  const [focusedSwitchSectionId, setFocusedSwitchSectionId] = useState<string | null>(null);
+  const [switchHighlightStore] = useState(() => createCourseHighlightStore());
   const calendarRef = useRef<HTMLElement | null>(null);
   const firstCurrentSwitchRef = useRef<HTMLButtonElement | null>(null);
   const cancelSwitchButtonRef = useRef<HTMLButtonElement | null>(null);
+  const pendingFocusRestoreRef = useRef<
+    { type: "switch"; code: string; sectionId?: string } | { type: "removed" } | null
+  >(null);
+  const transferContext = useContext(CoursePlanTransferContext);
 
   const contextStore = useCourseHighlightStore();
   const [fallbackStore] = useState(() => createCourseHighlightStore());
@@ -559,25 +874,30 @@ export const WeekCalendar = memo(function WeekCalendar({
   }, [switchTarget, state, onPick, courseMap, selectionMap, effectiveTerm, blocks, onlyClashFree]);
 
   const isSwitching = switchOverlay !== null;
-  const activeSwitchGroupId = hoveredSwitchSectionId ?? focusedSwitchSectionId;
 
   const cancelSwitching = useCallback(
-    (announce = true) => {
+    (announce = true, restoreFocus = true) => {
       if (!switchTarget) return;
       const { code, type } = switchTarget;
+      if (restoreFocus) {
+        pendingFocusRestoreRef.current = { type: "switch", code };
+      }
       setSwitchTarget(null);
-      setHoveredSwitchSectionId(null);
-      setFocusedSwitchSectionId(null);
+      switchHighlightStore.clearAll();
       if (announce) {
         onAnnounce?.(`已取消 ${code} ${type} 班别切换`);
       }
     },
-    [switchTarget, onAnnounce],
+    [switchTarget, switchHighlightStore, onAnnounce],
   );
+
+  const handleCancelSwitching = useCallback(() => {
+    cancelSwitching(true, true);
+  }, [cancelSwitching]);
 
   const enterSwitchingMode = useCallback(
     (code: string, type: SectionType) => {
-      if (!state || !onPick) return;
+      if (readOnly || !state || !onPick) return;
       const course = courseMap.get(code);
       const selection = selectionMap.get(code);
       if (!course || !selection) return;
@@ -595,8 +915,7 @@ export const WeekCalendar = memo(function WeekCalendar({
       highlightStore.clearAll(code);
       onHighlightCourse?.(null);
       setOnlyClashFree(autoFilter);
-      setHoveredSwitchSectionId(null);
-      setFocusedSwitchSectionId(null);
+      switchHighlightStore.clearAll();
       setSwitchTarget({ code, type });
       onAnnounce?.(
         `已进入 ${code} ${type} 课表切换模式，共 ${eligible.length} 个班别${autoFilter ? "，已自动开启无冲突筛选" : ""}，按 Escape 退出`,
@@ -608,12 +927,14 @@ export const WeekCalendar = memo(function WeekCalendar({
       }
     },
     [
+      readOnly,
       state,
       onPick,
       courseMap,
       selectionMap,
       effectiveTerm,
       highlightStore,
+      switchHighlightStore,
       onHighlightCourse,
       onAnnounce,
     ],
@@ -622,35 +943,38 @@ export const WeekCalendar = memo(function WeekCalendar({
   const commitSwitch = useCallback(
     (block: SwitchCandidateBlock) => {
       if (!onPick) return;
+      pendingFocusRestoreRef.current = {
+        type: "switch",
+        code: block.code,
+        sectionId: block.sectionId,
+      };
       onPick(block.code, block.sectionType, block.sectionId);
       setSwitchTarget(null);
-      setHoveredSwitchSectionId(null);
-      setFocusedSwitchSectionId(null);
+      switchHighlightStore.clearAll();
       onAnnounce?.(`已将 ${block.code} ${block.sectionType} 切换为 ${block.label}`);
     },
-    [onPick, onAnnounce],
+    [onPick, switchHighlightStore, onAnnounce],
   );
 
   useEffect(() => {
     if (switchTarget !== null && switchOverlay === null) {
       setSwitchTarget(null);
-      setHoveredSwitchSectionId(null);
-      setFocusedSwitchSectionId(null);
+      switchHighlightStore.clearAll();
     }
-  }, [switchTarget, switchOverlay]);
+  }, [switchTarget, switchOverlay, switchHighlightStore]);
 
   useEffect(() => {
     if (!isSwitching) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
-        cancelSwitching(true);
+        cancelSwitching(true, true);
       }
     };
     const handlePointerDown = (event: PointerEvent) => {
       const target = event.target as Node | null;
       if (target && calendarRef.current && !calendarRef.current.contains(target)) {
-        cancelSwitching(true);
+        cancelSwitching(true, false);
       }
     };
     window.addEventListener("keydown", handleKeyDown);
@@ -660,6 +984,38 @@ export const WeekCalendar = memo(function WeekCalendar({
       document.removeEventListener("pointerdown", handlePointerDown);
     };
   }, [isSwitching, cancelSwitching]);
+
+  // Restore keyboard focus deterministically after exiting section-switch mode or removing/moving a course.
+  useEffect(() => {
+    const pending = pendingFocusRestoreRef.current;
+    if (!pending) return;
+    if (pending.type === "switch" && isSwitching) return;
+    pendingFocusRestoreRef.current = null;
+
+    const root = calendarRef.current;
+    if (!root) return;
+
+    const calBlocks = Array.from(
+      root.querySelectorAll<HTMLButtonElement>('[data-testid="cal-block"]'),
+    );
+    let target: HTMLElement | null = null;
+    if (pending.type === "switch") {
+      if (pending.sectionId) {
+        target =
+          calBlocks.find(
+            (el) =>
+              el.dataset["code"] === pending.code && el.dataset["sectionId"] === pending.sectionId,
+          ) ?? null;
+      }
+      if (!target) {
+        target = calBlocks.find((el) => el.dataset["code"] === pending.code) ?? null;
+      }
+      target ??= scrollContainerRef.current;
+    } else {
+      target = scrollContainerRef.current;
+    }
+    target?.focus({ preventScroll: true });
+  }, [isSwitching, blocks]);
 
   const { presentCodes, blocksByDay, previewByDay, switchByDay, fitted, hidden } = useMemo(() => {
     const codes = new Set<string>();
@@ -784,7 +1140,7 @@ export const WeekCalendar = memo(function WeekCalendar({
 
   const handleEditPersonalBlock = useCallback(
     (b: Block) => {
-      if (!onSavePersonalBlock) return;
+      if (readOnly || !onSavePersonalBlock) return;
       const personalId = b.personalBlockId ?? b.sectionId;
       const source = personalBlockMap.get(personalId) ?? {
         id: personalId,
@@ -800,8 +1156,32 @@ export const WeekCalendar = memo(function WeekCalendar({
       setEditingPersonalBlock(source);
       setPersonalModalOpen(true);
     },
-    [onSavePersonalBlock, personalBlockMap],
+    [readOnly, onSavePersonalBlock, personalBlockMap],
   );
+
+  const editPersonalBlockById = useCallback(
+    (id: string) => {
+      if (readOnly || !onSavePersonalBlock) return;
+      const source = personalBlockMap.get(id);
+      if (!source) return;
+      setActivePopover(null);
+      setShowColors(false);
+      setEditingPersonalBlock(source);
+      setPersonalModalOpen(true);
+    },
+    [readOnly, onSavePersonalBlock, personalBlockMap],
+  );
+
+  useEffect(() => {
+    if (!actionsRef) return;
+    actionsRef.current = {
+      enterSwitchingMode,
+      editPersonalBlockById,
+    };
+    return () => {
+      actionsRef.current = null;
+    };
+  }, [actionsRef, enterSwitchingMode, editPersonalBlockById]);
 
   const activeConflict = activeBlock ? conflictKeys.has(activeBlock.key) : false;
   const activeBlockConflicts = activeBlock
@@ -813,14 +1193,21 @@ export const WeekCalendar = memo(function WeekCalendar({
   const activeSelection = activeBlock ? selectionMap.get(activeBlock.code) : undefined;
   const activeRange = activeBlock ? formatRange(activeBlock.start, activeBlock.end) : "";
   const activeTermText = activeBlock?.term ? formatTerm(activeBlock.term) : "";
-  const activePicked =
-    activeBlock && activeCourse && activeSelection
-      ? SECTION_TYPES.flatMap((type) => {
-          const ofType = activeCourse.sections.filter((s) => s.type === type);
-          const current = ofType.find((s) => s.id === activeSelection.picks[type]) ?? ofType[0];
-          return current ? [{ type, ofType, current }] : [];
-        })
-      : [];
+  const activePicked = useMemo(() => {
+    if (readOnly || !activeBlock || !activeCourse || !activeSelection || !state) return [];
+    return SECTION_TYPES.flatMap((type) => {
+      const ofType = activeCourse.sections.filter((s) => s.type === type);
+      const current = ofType.find((s) => s.id === activeSelection.picks[type]) ?? ofType[0];
+      if (!current) return [];
+      const eligibleCount = getEligibleSectionsForType(
+        activeCourse,
+        state,
+        type,
+        effectiveTerm,
+      ).length;
+      return [{ type, ofType, current, eligibleCount }];
+    });
+  }, [readOnly, activeBlock, activeCourse, activeSelection, state, effectiveTerm]);
 
   return (
     <section
@@ -881,7 +1268,7 @@ export const WeekCalendar = memo(function WeekCalendar({
               ref={cancelSwitchButtonRef}
               type="button"
               data-testid="switch-cancel-btn"
-              onClick={() => cancelSwitching(true)}
+              onClick={handleCancelSwitching}
               className="min-h-8 cursor-pointer rounded-md border border-available-border/70 bg-card/90 px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-card focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring sm:min-h-7"
             >
               取消 (Esc)
@@ -890,17 +1277,32 @@ export const WeekCalendar = memo(function WeekCalendar({
         </div>
       )}
       <div className="flex flex-wrap items-center justify-between gap-2 px-3 pt-2.5">
-        <p className="text-xs tabular-nums text-muted-foreground">
+        <p className="flex flex-wrap items-center text-xs tabular-nums text-muted-foreground">
+          {readOnly && (
+            <span
+              data-testid="calendar-readonly-badge"
+              className="mr-2 inline-flex items-center gap-1 rounded-full border border-primary/35 bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary"
+            >
+              <Eye className="size-3" aria-hidden="true" />
+              只读预览
+            </span>
+          )}
           {formatTime(rangeStart)}–{formatTime(rangeEnd)}
           {termLabel && <span className="ml-1.5">· 仅{termLabel}班别</span>}
           {!fullDay && blocks.length > 0 && <span className="ml-1.5">· 仅显示有课时段</span>}
           {blocks.length > 0 && (
             <span className="ml-1.5 hidden sm:inline">
-              · 点击课程块快速调整 · 按{" "}
-              <kbd className="rounded border border-border bg-muted/70 px-1 py-0.2 font-mono text-[10px] leading-none text-foreground/80">
-                Ctrl/⌘K
-              </kbd>{" "}
-              搜索
+              {readOnly ? (
+                "· 点击课程块查看详情与冲突"
+              ) : (
+                <>
+                  · 点击课程块快速调整 · 按{" "}
+                  <kbd className="rounded border border-border bg-muted/70 px-1 py-0.2 font-mono text-[10px] leading-none text-foreground/80">
+                    Ctrl/⌘K
+                  </kbd>{" "}
+                  搜索
+                </>
+              )}
             </span>
           )}
         </p>
@@ -933,7 +1335,7 @@ export const WeekCalendar = memo(function WeekCalendar({
               )}
             </button>
           )}
-          {onSavePersonalBlock && (
+          {!readOnly && onSavePersonalBlock && (
             <button
               type="button"
               data-testid="add-personal-block-trigger"
@@ -1023,276 +1425,44 @@ export const WeekCalendar = memo(function WeekCalendar({
                   >
                     {switchOverlay ? (
                       <>
-                        {daySwitch.dimmed.map((b) => {
-                          const start = Math.max(b.start, rangeStart);
-                          const end = Math.min(b.end, rangeEnd);
-                          if (end <= start) return null;
-                          const slot = switchOverlay.slots.get(b.key) ?? DEFAULT_SLOT;
-                          const minutes = end - start;
-                          const range = formatRange(b.start, b.end);
-                          return (
-                            <div
-                              key={b.key}
-                              data-testid="switch-dimmed-block"
-                              data-code={b.code}
-                              data-dimmed="true"
-                              aria-hidden="true"
-                              className="absolute p-px"
-                              style={{
-                                top: percent(start),
-                                height: `${(minutes / span) * 100}%`,
-                                left: `${(slot.col / slot.cols) * 100}%`,
-                                width: `${100 / slot.cols}%`,
-                              }}
-                            >
-                              <div
-                                className="h-full overflow-hidden rounded-md border border-foreground/10 px-1 py-0.5 text-[10px] leading-[1.2] opacity-45 saturate-50 transition-opacity sm:px-1.5 sm:py-1 sm:text-[11px] sm:leading-[1.25]"
-                                style={{ backgroundColor: b.bg, color: b.fg }}
-                              >
-                                <div className="flex items-baseline gap-0.5 overflow-hidden sm:gap-1">
-                                  <span className="min-w-0 truncate font-semibold tabular-nums">
-                                    {b.code}
-                                  </span>
-                                  <span className="hidden truncate font-normal sm:inline">
-                                    {b.label}
-                                  </span>
-                                </div>
-                                {minutes >= 40 && <p className="truncate tabular-nums">{range}</p>}
-                              </div>
-                            </div>
-                          );
-                        })}
+                        {daySwitch.dimmed.map((b) => (
+                          <SwitchDimmedBlock
+                            key={b.key}
+                            block={b}
+                            rangeStart={rangeStart}
+                            rangeEnd={rangeEnd}
+                            span={span}
+                            slot={switchOverlay.slots.get(b.key) ?? DEFAULT_SLOT}
+                          />
+                        ))}
 
-                        {daySwitch.current.map((b) => {
-                          const start = Math.max(b.start, rangeStart);
-                          const end = Math.min(b.end, rangeEnd);
-                          if (end <= start) return null;
-                          const slot = switchOverlay.slots.get(b.key) ?? DEFAULT_SLOT;
-                          const minutes = end - start;
-                          const range = formatRange(b.start, b.end);
-                          const termText = b.term ? formatTerm(b.term) : "";
-                          const isGroupActive = activeSwitchGroupId === b.sectionId;
-                          const isFirstCurrent = switchOverlay.currentBlocks[0]?.key === b.key;
-                          const showInstructor = minutes >= 60 && Boolean(b.instructor);
-                          const showRange = minutes >= 40;
-                          const details = [
-                            `${b.code} ${b.label}（当前班别）`,
-                            `${dayLabel(b.day)} ${range}`,
-                            termText,
-                            b.instructor,
-                            b.location,
-                            "点击保持当前班别并退出切换",
-                          ].filter(Boolean);
-                          const ariaLabel = [
-                            b.label,
-                            "当前",
-                            showInstructor ? b.instructor : "",
-                            showRange ? range : "",
-                            b.code,
-                            `${dayLabel(b.day)} ${range}`,
-                            termText,
-                            b.location,
-                            "当前班别，点击保持并退出切换",
-                          ]
-                            .filter(Boolean)
-                            .join(" ");
-                          return (
-                            <button
-                              key={b.key}
-                              ref={isFirstCurrent ? firstCurrentSwitchRef : undefined}
-                              type="button"
-                              data-testid="switch-current-block"
-                              data-code={b.code}
-                              data-section-id={b.sectionId}
-                              data-group-hovered={isGroupActive}
-                              title={details.join("\n")}
-                              aria-label={ariaLabel}
-                              onMouseEnter={() => setHoveredSwitchSectionId(b.sectionId)}
-                              onMouseLeave={() =>
-                                setHoveredSwitchSectionId((curr) =>
-                                  curr === b.sectionId ? null : curr,
-                                )
-                              }
-                              onFocus={() => setFocusedSwitchSectionId(b.sectionId)}
-                              onBlur={() =>
-                                setFocusedSwitchSectionId((curr) =>
-                                  curr === b.sectionId ? null : curr,
-                                )
-                              }
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                cancelSwitching(true);
-                              }}
-                              className={cn(
-                                "absolute cursor-pointer p-px text-left focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
-                                isGroupActive ? "z-30" : "z-20",
-                              )}
-                              style={{
-                                top: percent(start),
-                                height: `${(minutes / span) * 100}%`,
-                                left: `${(slot.col / slot.cols) * 100}%`,
-                                width: `${100 / slot.cols}%`,
-                              }}
-                            >
-                              <span
-                                className={cn(
-                                  "flex h-full flex-col justify-between overflow-hidden rounded-md border-2 border-foreground/30 px-1 py-0.5 text-[10px] leading-[1.2] shadow-md ring-2 ring-primary ring-offset-1 ring-offset-card transition-all sm:px-1.5 sm:py-1 sm:text-[11px] sm:leading-[1.25]",
-                                  isGroupActive && "scale-[1.01] brightness-[1.03]",
-                                )}
-                                style={{ backgroundColor: b.bg, color: b.fg }}
-                              >
-                                <span className="flex items-start justify-between gap-1 overflow-hidden">
-                                  <span className="min-w-0 truncate font-bold tabular-nums">
-                                    {b.label}
-                                  </span>{" "}
-                                  <span className="shrink-0 rounded bg-black/20 px-1 py-0.5 text-[9px] font-semibold leading-none">
-                                    当前
-                                  </span>
-                                </span>{" "}
-                                <span className="block min-w-0">
-                                  {showInstructor && (
-                                    <span className="block truncate opacity-95">
-                                      {b.instructor}
-                                    </span>
-                                  )}{" "}
-                                  {showRange && (
-                                    <span className="block truncate tabular-nums opacity-90">
-                                      {range}
-                                    </span>
-                                  )}
-                                </span>
-                              </span>
-                            </button>
-                          );
-                        })}
+                        {daySwitch.current.map((b) => (
+                          <SwitchCurrentBlock
+                            key={b.key}
+                            block={b}
+                            rangeStart={rangeStart}
+                            rangeEnd={rangeEnd}
+                            span={span}
+                            slot={switchOverlay.slots.get(b.key) ?? DEFAULT_SLOT}
+                            isFirstCurrent={switchOverlay.currentBlocks[0]?.key === b.key}
+                            firstCurrentRef={firstCurrentSwitchRef}
+                            switchHighlightStore={switchHighlightStore}
+                            onCancel={handleCancelSwitching}
+                          />
+                        ))}
 
-                        {daySwitch.alternatives.map((b) => {
-                          const start = Math.max(b.start, rangeStart);
-                          const end = Math.min(b.end, rangeEnd);
-                          if (end <= start) return null;
-                          const slot = switchOverlay.slots.get(b.key) ?? DEFAULT_SLOT;
-                          const minutes = end - start;
-                          const range = formatRange(b.start, b.end);
-                          const termText = b.term ? formatTerm(b.term) : "";
-                          const isGroupActive = activeSwitchGroupId === b.sectionId;
-                          const badgeText = b.sectionHasConflict
-                            ? "冲突"
-                            : isGroupActive
-                              ? "点击切换"
-                              : "无冲突";
-                          const showInstructor = minutes >= 50 && Boolean(b.instructor);
-                          const showRange = minutes >= 40;
-                          const clashStatus = b.sectionHasConflict
-                            ? b.collidingCodes.length > 0
-                              ? `与 ${b.collidingCodes.join("/")} 冲突`
-                              : "时间冲突"
-                            : "无冲突";
-                          const details = [
-                            `${b.code} ${b.label}`,
-                            `${dayLabel(b.day)} ${range}`,
-                            termText,
-                            b.instructor,
-                            b.location,
-                            clashStatus,
-                            "点击切换为此班别",
-                          ].filter(Boolean);
-                          const ariaLabel = [
-                            b.label,
-                            badgeText,
-                            showInstructor ? b.instructor : "",
-                            showRange ? range : "",
-                            b.code,
-                            `${dayLabel(b.day)} ${range}`,
-                            termText,
-                            b.location,
-                            clashStatus,
-                            "点击切换为此班别",
-                          ]
-                            .filter(Boolean)
-                            .join(" ");
-                          return (
-                            <button
-                              key={b.key}
-                              type="button"
-                              data-testid="switch-option-block"
-                              data-code={b.code}
-                              data-section-id={b.sectionId}
-                              data-conflict={b.sectionHasConflict}
-                              data-group-hovered={isGroupActive}
-                              title={details.join("\n")}
-                              aria-label={ariaLabel}
-                              onMouseEnter={() => setHoveredSwitchSectionId(b.sectionId)}
-                              onMouseLeave={() =>
-                                setHoveredSwitchSectionId((curr) =>
-                                  curr === b.sectionId ? null : curr,
-                                )
-                              }
-                              onFocus={() => setFocusedSwitchSectionId(b.sectionId)}
-                              onBlur={() =>
-                                setFocusedSwitchSectionId((curr) =>
-                                  curr === b.sectionId ? null : curr,
-                                )
-                              }
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                commitSwitch(b);
-                              }}
-                              className={cn(
-                                "absolute cursor-pointer p-px text-left focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
-                                isGroupActive ? "z-30" : "z-10",
-                              )}
-                              style={{
-                                top: percent(start),
-                                height: `${(minutes / span) * 100}%`,
-                                left: `${(slot.col / slot.cols) * 100}%`,
-                                width: `${100 / slot.cols}%`,
-                              }}
-                            >
-                              <span
-                                className={cn(
-                                  "flex h-full flex-col justify-between overflow-hidden rounded-md border-dashed px-1 py-0.5 text-[10px] leading-[1.2] transition-all sm:px-1.5 sm:py-1 sm:text-[11px] sm:leading-[1.25]",
-                                  b.sectionHasConflict
-                                    ? isGroupActive
-                                      ? "border-2 border-conflict bg-conflict-soft text-conflict-foreground shadow-md ring-2 ring-conflict/25"
-                                      : "border border-conflict/75 bg-conflict-soft/90 text-conflict-foreground hover:bg-conflict-soft"
-                                    : isGroupActive
-                                      ? "border-2 border-available bg-available-soft text-available-foreground shadow-md ring-2 ring-available/25"
-                                      : "border border-available-border bg-available-soft/90 text-available-foreground hover:bg-available-soft",
-                                )}
-                              >
-                                <span className="flex items-start justify-between gap-0.5 overflow-hidden">
-                                  <span className="min-w-0 truncate font-bold tabular-nums">
-                                    {b.label}
-                                  </span>{" "}
-                                  <span
-                                    className={cn(
-                                      "shrink-0 rounded px-1 py-0.5 text-[9px] font-semibold leading-none",
-                                      b.sectionHasConflict
-                                        ? "bg-conflict text-background"
-                                        : isGroupActive
-                                          ? "bg-available text-primary-foreground"
-                                          : "bg-available/15 text-available-foreground",
-                                    )}
-                                  >
-                                    {badgeText}
-                                  </span>
-                                </span>{" "}
-                                <span className="block min-w-0">
-                                  {showInstructor && (
-                                    <span className="block truncate font-medium opacity-90">
-                                      {b.instructor}
-                                    </span>
-                                  )}{" "}
-                                  {showRange && (
-                                    <span className="block truncate tabular-nums opacity-85">
-                                      {range}
-                                    </span>
-                                  )}
-                                </span>
-                              </span>
-                            </button>
-                          );
-                        })}
+                        {daySwitch.alternatives.map((b) => (
+                          <SwitchOptionBlock
+                            key={b.key}
+                            block={b}
+                            rangeStart={rangeStart}
+                            rangeEnd={rangeEnd}
+                            span={span}
+                            slot={switchOverlay.slots.get(b.key) ?? DEFAULT_SLOT}
+                            switchHighlightStore={switchHighlightStore}
+                            onCommit={commitSwitch}
+                          />
+                        ))}
                       </>
                     ) : (
                       <>
@@ -1322,7 +1492,9 @@ export const WeekCalendar = memo(function WeekCalendar({
                               onHighlightCourse={onHighlightCourse}
                               onTogglePopover={handleTogglePopover}
                               onEditPersonalBlock={
-                                onSavePersonalBlock ? handleEditPersonalBlock : undefined
+                                !readOnly && onSavePersonalBlock
+                                  ? handleEditPersonalBlock
+                                  : undefined
                               }
                             />
                           );
@@ -1538,15 +1710,9 @@ export const WeekCalendar = memo(function WeekCalendar({
               )}
             </dl>
 
-            {activeCourse && state && onPick && activePicked.length > 0 && (
+            {!readOnly && activeCourse && state && onPick && activePicked.length > 0 && (
               <div className="grid gap-2">
-                {activePicked.map(({ type, ofType, current }) => {
-                  const eligibleCount = getEligibleSectionsForType(
-                    activeCourse,
-                    state,
-                    type,
-                    effectiveTerm,
-                  ).length;
+                {activePicked.map(({ type, ofType, current, eligibleCount }) => {
                   return (
                     <div key={type} className="grid gap-1.5">
                       <label className="grid grid-cols-[2.25rem_minmax(0,1fr)] items-center gap-2">
@@ -1591,7 +1757,7 @@ export const WeekCalendar = memo(function WeekCalendar({
               </div>
             )}
 
-            {activeSelection && onColors && (
+            {!readOnly && activeSelection && onColors && (
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <Button
@@ -1645,7 +1811,67 @@ export const WeekCalendar = memo(function WeekCalendar({
               </div>
             )}
 
-            {(onFocusCourse || onRemove) && (
+            {!readOnly &&
+              transferContext &&
+              transferContext.plans.some((p) => p.id !== transferContext.activePlanId) && (
+                <div className="space-y-1.5 border-t border-border pt-2.5">
+                  <p className="text-[11px] font-medium text-muted-foreground">
+                    复制或移至其他方案
+                  </p>
+                  <div className="grid gap-1">
+                    {transferContext.plans
+                      .filter((target) => target.id !== transferContext.activePlanId)
+                      .map((target) => (
+                        <div
+                          key={target.id}
+                          className="flex items-center justify-between gap-2 rounded-md bg-muted/40 px-2 py-1"
+                        >
+                          <span className="min-w-0 truncate text-xs font-medium">
+                            {target.name}
+                          </span>
+                          <div className="flex shrink-0 items-center gap-1">
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              data-testid={`cal-copy-to-plan-${target.id}`}
+                              onClick={() => {
+                                const code = activeBlock.code;
+                                setActivePopover(null);
+                                setShowColors(false);
+                                transferContext.onTransferCourse(code, target.id, "copy");
+                              }}
+                              className="h-6 gap-1 px-1.5 text-[11px]"
+                            >
+                              <Copy className="size-3" aria-hidden="true" />
+                              复制
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              data-testid={`cal-move-to-plan-${target.id}`}
+                              onClick={() => {
+                                const code = activeBlock.code;
+                                pendingFocusRestoreRef.current = { type: "removed" };
+                                setActivePopover(null);
+                                setShowColors(false);
+                                highlightStore.clearAll(code);
+                                transferContext.onTransferCourse(code, target.id, "move");
+                              }}
+                              className="h-6 gap-1 px-1.5 text-[11px]"
+                            >
+                              <ArrowRightLeft className="size-3" aria-hidden="true" />
+                              移至
+                            </Button>
+                          </div>
+                        </div>
+                      ))}
+                  </div>
+                </div>
+              )}
+
+            {!readOnly && (onFocusCourse || onRemove) && (
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2.5">
                 {onFocusCourse ? (
                   <Button
@@ -1672,6 +1898,7 @@ export const WeekCalendar = memo(function WeekCalendar({
                     size="sm"
                     onClick={() => {
                       const code = activeBlock.code;
+                      pendingFocusRestoreRef.current = { type: "removed" };
                       setActivePopover(null);
                       setShowColors(false);
                       highlightStore.clearHovered(code);
@@ -1695,17 +1922,19 @@ export const WeekCalendar = memo(function WeekCalendar({
           有 {hidden} 个时间段在 8:30–21:30 之外，未在周历中显示。
         </p>
       )}
-      {onSavePersonalBlock && (
-        <PersonalBlockModal
-          open={personalModalOpen}
-          onOpenChange={(open) => {
-            setPersonalModalOpen(open);
-            if (!open) setEditingPersonalBlock(null);
-          }}
-          initialBlock={editingPersonalBlock}
-          onSave={onSavePersonalBlock}
-          {...(onDeletePersonalBlock ? { onDelete: onDeletePersonalBlock } : {})}
-        />
+      {!readOnly && onSavePersonalBlock && personalModalOpen && (
+        <Suspense fallback={null}>
+          <PersonalBlockModal
+            open={personalModalOpen}
+            onOpenChange={(open) => {
+              setPersonalModalOpen(open);
+              if (!open) setEditingPersonalBlock(null);
+            }}
+            initialBlock={editingPersonalBlock}
+            onSave={onSavePersonalBlock}
+            {...(onDeletePersonalBlock ? { onDelete: onDeletePersonalBlock } : {})}
+          />
+        </Suspense>
       )}
     </section>
   );
