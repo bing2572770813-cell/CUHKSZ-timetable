@@ -7,14 +7,7 @@ import reactRefresh from "eslint-plugin-react-refresh";
 import tseslint from "typescript-eslint";
 
 export default defineConfig([
-  globalIgnores([
-    "dist",
-    ".output",
-    ".vinxi",
-    ".oj-cache",
-    "src/lib/schedule/courses.ts",
-    "src/lib/degreeRequirements.generated.ts",
-  ]),
+  globalIgnores(["dist", ".output", ".vinxi", ".oj-cache", "src/lib/schedule/courses.ts"]),
   {
     files: ["**/*.{ts,tsx}"],
     extends: [js.configs.recommended, tseslint.configs.recommended],

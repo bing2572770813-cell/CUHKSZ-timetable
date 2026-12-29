@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   CalendarDays,
   Check,
   ChevronDown,
@@ -14,6 +15,7 @@ import {
 } from "lucide-react";
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { toast } from "@/components/ui/sonner";
 import { safeStorageGetJson } from "@/lib/security";
 import { cn } from "@/lib/utils";
 import {
@@ -30,7 +32,10 @@ import {
   DEMO_PROGRESS_PRESET,
   MAJOR_PLANS,
   MINOR_PLANS,
+  evaluateModuleConstraints,
+  partitionPlannedCourses,
   type CourseRequirementItem,
+  type ModuleRuleEvaluation,
   type ProgramPlan,
 } from "../lib/degreeRequirements";
 
@@ -71,18 +76,14 @@ const FALLBACK_MINOR: ProgramPlan = MINOR_PLANS[0] ?? {
   courses: [],
 };
 
-/**
- * 骨架方案由 PDF 文件名生成，只有占位课程：显式标记为主，课程代码前缀兜底
- * （旧数据没有这个标记时，也不会把 TODO 方案放进选择器）。
- */
-function isCompletePlan(plan: ProgramPlan): boolean {
-  return (
-    plan.placeholder !== true && !plan.courses.some((course) => course.code.startsWith("TODO-"))
-  );
-}
+const CURATED_MINOR_COUNT = MINOR_PLANS.filter((plan) => plan.id !== "none").length;
 
-const LISTED_MAJORS = MAJOR_PLANS.filter(isCompletePlan);
-const LISTED_MINORS = MINOR_PLANS.filter(isCompletePlan);
+const DEFAULT_RULE_EVALUATION: ModuleRuleEvaluation = {
+  satisfied: true,
+  needsManualVerification: false,
+  checks: [],
+  unmetChecks: [],
+};
 
 export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = memo(
   function DegreeProgressPanel({ plannedCourseCodes = [] }) {
@@ -111,6 +112,7 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = memo(
     const [moduleOpen, setModuleOpen] = useState<Record<string, boolean>>({});
     const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "error">("idle");
     const [actionAnnouncement, setActionAnnouncement] = useState("");
+    const [pendingConfirm, setPendingConfirm] = useState<"clear" | "demo" | null>(null);
     const didMountRef = useRef(false);
     const copyTimerRef = useRef<number | null>(null);
     const filterButtonRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -136,12 +138,12 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = memo(
     }, []);
 
     const majorPlan: ProgramPlan = useMemo(
-      () => LISTED_MAJORS.find((p) => p.id === state.majorId) ?? LISTED_MAJORS[0] ?? FALLBACK_MAJOR,
+      () => MAJOR_PLANS.find((p) => p.id === state.majorId) ?? MAJOR_PLANS[0] ?? FALLBACK_MAJOR,
       [state.majorId],
     );
 
     const minorPlan: ProgramPlan = useMemo(
-      () => LISTED_MINORS.find((p) => p.id === state.minorId) ?? LISTED_MINORS[0] ?? FALLBACK_MINOR,
+      () => MINOR_PLANS.find((p) => p.id === state.minorId) ?? MINOR_PLANS[0] ?? FALLBACK_MINOR,
       [state.minorId],
     );
 
@@ -182,15 +184,64 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = memo(
       [moduleStats, completedSet, plannedSet],
     );
 
-    const filterCounts = useMemo(
-      () => getRequirementFilterCounts(enrichedModules),
-      [enrichedModules],
+    const ruleEvaluationsByModuleId = useMemo(() => {
+      const map = new Map<string, ModuleRuleEvaluation>();
+      for (const mod of enrichedModules) {
+        map.set(mod.id, evaluateModuleConstraints(mod, mod.courses, completedSet));
+      }
+      return map;
+    }, [enrichedModules, completedSet]);
+
+    const plannedCourseMatch = useMemo(
+      () => partitionPlannedCourses([majorPlan, minorPlan], plannedCourseCodes, completedSet),
+      [majorPlan, minorPlan, plannedCourseCodes, completedSet],
     );
 
-    const filteredModules = useMemo(
-      () => filterModuleProgress(enrichedModules, requirementFilter),
-      [enrichedModules, requirementFilter],
+    const ruleUnmetOnlyModules = useMemo(
+      () =>
+        enrichedModules.filter((mod) => {
+          if (mod.needCredits > 0) return false;
+          const evaluation = ruleEvaluationsByModuleId.get(mod.id) ?? DEFAULT_RULE_EVALUATION;
+          return !evaluation.satisfied || evaluation.needsManualVerification;
+        }),
+      [enrichedModules, ruleEvaluationsByModuleId],
     );
+
+    const filterCounts = useMemo(() => {
+      const base = getRequirementFilterCounts(enrichedModules);
+      let extraRemaining = 0;
+      let extraRemainingModules = 0;
+      for (const mod of ruleUnmetOnlyModules) {
+        extraRemainingModules += 1;
+        extraRemaining += mod.plannedCount + mod.unmetCount;
+      }
+      return {
+        ...base,
+        remaining: base.remaining + extraRemaining,
+        remainingModules: base.remainingModules + extraRemainingModules,
+      };
+    }, [enrichedModules, ruleUnmetOnlyModules]);
+
+    const filteredModules = useMemo(() => {
+      if (requirementFilter !== "remaining") {
+        return filterModuleProgress(enrichedModules, requirementFilter);
+      }
+
+      const result = [];
+      for (const mod of enrichedModules) {
+        const evaluation = ruleEvaluationsByModuleId.get(mod.id) ?? DEFAULT_RULE_EVALUATION;
+        const ruleBlocked = !evaluation.satisfied || evaluation.needsManualVerification;
+        if (mod.needCredits <= 0 && !ruleBlocked) continue;
+        const visibleCourses = mod.courseEntries.filter((entry) => entry.status !== "completed");
+        if (visibleCourses.length > 0) {
+          result.push({ ...mod, visibleCourses });
+        } else if (ruleBlocked) {
+          // Even if every listed course is marked completed, keep the module visible so the rule gap is shown.
+          result.push({ ...mod, visibleCourses: mod.courseEntries });
+        }
+      }
+      return result;
+    }, [enrichedModules, requirementFilter, ruleEvaluationsByModuleId]);
 
     const remainingBreakdown = useMemo(
       () => buildRemainingPlanSummary([majorPlan, minorPlan], progressSummary, enrichedModules),
@@ -201,9 +252,11 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = memo(
       (modId: string, needCredits: number) => {
         const explicit = moduleOpen[modId];
         if (explicit !== undefined) return explicit;
-        return requirementFilter === "all" ? needCredits > 0 : true;
+        const evaluation = ruleEvaluationsByModuleId.get(modId) ?? DEFAULT_RULE_EVALUATION;
+        const ruleBlocked = !evaluation.satisfied || evaluation.needsManualVerification;
+        return requirementFilter === "all" ? needCredits > 0 || ruleBlocked : true;
       },
-      [moduleOpen, requirementFilter],
+      [moduleOpen, requirementFilter, ruleEvaluationsByModuleId],
     );
 
     const allExpanded = useMemo(
@@ -230,6 +283,7 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = memo(
           .filter((code) => code && code !== upper && !listedCodesInModule.has(code));
         const codesToClear = new Set([upper, ...unlistedEquivalents]);
 
+        setPendingConfirm(null);
         setState((prev) => {
           const exists = prev.completedCodes.some((c) => codesToClear.has(normalizeCourseCode(c)));
           return {
@@ -242,6 +296,76 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = memo(
       },
       [],
     );
+
+    const hasCompletedCourses = state.completedCodes.length > 0;
+
+    const applyDemoPreset = useCallback(() => {
+      const previousState: SavedState = {
+        majorId: state.majorId,
+        minorId: state.minorId,
+        completedCodes: [...state.completedCodes],
+      };
+      setPendingConfirm(null);
+      setState({
+        majorId: DEMO_PROGRESS_PRESET.majorId,
+        minorId: DEMO_PROGRESS_PRESET.minorId,
+        completedCodes: [...DEMO_PROGRESS_PRESET.completedCodes],
+      });
+      setActionAnnouncement("已载入示例档案");
+      toast("已载入示例档案", {
+        description: "经济学（商务）+ 城市管理副修示例，误操作可点击撤销恢复原进度",
+        duration: 8000,
+        action: {
+          label: "撤销",
+          onClick: () => {
+            setState(previousState);
+            setActionAnnouncement("已撤销示例档案，恢复此前修读进度");
+          },
+        },
+      });
+    }, [state]);
+
+    const handleRequestDemoPreset = useCallback(() => {
+      if (!hasCompletedCourses) {
+        applyDemoPreset();
+        return;
+      }
+      setPendingConfirm("demo");
+      setActionAnnouncement("请确认是否载入示例档案并覆盖当前修读记录");
+    }, [hasCompletedCourses, applyDemoPreset]);
+
+    const handleRequestClearCompleted = useCallback(() => {
+      if (!hasCompletedCourses) return;
+      setPendingConfirm("clear");
+      setActionAnnouncement("请确认是否清空当前已修记录");
+    }, [hasCompletedCourses]);
+
+    const applyClearCompleted = useCallback(() => {
+      if (state.completedCodes.length === 0) {
+        setPendingConfirm(null);
+        return;
+      }
+      const previousState: SavedState = {
+        majorId: state.majorId,
+        minorId: state.minorId,
+        completedCodes: [...state.completedCodes],
+      };
+      const clearedCount = previousState.completedCodes.length;
+      setPendingConfirm(null);
+      setState((prev) => ({ ...prev, completedCodes: [] }));
+      setActionAnnouncement(`已清空 ${clearedCount} 门已修记录`);
+      toast(`已清空 ${clearedCount} 门已修记录`, {
+        description: "误操作可点击撤销恢复此前修读进度",
+        duration: 8000,
+        action: {
+          label: "撤销",
+          onClick: () => {
+            setState(previousState);
+            setActionAnnouncement(`已恢复 ${clearedCount} 门已修记录`);
+          },
+        },
+      });
+    }, [state]);
 
     const handleFilterSelect = useCallback((nextFilter: RequirementFilter) => {
       setRequirementFilter(nextFilter);
@@ -274,7 +398,18 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = memo(
     );
 
     const handleCopyRemainingSummary = useCallback(async () => {
-      const text = formatRemainingSummaryText(remainingBreakdown);
+      let text = formatRemainingSummaryText(remainingBreakdown);
+      if (ruleUnmetOnlyModules.length > 0) {
+        const ruleLines = ruleUnmetOnlyModules.map((mod) => {
+          const evaluation = ruleEvaluationsByModuleId.get(mod.id) ?? DEFAULT_RULE_EVALUATION;
+          const details =
+            evaluation.unmetChecks.length > 0
+              ? evaluation.unmetChecks.map((c) => `${c.label}（${c.detail}）`).join("；")
+              : (mod.ruleHint ?? "请核对模块细则");
+          return `- ${mod.label}：学分已满但规则待核实/未满足（${details}）`;
+        });
+        text = `${text}\n\n待核实/未满足规则模块：\n${ruleLines.join("\n")}`;
+      }
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
       }
@@ -297,7 +432,7 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = memo(
         setCopyStatus("idle");
         copyTimerRef.current = null;
       }, 2400);
-    }, [remainingBreakdown]);
+    }, [remainingBreakdown, ruleUnmetOnlyModules, ruleEvaluationsByModuleId]);
 
     return (
       <section
@@ -348,7 +483,7 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = memo(
             <Button
               type="button"
               size="sm"
-              onClick={() => setState({ ...DEMO_PROGRESS_PRESET })}
+              onClick={handleRequestDemoPreset}
               className="h-8 gap-1.5 text-xs"
             >
               <Sparkles className="size-3.5" aria-hidden="true" />
@@ -358,7 +493,9 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = memo(
               type="button"
               size="sm"
               variant="outline"
-              onClick={() => setState((prev) => ({ ...prev, completedCodes: [] }))}
+              disabled={!hasCompletedCourses}
+              onClick={handleRequestClearCompleted}
+              title={hasCompletedCourses ? "清空当前已勾选的已修课程" : "暂无可清空的已修记录"}
               className="h-8 gap-1.5 text-xs"
             >
               <RotateCcw className="size-3.5" aria-hidden="true" />
@@ -367,53 +504,112 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = memo(
           </div>
         </div>
 
-        {/* 专业与副修选择器 */}
-        <div className="grid grid-cols-1 gap-3 border-b border-border/70 pb-4 @lg:grid-cols-2">
-          <label className="flex min-w-0 flex-col gap-1.5">
-            <span className="truncate text-xs font-medium text-muted-foreground">
-              主修方案 <span lang="en">Major Programme</span>
-            </span>
-            <div className="relative">
-              <select
-                value={majorPlan.id}
-                onChange={(e) => setState((prev) => ({ ...prev, majorId: e.target.value }))}
-                className="h-9 w-full min-w-0 cursor-pointer appearance-none rounded-lg border border-input bg-background pl-3 pr-8 text-sm text-foreground shadow-2xs transition-colors hover:border-ring/60 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-              >
-                {LISTED_MAJORS.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown
+        {pendingConfirm && (
+          <div
+            role="region"
+            aria-label="操作确认"
+            data-testid="degree-confirm-bar"
+            className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-caution/60 bg-caution-soft/70 px-3 py-2.5 text-xs text-foreground"
+          >
+            <div className="flex min-w-0 flex-1 items-start gap-2">
+              <AlertTriangle
+                className="mt-0.5 size-4 shrink-0 text-caution-foreground"
                 aria-hidden="true"
-                className="pointer-events-none absolute right-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
               />
+              <p className="leading-relaxed">
+                {pendingConfirm === "clear"
+                  ? `确认清空当前已勾选的 ${state.completedCodes.length} 门已修记录？清空后仍可通过提示条撤销。`
+                  : `当前已有 ${state.completedCodes.length} 门已修记录，载入示例档案将替换当前主修/副修及已修课程（可撤销）。`}
+              </p>
             </div>
-          </label>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setPendingConfirm(null)}
+                className="h-7 px-2.5 text-xs"
+              >
+                取消
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={pendingConfirm === "clear" ? applyClearCompleted : applyDemoPreset}
+                className="h-7 px-2.5 text-xs"
+              >
+                {pendingConfirm === "clear" ? "确认清空" : "确认载入示例"}
+              </Button>
+            </div>
+          </div>
+        )}
 
-          <label className="flex min-w-0 flex-col gap-1.5">
-            <span className="truncate text-xs font-medium text-muted-foreground">
-              副修方案 <span lang="en">Minor Programme</span>（可选）
+        {/* 专业与副修选择器 */}
+        <div className="space-y-2.5 border-b border-border/70 pb-4">
+          <div className="grid grid-cols-1 gap-3 @lg:grid-cols-2">
+            <label className="flex min-w-0 flex-col gap-1.5">
+              <span className="truncate text-xs font-medium text-muted-foreground">
+                主修方案 <span lang="en">Major Programme</span>
+              </span>
+              <div className="relative">
+                <select
+                  value={majorPlan.id}
+                  onChange={(e) => {
+                    setPendingConfirm(null);
+                    setState((prev) => ({ ...prev, majorId: e.target.value }));
+                  }}
+                  className="h-9 w-full min-w-0 cursor-pointer appearance-none rounded-lg border border-input bg-background pl-3 pr-8 text-sm text-foreground shadow-2xs transition-colors hover:border-ring/60 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                >
+                  {MAJOR_PLANS.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown
+                  aria-hidden="true"
+                  className="pointer-events-none absolute right-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+                />
+              </div>
+            </label>
+
+            <label className="flex min-w-0 flex-col gap-1.5">
+              <span className="truncate text-xs font-medium text-muted-foreground">
+                副修方案 <span lang="en">Minor Programme</span>（可选）
+              </span>
+              <div className="relative">
+                <select
+                  value={minorPlan.id}
+                  onChange={(e) => {
+                    setPendingConfirm(null);
+                    setState((prev) => ({ ...prev, minorId: e.target.value }));
+                  }}
+                  className="h-9 w-full min-w-0 cursor-pointer appearance-none rounded-lg border border-input bg-background pl-3 pr-8 text-sm text-foreground shadow-2xs transition-colors hover:border-ring/60 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                >
+                  {MINOR_PLANS.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown
+                  aria-hidden="true"
+                  className="pointer-events-none absolute right-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+                />
+              </div>
+            </label>
+          </div>
+
+          <p
+            data-testid="degree-coverage-scope"
+            className="flex items-start gap-1.5 text-xs leading-relaxed text-muted-foreground"
+          >
+            <Info className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <span>
+              方案收录范围：当前已录入 {MAJOR_PLANS.length} 个主修方案与 {CURATED_MINOR_COUNT}{" "}
+              个副修方案（CSE、经济学-商务、经济学-科学荣誉；城市管理副修），其余学院专业暂未收录。
             </span>
-            <div className="relative">
-              <select
-                value={minorPlan.id}
-                onChange={(e) => setState((prev) => ({ ...prev, minorId: e.target.value }))}
-                className="h-9 w-full min-w-0 cursor-pointer appearance-none rounded-lg border border-input bg-background pl-3 pr-8 text-sm text-foreground shadow-2xs transition-colors hover:border-ring/60 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-              >
-                {LISTED_MINORS.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown
-                aria-hidden="true"
-                className="pointer-events-none absolute right-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
-              />
-            </div>
-          </label>
+          </p>
         </div>
 
         {/* 总修读进度条与待修规划摘要 */}
@@ -483,13 +679,17 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = memo(
               <div className="min-w-0">
                 <p className="text-xs font-semibold text-foreground">
                   {remainingBreakdown.remainingModules.length > 0
-                    ? `待修规划摘要（${remainingBreakdown.remainingModules.length} 个未满模块）`
-                    : "待修规划摘要（已达全部学分要求）"}
+                    ? `待修规划摘要（${remainingBreakdown.remainingModules.length + ruleUnmetOnlyModules.length} 个待完成模块）`
+                    : ruleUnmetOnlyModules.length > 0
+                      ? `待修规划摘要（${ruleUnmetOnlyModules.length} 个模块规则未满足）`
+                      : "待修规划摘要（已达全部修读要求）"}
                 </p>
                 <p className="text-xs text-muted-foreground">
                   {remainingBreakdown.remainingModules.length > 0
-                    ? "按模块汇总剩余学分与待选课程，便于下学期选课规划。"
-                    : "所选方案各模块学分要求均已满足，可复制摘要留存。"}
+                    ? "按模块汇总剩余学分、规则要求与待选课程，便于下学期选课规划。"
+                    : ruleUnmetOnlyModules.length > 0
+                      ? "以下模块学分已达标，但仍须补齐或核对组合/程度要求。"
+                      : "所选方案各模块学分与规则要求均已满足，可复制摘要留存。"}
                 </p>
               </div>
               <Button
@@ -513,7 +713,8 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = memo(
               </Button>
             </div>
 
-            {remainingBreakdown.remainingModules.length > 0 && (
+            {(remainingBreakdown.remainingModules.length > 0 ||
+              ruleUnmetOnlyModules.length > 0) && (
               <ul className="grid grid-cols-1 gap-2 @md:grid-cols-2">
                 {remainingBreakdown.remainingModules.map((item) => (
                   <li
@@ -545,14 +746,61 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = memo(
                     )}
                   </li>
                 ))}
+                {ruleUnmetOnlyModules.map((mod) => {
+                  const evaluation =
+                    ruleEvaluationsByModuleId.get(mod.id) ?? DEFAULT_RULE_EVALUATION;
+                  return (
+                    <li
+                      key={`${mod.id}-rule-gap`}
+                      className="rounded-lg border border-caution/60 bg-caution-soft/45 px-2.5 py-2 text-xs"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <span className="font-medium text-foreground">{mod.label}</span>
+                        <span className="rounded-full bg-caution-soft px-2 py-0.5 text-[11px] font-medium text-caution-foreground">
+                          {evaluation.needsManualVerification ? "请核对规则" : "规则未满足"}
+                        </span>
+                      </div>
+                      {evaluation.unmetChecks.length > 0 ? (
+                        <ul className="mt-1 space-y-0.5 text-[11px] text-caution-foreground">
+                          {evaluation.unmetChecks.map((check) => (
+                            <li key={check.label}>
+                              • {check.label}（{check.detail}）
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        mod.ruleHint && (
+                          <p className="mt-1 text-[11px] text-caution-foreground">{mod.ruleHint}</p>
+                        )
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </div>
 
-          {summary.plannedCredits === 0 && plannedCourseCodes.length > 0 && (
-            <p className="text-xs text-muted-foreground">
-              当前课表没有本方案列出的课程，所以「本学期拟选」为 0 学分。
-            </p>
+          {plannedCourseMatch.unmatchedCodes.length > 0 && (
+            <div
+              data-testid="unmatched-planned-courses"
+              className="space-y-1.5 rounded-lg border border-border/80 bg-background/70 px-3 py-2 text-xs"
+            >
+              <p className="font-medium text-foreground">
+                {plannedCourseMatch.matchedCodes.length === 0
+                  ? `当前课表中的 ${plannedCourseMatch.unmatchedCodes.length} 门课程未在所选方案内列出，未计入本学期拟选学分：`
+                  : `课表中另有 ${plannedCourseMatch.unmatchedCodes.length} 门课程未在所选方案内列出，未计入以上拟选学分（可能属通识或自由选修）：`}
+              </p>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {plannedCourseMatch.unmatchedCodes.map((code) => (
+                  <span
+                    key={code}
+                    className="rounded-md border border-border bg-muted px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-foreground"
+                  >
+                    {code}
+                  </span>
+                ))}
+              </div>
+            </div>
           )}
 
           <p className="text-xs text-muted-foreground">
@@ -664,6 +912,17 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = memo(
             filteredModules.map((mod) => {
               const open = isModuleExpanded(mod.id, mod.needCredits);
               const panelId = `degree-module-panel-${mod.id}`;
+              const ruleEval = ruleEvaluationsByModuleId.get(mod.id) ?? DEFAULT_RULE_EVALUATION;
+              const creditsMet = mod.needCredits === 0;
+              const fullyComplete =
+                creditsMet && ruleEval.satisfied && !ruleEval.needsManualVerification;
+              const badgeLabel = !creditsMet
+                ? `还差 ${mod.needCredits} 学分（约 ${mod.needCourses} 门课）`
+                : ruleEval.needsManualVerification
+                  ? "学分已满 · 请核对规则"
+                  : !ruleEval.satisfied
+                    ? "学分已满 · 规则未满足"
+                    : "已达修读要求";
               return (
                 <div
                   key={mod.id}
@@ -705,16 +964,15 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = memo(
 
                     <div className="flex shrink-0 items-center gap-1.5">
                       <span
+                        data-testid={`degree-module-badge-${mod.id}`}
                         className={cn(
                           "rounded-full px-2.5 py-0.5 text-xs font-medium tabular-nums",
-                          mod.needCredits === 0
+                          fullyComplete
                             ? "border border-primary/25 bg-primary/10 text-primary"
                             : "bg-caution-soft text-caution-foreground",
                         )}
                       >
-                        {mod.needCredits === 0
-                          ? "已达学分要求"
-                          : `还差 ${mod.needCredits} 学分（约 ${mod.needCourses} 门课）`}
+                        {badgeLabel}
                       </span>
                       <button
                         type="button"
@@ -753,12 +1011,43 @@ export const DegreeProgressPanel: React.FC<DegreeProgressPanelProps> = memo(
                   </div>
 
                   {mod.ruleHint && (
-                    <div className="mb-3 flex items-start gap-1.5 rounded-lg border border-border/80 bg-muted/50 px-2.5 py-1.5 text-xs leading-relaxed text-foreground/90">
-                      <Info className="mt-0.5 size-3.5 shrink-0 text-primary" aria-hidden="true" />
-                      <span>
-                        <span className="font-medium text-foreground">规则提示：</span>
-                        {mod.ruleHint}
-                      </span>
+                    <div
+                      className={cn(
+                        "mb-3 space-y-1 rounded-lg border px-2.5 py-1.5 text-xs leading-relaxed",
+                        creditsMet && !fullyComplete
+                          ? "border-caution/60 bg-caution-soft/60 text-foreground"
+                          : "border-border/80 bg-muted/50 text-foreground/90",
+                      )}
+                    >
+                      <div className="flex items-start gap-1.5">
+                        {creditsMet && !fullyComplete ? (
+                          <AlertTriangle
+                            className="mt-0.5 size-3.5 shrink-0 text-caution-foreground"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <Info
+                            className="mt-0.5 size-3.5 shrink-0 text-primary"
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span>
+                          <span className="font-medium text-foreground">规则提示：</span>
+                          {mod.ruleHint}
+                        </span>
+                      </div>
+                      {ruleEval.unmetChecks.length > 0 && (creditsMet || mod.doneCredits > 0) && (
+                        <ul
+                          data-testid={`degree-module-unmet-rules-${mod.id}`}
+                          className="space-y-0.5 pl-5 text-[11px] text-caution-foreground"
+                        >
+                          {ruleEval.unmetChecks.map((check) => (
+                            <li key={check.label}>
+                              未满足：{check.label}（{check.detail}）
+                            </li>
+                          ))}
+                        </ul>
+                      )}
                     </div>
                   )}
 

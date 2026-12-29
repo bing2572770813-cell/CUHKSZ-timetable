@@ -11,6 +11,7 @@ vi.mock("@/lib/degreeProgress", async (importOriginal) => {
 });
 
 import { DegreeProgressPanel } from "@/components/DegreeProgressPanel";
+import { Toaster, toast } from "@/components/ui/sonner";
 import {
   buildRemainingPlanSummary,
   calculateCreditProgress,
@@ -29,7 +30,6 @@ import {
   type CourseRequirementItem,
   type ProgramPlan,
 } from "@/lib/degreeRequirements";
-import { GENERATED_MAJOR_PLANS, GENERATED_MINOR_PLANS } from "@/lib/degreeRequirements.generated";
 
 const SAMPLE_COURSES: CourseRequirementItem[] = [
   {
@@ -392,11 +392,8 @@ describe("getCourseProgressStatus", () => {
 });
 
 describe("degree requirements data integrity invariants", () => {
-  it("keeps generated plan exports well-formed with no placeholder plans leaking", () => {
-    expect(Array.isArray(GENERATED_MAJOR_PLANS)).toBe(true);
-    expect(Array.isArray(GENERATED_MINOR_PLANS)).toBe(true);
-    for (const plan of [...GENERATED_MAJOR_PLANS, ...GENERATED_MINOR_PLANS]) {
-      expect(plan.placeholder).not.toBe(true);
+  it("contains only curated plans with real course codes (no TODO placeholders)", () => {
+    for (const plan of [...MAJOR_PLANS, ...MINOR_PLANS]) {
       expect(plan.courses.some((c) => c.code.startsWith("TODO-"))).toBe(false);
     }
   });
@@ -480,22 +477,16 @@ describe("degree requirements data integrity invariants", () => {
 });
 
 describe("study scheme picker", () => {
-  it("flags every placeholder plan explicitly", () => {
-    for (const plan of [...MAJOR_PLANS, ...MINOR_PLANS]) {
-      const hasPlaceholderCourse = plan.courses.some((course) => course.code.startsWith("TODO-"));
-      // 有占位课程 ⇔ 被标记为 placeholder；两者不一致就说明生成脚本没跟上。
-      expect(hasPlaceholderCourse, plan.id).toBe(plan.placeholder === true);
-    }
-  });
-
-  it("only offers plans that carry real course data", () => {
+  it("offers all curated plans and surfaces honest coverage scope", () => {
     render(<DegreeProgressPanel plannedCourseCodes={[]} />);
     const [major, minor] = screen.getAllByRole("combobox") as HTMLSelectElement[];
-    expect(MAJOR_PLANS.every((plan) => plan.placeholder !== true)).toBe(true);
-    expect(MINOR_PLANS.every((plan) => plan.placeholder !== true)).toBe(true);
     expect(major!.options.length).toBe(MAJOR_PLANS.length);
     expect(minor!.options.length).toBe(MINOR_PLANS.length);
     expect(major!.options.length).toBeGreaterThan(0);
+
+    const coverage = screen.getByTestId("degree-coverage-scope");
+    expect(coverage.textContent).toContain(`${MAJOR_PLANS.length} 个主修方案`);
+    expect(coverage.textContent).toContain("暂未收录");
   });
 
   it("uses Simplified Chinese UI copy and unified semantic theme tokens", () => {
@@ -735,5 +726,129 @@ describe("DegreeProgressPanel upgraded filter, summary breakdown, and accessibil
     fireEvent.click(screen.getByRole("button", { name: /^CSC1001\b/ }));
     expect(calculateProgramProgress).toHaveBeenCalledTimes(2);
     expect(enrichModuleStats).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("DegreeProgressPanel accuracy and destructive safeguards", () => {
+  it("always displays unmatched planned courses even when other planned courses match", () => {
+    localStorage.clear();
+    render(<DegreeProgressPanel plannedCourseCodes={["CSC3001", "GEA2000", "CHI1000"]} />);
+
+    // CSC3001 matches CSE (+3 planned credits) while GEA2000 and CHI1000 are still surfaced clearly
+    expect(screen.getByTestId("degree-live-region").textContent).toContain("本学期拟选 3 学分");
+    const unmatched = screen.getByTestId("unmatched-planned-courses");
+    expect(unmatched.textContent).toContain("2 门课程未在所选方案内列出");
+    expect(unmatched.textContent).toContain("GEA2000");
+    expect(unmatched.textContent).toContain("CHI1000");
+    expect(unmatched.textContent).not.toContain("CSC3001");
+  });
+
+  it("does not mark a module complete from raw credits alone when ruleHint constraints are unsatisfied", () => {
+    localStorage.clear();
+    render(<DegreeProgressPanel plannedCourseCodes={[]} />);
+
+    // Switch minor to URM (2023-24+)
+    const [, minorSelect] = screen.getAllByRole("combobox") as HTMLSelectElement[];
+    fireEvent.change(minorSelect!, { target: { value: "urm-2023" } });
+
+    const clickCourseInModule = (moduleTestId: string, code: string) => {
+      const mod = screen.getByTestId(moduleTestId);
+      const btn = within(mod)
+        .getByText(new RegExp(`^${code}\\b`))
+        .closest("button");
+      expect(btn).toBeTruthy();
+      fireEvent.click(btn!);
+    };
+
+    // Check three 2000-level minor electives = 9/9 credits, violating 3000+ and 4000-level rules
+    clickCourseInModule("degree-module-minor-elective", "GEB2503");
+    clickCourseInModule("degree-module-minor-elective", "GEC2111");
+    clickCourseInModule("degree-module-minor-elective", "GEC2114");
+
+    const badge = screen.getByTestId("degree-module-badge-minor-elective");
+    expect(badge.textContent).toContain("学分已满 · 规则未满足");
+    expect(screen.getByTestId("degree-module-unmet-rules-minor-elective").textContent).toContain(
+      "4000 程度课程不少于 3 学分",
+    );
+
+    // Module must stay visible under the "待修" filter until rules are satisfied
+    const filterGroup = screen.getByRole("group", { name: "课程修读状态筛选" });
+    fireEvent.click(within(filterGroup).getByRole("button", { name: /^待修/ }));
+    expect(screen.getByTestId("degree-module-minor-elective")).toBeTruthy();
+
+    // Replace two 2000-level courses with a 3000-level and 4000-level course
+    fireEvent.click(within(filterGroup).getByRole("button", { name: /^全部/ }));
+    clickCourseInModule("degree-module-minor-elective", "GEC2111");
+    clickCourseInModule("degree-module-minor-elective", "GEC2114");
+    clickCourseInModule("degree-module-minor-elective", "GEB3201");
+    clickCourseInModule("degree-module-minor-elective", "URM4010");
+
+    expect(screen.getByTestId("degree-module-badge-minor-elective").textContent).toContain(
+      "已达修读要求",
+    );
+  });
+
+  it("disables Clear when empty and protects both Clear and Load Demo Preset with confirmation and undo toast", () => {
+    localStorage.clear();
+    toast.dismiss();
+    render(
+      <>
+        <DegreeProgressPanel plannedCourseCodes={[]} />
+        <Toaster />
+      </>,
+    );
+
+    const clearBtn = screen.getByText("清空已修记录").closest("button") as HTMLButtonElement;
+    const demoBtn = screen.getByText("一键载入示例档案").closest("button") as HTMLButtonElement;
+    expect(clearBtn.disabled).toBe(true);
+
+    // Mark a course completed -> Clear becomes enabled
+    const schoolGrid = document.getElementById("degree-module-panel-school-package")!;
+    fireEvent.click(
+      within(schoolGrid)
+        .getByText(/^CSC1001\b/)
+        .closest("button")!,
+    );
+    expect(clearBtn.disabled).toBe(false);
+    expect(screen.getByTestId("degree-live-region").textContent).toContain("已修 3 / 70 学分");
+
+    // Clicking Load Demo Preset with existing progress asks for confirmation instead of overwriting immediately
+    fireEvent.click(demoBtn);
+    const demoConfirm = screen.getByTestId("degree-confirm-bar");
+    expect(demoConfirm.textContent).toContain("1 门已修记录");
+    expect(screen.getByTestId("degree-live-region").textContent).toContain("已修 3 / 70 学分");
+
+    // Cancelling keeps user's progress intact
+    fireEvent.click(within(demoConfirm).getByText("取消").closest("button")!);
+    expect(screen.queryByTestId("degree-confirm-bar")).toBeNull();
+    expect(screen.getByTestId("degree-live-region").textContent).toContain("已修 3 / 70 学分");
+
+    // Confirming Load Demo Preset replaces state and emits an undo toast restoring previous major/minor/courses
+    fireEvent.click(demoBtn);
+    fireEvent.click(
+      within(screen.getByTestId("degree-confirm-bar")).getByText("确认载入示例").closest("button")!,
+    );
+    const [majorSelect, minorSelect] = screen.getAllByRole("combobox") as HTMLSelectElement[];
+    expect(majorSelect!.value).toBe(DEMO_PROGRESS_PRESET.majorId);
+    expect(minorSelect!.value).toBe(DEMO_PROGRESS_PRESET.minorId);
+
+    fireEvent.click(screen.getByText("撤销").closest("button")!);
+    expect(majorSelect!.value).toBe("cse-2026");
+    expect(minorSelect!.value).toBe("none");
+    expect(screen.getByTestId("degree-live-region").textContent).toContain("已修 3 / 70 学分");
+
+    // Clicking Clear requires confirmation, clears on confirm, and restores via undo toast
+    fireEvent.click(clearBtn);
+    const clearConfirm = screen.getByTestId("degree-confirm-bar");
+    expect(clearConfirm.textContent).toContain("确认清空");
+    fireEvent.click(within(clearConfirm).getByText("确认清空").closest("button")!);
+    expect(screen.getByTestId("degree-live-region").textContent).toContain("已修 0 / 70 学分");
+    expect(clearBtn.disabled).toBe(true);
+
+    fireEvent.click(screen.getByText("撤销").closest("button")!);
+    expect(screen.getByTestId("degree-live-region").textContent).toContain("已修 3 / 70 学分");
+    expect(clearBtn.disabled).toBe(false);
+
+    toast.dismiss();
   });
 });
