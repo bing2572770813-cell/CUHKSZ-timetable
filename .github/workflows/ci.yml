@@ -6,6 +6,13 @@ on:
       - main
   pull_request:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      upload_artifact:
+        description: Upload verified Cloudflare Workers build output as a workflow artifact
+        type: boolean
+        required: false
+        default: false
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -74,12 +81,37 @@ jobs:
           test -f .output/server/wrangler.json
           test -f .output/server/index.mjs
           test -d .output/public
+          test -f .output/public/_headers
           {
             echo "### Build Output Verified"
             echo "- Worker config: \`.output/server/wrangler.json\`"
             echo "- Worker entry: \`.output/server/index.mjs\`"
             echo "- Static assets: \`$(find .output/public -type f | wc -l | tr -d ' ') files\`"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Generate build checksums
+        if: >-
+          (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+          inputs.upload_artifact == true
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -f .output/SHA256SUMS.txt
+          find .output -type f ! -path '.output/SHA256SUMS.txt' -print0 \
+            | LC_ALL=C sort -z \
+            | xargs -0 sha256sum > .output/SHA256SUMS.txt
+          test -s .output/SHA256SUMS.txt
+
+      - name: Upload build output
+        if: >-
+          (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+          inputs.upload_artifact == true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: cloudflare-worker-output-${{ github.run_id }}
+          path: .output
+          include-hidden-files: true
+          retention-days: 1
 
   e2e:
     name: E2E & Accessibility Tests
