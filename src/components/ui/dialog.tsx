@@ -120,6 +120,8 @@ export function Dialog({
 
   if (!open || typeof document === "undefined") return null;
 
+  const resolvedAriaLabel = ariaLabel ?? (ariaLabelledBy ? undefined : "对话框");
+
   return createPortal(
     <div
       className={cn(
@@ -137,13 +139,13 @@ export function Dialog({
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
-        aria-label={ariaLabel}
+        aria-label={resolvedAriaLabel}
         aria-labelledby={ariaLabelledBy}
         aria-describedby={ariaDescribedBy}
         tabIndex={-1}
         data-testid={dialogTestId}
         className={cn(
-          "flex max-h-[calc(100dvh-1.5rem)] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-border bg-card text-card-foreground shadow-2xl focus:outline-hidden sm:max-h-[calc(100dvh-2.5rem)]",
+          "flex max-h-[calc(100dvh-1.5rem)] w-full max-w-[min(48rem,calc(100vw-1.5rem))] flex-col overflow-x-hidden overflow-y-auto overscroll-contain rounded-xl border border-border bg-card text-card-foreground shadow-2xl focus:outline-hidden sm:max-h-[calc(100dvh-2.5rem)]",
           className,
         )}
       >
