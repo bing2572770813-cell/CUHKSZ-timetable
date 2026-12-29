@@ -1,11 +1,14 @@
 import { decodeCourseCatalog, type CompactCourseCatalog } from "./catalogCodec";
 import catalogUrl from "./courses.compact.json?url";
 import { applyCuratedRelations } from "./relations";
-import { buildExclusionIndex } from "./state";
+import { buildExclusionIndex, type CourseFitResult, type FitStatus } from "./state";
+import { isUsableMeeting } from "./time";
 import {
+  SECTION_TYPES,
   TIME_SLOT_BIT,
   type Course,
   type CourseIndexEntry,
+  type Meeting,
   type Section,
   type SectionType,
   type Term,
@@ -398,4 +401,143 @@ export function loadCourseCatalog(): Promise<CourseCatalog> {
 export function resetCourseCatalogCache(): void {
   cachedCatalog = null;
   pendingCatalog = null;
+}
+
+/** Bounds (in minutes since midnight) for the custom catalog time-window filter. */
+export const CUSTOM_TIME_WINDOW_MIN = 8 * 60;
+export const CUSTOM_TIME_WINDOW_MAX = 22 * 60;
+
+export interface TimeWindowRange {
+  readonly startMin: number;
+  readonly endMin: number;
+}
+
+export type CatalogSortField = "code" | "name" | "quota" | "sections" | "fit";
+export type CatalogSortDirection = "asc" | "desc";
+
+export interface CatalogSortOptions {
+  readonly field: CatalogSortField;
+  readonly direction: CatalogSortDirection;
+  readonly selectedTerm: TermFilter;
+  readonly searchIndex?: ReadonlyMap<string, CourseIndexEntry>;
+  readonly fitMap?: ReadonlyMap<string, CourseFitResult>;
+}
+
+const FIT_SORT_RANK: Readonly<Record<FitStatus, number>> = {
+  fit: 0,
+  "no-time": 1,
+  clash: 2,
+  excluded: 3,
+  selected: 4,
+};
+
+/**
+ * Returns whether a course's school matches a multi-school selection.
+ * An empty selection represents "all schools".
+ */
+export function matchesSchoolFilter(
+  courseSchool: string,
+  selectedSchools: ReadonlySet<string> | readonly string[],
+): boolean {
+  if (Array.isArray(selectedSchools)) {
+    return selectedSchools.length === 0 || selectedSchools.includes(courseSchool);
+  }
+  const set = selectedSchools as ReadonlySet<string>;
+  return set.size === 0 || set.has(courseSchool);
+}
+
+/**
+ * Returns whether a section's effective meetings satisfy a custom clock window `[startMin, endMin]`
+ * and optional weekday bitmask. Every usable meeting in the section must fall within the window
+ * (`start >= startMin && end <= endMin`), and when `selectedDayMask !== 0`, at least one usable
+ * meeting must occur on a selected weekday.
+ */
+export function matchesCustomTimeWindow(
+  meetings: readonly Meeting[],
+  window: TimeWindowRange,
+  selectedDayMask = 0,
+): boolean {
+  if (window.startMin >= window.endMin) return false;
+  let usableCount = 0;
+  let hasMatchingDay = selectedDayMask === 0;
+  for (const meeting of meetings) {
+    if (!isUsableMeeting(meeting)) continue;
+    usableCount += 1;
+    if (meeting.start < window.startMin || meeting.end > window.endMin) {
+      return false;
+    }
+    if (!hasMatchingDay && meeting.day >= 1 && meeting.day <= 6) {
+      if ((selectedDayMask & (1 << meeting.day)) !== 0) {
+        hasMatchingDay = true;
+      }
+    }
+  }
+  return usableCount > 0 && hasMatchingDay;
+}
+
+/** Counts how many sections a course offers in the active term filter. */
+export function countSectionsForTerm(
+  course: Course,
+  selectedTerm: TermFilter,
+  entry?: CourseIndexEntry,
+): number {
+  if (entry) {
+    const byType =
+      selectedTerm === "ALL" ? entry.sectionsByType : entry.sectionsByTypeByTerm[selectedTerm];
+    let total = 0;
+    for (const type of SECTION_TYPES) {
+      total += byType[type].length;
+    }
+    return total;
+  }
+  if (selectedTerm === "ALL") return course.sections.length;
+  let total = 0;
+  for (const section of course.sections) {
+    if (section.term === selectedTerm) total += 1;
+  }
+  return total;
+}
+
+/**
+ * Returns a deterministically sorted copy of `courses` according to the selected catalog sort field
+ * and direction, breaking ties by course code ascending.
+ */
+export function sortCatalogCourses(
+  courses: readonly Course[],
+  options: CatalogSortOptions,
+): Course[] {
+  const { field, direction, selectedTerm, searchIndex, fitMap } = options;
+  const dir = direction === "asc" ? 1 : -1;
+  const sorted = [...courses];
+
+  sorted.sort((a, b) => {
+    let cmp = 0;
+    switch (field) {
+      case "code":
+        cmp = a.code.localeCompare(b.code, "en");
+        break;
+      case "name":
+        cmp = a.name.localeCompare(b.name, "zh-Hans-CN", { sensitivity: "base" });
+        break;
+      case "quota":
+        cmp = a.quota - b.quota;
+        break;
+      case "sections": {
+        const countA = countSectionsForTerm(a, selectedTerm, searchIndex?.get(a.code));
+        const countB = countSectionsForTerm(b, selectedTerm, searchIndex?.get(b.code));
+        cmp = countA - countB;
+        break;
+      }
+      case "fit": {
+        const rankA = FIT_SORT_RANK[fitMap?.get(a.code)?.status ?? "fit"];
+        const rankB = FIT_SORT_RANK[fitMap?.get(b.code)?.status ?? "fit"];
+        cmp = rankA - rankB;
+        break;
+      }
+    }
+    if (cmp !== 0) return cmp * dir;
+    return a.code.localeCompare(b.code, "en");
+  });
+
+  return sorted;
 }
