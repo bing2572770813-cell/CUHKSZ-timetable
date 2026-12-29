@@ -1,8 +1,114 @@
-import type { Meeting } from "./types";
+import type { Meeting, TimeInterval } from "./types";
+
+export type ScheduleDay = 1 | 2 | 3 | 4 | 5 | 6;
 
 export const DAY_LABELS: readonly string[] = ["周一", "周二", "周三", "周四", "周五", "周六"];
-export const DAYS: readonly number[] = [1, 2, 3, 4, 5, 6];
-export const WEEKDAYS: readonly number[] = [1, 2, 3, 4, 5];
+export const DAYS: readonly ScheduleDay[] = [1, 2, 3, 4, 5, 6];
+export const WEEKDAYS: readonly ScheduleDay[] = [1, 2, 3, 4, 5];
+
+/** Half-open minute interval `[start, end)` anchored to a day of week. */
+export interface DayInterval extends TimeInterval {
+  readonly day: number;
+}
+
+/** Items grouped into day buckets 1 (Mon) through 6 (Sat). */
+export type DayBuckets<T> = Record<ScheduleDay, T[]>;
+
+export interface BucketByDayOptions<T extends DayInterval> {
+  /** Optional predicate; items returning false are excluded. */
+  filter?: (item: T) => boolean;
+  /** When true, drops intervals whose end is not strictly after start. */
+  validOnly?: boolean;
+  /** When true, sorts each day bucket by ascending start, then ascending end. */
+  sort?: boolean;
+}
+
+/** Returns true when `day` is an integer schedule day from 1 (Mon) to 6 (Sat). */
+export function isScheduleDay(day: number): day is ScheduleDay {
+  return Number.isInteger(day) && day >= 1 && day <= 6;
+}
+
+/** Orders half-open intervals by ascending start time, then ascending end time. */
+export function compareIntervals(a: TimeInterval, b: TimeInterval): number {
+  return a.start - b.start || a.end - b.end;
+}
+
+/**
+ * Merges overlapping or touching half-open intervals `[start, end)` into sorted, disjoint spans.
+ * Drops empty or inverted intervals (`end <= start`) without mutating the input.
+ */
+export function mergeIntervals(intervals: readonly TimeInterval[]): TimeInterval[] {
+  const valid: { start: number; end: number }[] = [];
+  for (const iv of intervals) {
+    if (iv.end > iv.start) {
+      valid.push({ start: iv.start, end: iv.end });
+    }
+  }
+  if (valid.length <= 1) return valid;
+  valid.sort(compareIntervals);
+
+  const merged: { start: number; end: number }[] = [valid[0]!];
+  for (let i = 1; i < valid.length; i += 1) {
+    const next = valid[i]!;
+    const last = merged[merged.length - 1]!;
+    if (next.start <= last.end) {
+      if (next.end > last.end) last.end = next.end;
+    } else {
+      merged.push(next);
+    }
+  }
+  return merged;
+}
+
+/** Sums the positive durations (in minutes) of half-open intervals `[start, end)` without merging. */
+export function sumIntervalMinutes(intervals: readonly TimeInterval[]): number {
+  let total = 0;
+  for (const iv of intervals) {
+    if (iv.end > iv.start) {
+      total += iv.end - iv.start;
+    }
+  }
+  return total;
+}
+
+/** Returns total unique minutes covered by half-open intervals `[start, end)` after merging overlaps. */
+export function mergedIntervalMinutes(intervals: readonly TimeInterval[]): number {
+  return sumIntervalMinutes(mergeIntervals(intervals));
+}
+
+/**
+ * Groups day-anchored intervals into buckets for days 1 (Mon) through 6 (Sat).
+ * Silently skips items with out-of-range or non-integer days.
+ */
+export function bucketByDay<T extends DayInterval>(
+  items: readonly T[],
+  options: BucketByDayOptions<T> = {},
+): DayBuckets<T> {
+  const { filter, validOnly = false, sort = false } = options;
+  const buckets: DayBuckets<T> = {
+    1: [],
+    2: [],
+    3: [],
+    4: [],
+    5: [],
+    6: [],
+  };
+  for (const item of items) {
+    if (!isScheduleDay(item.day)) continue;
+    if (validOnly && item.end <= item.start) continue;
+    if (filter && !filter(item)) continue;
+    buckets[item.day].push(item);
+  }
+  if (sort) {
+    for (const day of DAYS) {
+      const list = buckets[day];
+      if (list.length > 1) {
+        list.sort(compareIntervals);
+      }
+    }
+  }
+  return buckets;
+}
 
 /** Visible calendar range: 8:30 to 21:30. */
 export const DAY_START = 8 * 60 + 30;

@@ -436,6 +436,23 @@ describe("weekly load insights (analytics.ts)", () => {
     expect(insights.busiestDay?.blockCount).toBe(2);
   });
 
+  it("merges overlapping, touching, and nested blocks and ignores out-of-range days", () => {
+    const blocks: Block[] = [
+      makeBlock("a", "CSC3050", 1, 540, 660), // 9:00-11:00
+      makeBlock("b", "MAT2041", 1, 560, 620), // nested 9:20-10:20
+      makeBlock("c", "STA2001", 1, 660, 720), // touching 11:00-12:00
+      makeBlock("invalid-day-0", "BAD0", 0, 540, 620),
+      makeBlock("invalid-day-7", "BAD7", 7, 540, 620),
+      makeBlock("empty-span", "BAD0M", 2, 600, 600),
+    ];
+    const insights = computeScheduleInsights(blocks);
+    // Merged Mon span is 9:00-12:00 = 180 minutes; out-of-range days and zero-length spans are ignored
+    expect(insights.totalMinutes).toBe(180);
+    expect(insights.activeDays).toEqual([1]);
+    expect(insights.busiestDay?.minutes).toBe(180);
+    expect(insights.busiestDay?.blockCount).toBe(3);
+  });
+
   it("detects back-to-back streaks with <=15 min passing gap and flags 3+ consecutive classes", () => {
     const blocks: Block[] = [
       // Tuesday: 3 back-to-back classes with 10-min passing gaps (8:30-9:50, 10:00-11:20, 11:30-12:50)

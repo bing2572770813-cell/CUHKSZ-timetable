@@ -1,13 +1,8 @@
+import { bucketByDay, DAYS, type DayInterval } from "./time";
 import { isCourseMap, type Block, type Course, type CourseLookup } from "./types";
 
-interface TimeSpan {
-  day: number;
-  start: number;
-  end: number;
-}
-
 /** Two spans clash only when they share time: one ending as the other starts is fine. */
-export function overlaps(a: TimeSpan, b: TimeSpan): boolean {
+export function overlaps(a: DayInterval, b: DayInterval): boolean {
   return a.day === b.day && a.start < b.end && b.start < a.end;
 }
 
@@ -73,18 +68,14 @@ export function indexConflictsByBlockKey(
 }
 
 export function findConflicts(blocks: readonly Block[]): Conflict[] {
-  const byDay: Block[][] = [[], [], [], [], [], [], []];
-  for (const block of blocks) {
-    if (block.blocksConflict === false) continue;
-    if (block.day >= 1 && block.day <= 6) {
-      byDay[block.day]!.push(block);
-    }
-  }
+  const byDay = bucketByDay(blocks, {
+    filter: (block) => block.blocksConflict !== false,
+    sort: true,
+  });
   const conflicts: Conflict[] = [];
-  for (let day = 1; day <= 6; day += 1) {
-    const dayBlocks = byDay[day]!;
+  for (const day of DAYS) {
+    const dayBlocks = byDay[day];
     if (dayBlocks.length < 2) continue;
-    dayBlocks.sort((a, b) => a.start - b.start || a.end - b.end);
     for (let i = 0; i < dayBlocks.length; i += 1) {
       const a = dayBlocks[i]!;
       for (let j = i + 1; j < dayBlocks.length; j += 1) {
@@ -162,20 +153,14 @@ export interface Slot {
 export function layoutBlocks(blocks: readonly Block[]): Map<string, Slot> {
   const slots = new Map<string, Slot>();
   if (blocks.length === 0) return slots;
-  const byDay: Block[][] = [[], [], [], [], [], [], []];
-  for (const block of blocks) {
-    if (block.day >= 1 && block.day <= 6) {
-      byDay[block.day]!.push(block);
-    }
-  }
-  for (let day = 1; day <= 6; day += 1) {
-    const sorted = byDay[day]!;
+  const byDay = bucketByDay(blocks, { sort: true });
+  for (const day of DAYS) {
+    const sorted = byDay[day];
     if (sorted.length === 0) continue;
     if (sorted.length === 1) {
       slots.set(sorted[0]!.key, { col: 0, cols: 1 });
       continue;
     }
-    sorted.sort((a, b) => a.start - b.start || a.end - b.end);
     let cluster: { key: string; col: number }[] = [];
     let columnEnds: number[] = [];
     let clusterEnd = -1;
