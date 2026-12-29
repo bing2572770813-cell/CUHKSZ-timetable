@@ -3,13 +3,10 @@ import { describe, expect, it } from "vitest";
 import { COURSES } from "@/lib/schedule/courses";
 import { decodeState, toBase64Url } from "@/lib/schedule/url-state";
 import {
-  buildSafeCookieHeader,
   escapeHtml,
   isDangerousKey,
   safeJsonParse,
   safeStorageGetJson,
-  sanitizeCssColor,
-  sanitizeCssIdentifier,
   sanitizePlainText,
   sanitizeSearchParam,
   sanitizeUrl,
@@ -111,7 +108,7 @@ describe("Prototype pollution & JSON/storage deserialization defense", () => {
   });
 });
 
-describe("URL, query parameter, HTML, cookie, and CSS sanitization", () => {
+describe("URL, query parameter, HTML, and text sanitization", () => {
   it("rejects javascript:, data:, vbscript:, file:, obfuscated, and protocol-relative URLs", () => {
     const malicious = [
       "javascript:alert(1)",
@@ -152,35 +149,6 @@ describe("URL, query parameter, HTML, cookie, and CSS sanitization", () => {
     expect(sanitizeSearchParam("a".repeat(20), { maxLength: 10 })).toBeUndefined();
     expect(sanitizeSearchParam("bad!chars", { pattern: /^[A-Za-z0-9_-]+$/ })).toBeUndefined();
     expect(sanitizeSearchParam(12345)).toBeUndefined();
-  });
-
-  it("blocks CSS injection payloads in sanitizeCssIdentifier and sanitizeCssColor", () => {
-    expect(sanitizeCssIdentifier("chart-1")).toBe("chart-1");
-    expect(sanitizeCssIdentifier("bad] { background: red }")).toBeNull();
-    expect(sanitizeCssIdentifier("</style><script>alert(1)</script>")).toBeNull();
-
-    expect(sanitizeCssColor("#1a2b3c")).toBe("#1a2b3c");
-    expect(sanitizeCssColor("hsl(var(--primary))")).toBeNull();
-    expect(sanitizeCssColor("var(--chart-1)")).toBe("var(--chart-1)");
-    expect(sanitizeCssColor("rgb(12, 34, 56)")).toBe("rgb(12, 34, 56)");
-    expect(sanitizeCssColor("red; } body { background: url(javascript:alert(1)) }")).toBeNull();
-    expect(sanitizeCssColor("</style><script>alert(1)</script>")).toBeNull();
-    expect(sanitizeCssColor("expression(alert(1))")).toBeNull();
-  });
-
-  it("builds hardened cookies with SameSite and conditional Secure attributes", () => {
-    expect(
-      buildSafeCookieHeader("sidebar:state", "true", {
-        path: "/",
-        maxAge: 3600,
-        sameSite: "Lax",
-        secure: true,
-      }),
-    ).toBe("sidebarstate=true; path=/; max-age=3600; SameSite=Lax; Secure");
-
-    expect(buildSafeCookieHeader("prefs", "a;b", { sameSite: "Strict", secure: false })).toBe(
-      "prefs=a%3Bb; path=/; SameSite=Strict",
-    );
   });
 });
 

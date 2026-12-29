@@ -12,13 +12,10 @@ import {
 } from "@/lib/error-capture";
 import { renderErrorPage } from "@/lib/error-page";
 import {
-  buildSafeCookieHeader,
   escapeHtml,
   isDangerousKey,
   safeJsonParse,
   safeStorageGetJson,
-  sanitizeCssColor,
-  sanitizeCssIdentifier,
   sanitizePlainText,
   sanitizeSearchParam,
   sanitizeUrl,
@@ -322,7 +319,7 @@ describe("error-page: HTML escaping, safe URLs, dark/light theme, and accessibil
   });
 });
 
-describe("security: edge-case hardening for prototype pollution, URLs, oversized inputs, CSS, and cookies", () => {
+describe("security: edge-case hardening for prototype pollution, URLs, and oversized inputs", () => {
   it("guards isDangerousKey and stripDangerousKeys against non-strings, cycles, and deep nesting", () => {
     expect(isDangerousKey("__proto__")).toBe(true);
     expect(isDangerousKey("constructor")).toBe(true);
@@ -416,27 +413,5 @@ describe("security: edge-case hardening for prototype pollution, URLs, oversized
 
     expect(escapeHtml(undefined as unknown as string)).toBe("");
     expect(escapeHtml("")).toBe("");
-  });
-
-  it("rejects oversized and control-character CSS tokens and cookie path injection", () => {
-    expect(sanitizeCssIdentifier("a".repeat(65))).toBeNull();
-    expect(sanitizeCssColor(" ".repeat(300) + "#fff")).toBeNull();
-    expect(sanitizeCssColor("#fff\u202e")).toBeNull();
-    expect(sanitizeCssColor("#fff\u200b")).toBeNull();
-
-    // Cookie path attribute injection falls back to "/"
-    expect(
-      buildSafeCookieHeader("prefs", "1", {
-        path: "/; Domain=evil.example",
-        sameSite: "Strict",
-      }),
-    ).toBe("prefs=1; path=/; SameSite=Strict");
-
-    expect(
-      buildSafeCookieHeader("prefs", "1", {
-        path: "relative/path",
-        sameSite: "None",
-      }),
-    ).toBe("prefs=1; path=/; SameSite=None; Secure");
   });
 });

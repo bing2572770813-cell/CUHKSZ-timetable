@@ -391,6 +391,23 @@ describe("utils.ts cn()", () => {
     expect(cn("text-red-500", "text-blue-600")).toBe("text-blue-600");
     expect(cn("hover:bg-red-500", "hover:bg-blue-500")).toBe("hover:bg-blue-500");
     expect(cn("md:p-2", "md:p-6", "p-1")).toBe("md:p-6 p-1");
+    expect(cn("w-72 p-4", "w-64 p-3")).toBe("w-64 p-3");
+    expect(cn("h-9 w-9", "size-6 shrink-0")).toBe("size-6 shrink-0");
+    expect(cn("bg-primary hover:bg-primary/90", "bg-daydream hover:bg-daydream/90")).toBe(
+      "bg-daydream hover:bg-daydream/90",
+    );
+    expect(cn("text-sm text-foreground", "text-[11px]")).toBe("text-foreground text-[11px]");
+    expect(
+      cn("inline-flex items-center justify-center gap-2", "hidden gap-1.5 lg:inline-flex"),
+    ).toBe("items-center justify-center hidden gap-1.5 lg:inline-flex");
+    expect(cn("inline-flex gap-2", "hidden md:inline-flex")).toBe("gap-2 hidden md:inline-flex");
+    expect(cn("justify-center items-center font-medium", "justify-start font-semibold")).toBe(
+      "items-center justify-start font-semibold",
+    );
+    expect(cn("border border-input shadow-sm", "border-daydream/40 shadow-none")).toBe(
+      "border border-daydream/40 shadow-none",
+    );
+    expect(cn("whitespace-nowrap", "whitespace-normal")).toBe("whitespace-normal");
   });
 
   it("produces consistent results across repeated cached calls and cache eviction", () => {

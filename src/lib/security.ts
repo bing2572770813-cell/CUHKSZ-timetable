@@ -8,7 +8,6 @@ const DEFAULT_MAX_JSON_BYTES = 64 * 1024;
 const DEFAULT_MAX_PARAM_LENGTH = 4096;
 const DEFAULT_MAX_URL_LENGTH = 8192;
 const MAX_STRIP_DEPTH = 64;
-const MAX_CSS_COLOR_RAW_LENGTH = 256;
 const DEFAULT_ALLOWED_URL_PROTOCOLS = ["https:", "http:"] as const;
 
 const UTF8_ENCODER = new TextEncoder();
@@ -105,16 +104,6 @@ function stripControlAndBidiChars(input: string, maxLength?: number): string {
   }
   return result;
 }
-
-/** Strict CSS identifier: alphanumeric, underscore, or hyphen, starting with letter/underscore/hyphen. */
-const CSS_IDENTIFIER_RE = /^[a-zA-Z_-][a-zA-Z0-9_-]{0,63}$/;
-
-/** Strict CSS color formats: hex (#rgb/#rgba/#rrggbb/#rrggbbaa), functional rgb/rgba/hsl/hsla/oklch/oklab, CSS var(--name), or simple named color. */
-const CSS_HEX_COLOR_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
-const CSS_FUNC_COLOR_RE =
-  /^(?:rgb|rgba|hsl|hsla|oklch|oklab|lab|lch|color-mix)\([a-zA-Z0-9\s.,%/+-]{1,120}\)$/;
-const CSS_VAR_COLOR_RE = /^var\(--[a-zA-Z0-9_-]{1,64}\)$/;
-const CSS_NAMED_COLOR_RE = /^[a-zA-Z]{3,24}$/;
 
 /** Returns true if a property key could trigger prototype pollution. */
 export function isDangerousKey(key: string): boolean {
@@ -342,74 +331,4 @@ export function sanitizePlainText(input: string, maxLength?: number): string {
     return stripControlAndBidiChars(input, Math.floor(maxLength));
   }
   return stripControlAndBidiChars(input);
-}
-
-/** Validates a CSS identifier (selector token or custom property name) to prevent CSS injection. */
-export function sanitizeCssIdentifier(input: string): string | null {
-  if (typeof input !== "string" || input.length === 0 || input.length > 64) return null;
-  return CSS_IDENTIFIER_RE.test(input) ? input : null;
-}
-
-/** Validates a CSS color value to prevent CSS rule breakout or `url()`/`expression()` injection. */
-export function sanitizeCssColor(input: string): string | null {
-  if (typeof input !== "string" || input.length === 0 || input.length > MAX_CSS_COLOR_RAW_LENGTH) {
-    return null;
-  }
-  const trimmed = input.trim();
-  if (trimmed.length === 0 || trimmed.length > 140) return null;
-  if (/[;{}<>\\"']/.test(trimmed) || hasUnsafeUrlChar(trimmed)) return null;
-  if (/url\s*\(|expression\s*\(|@import/i.test(trimmed)) return null;
-
-  if (
-    CSS_HEX_COLOR_RE.test(trimmed) ||
-    CSS_FUNC_COLOR_RE.test(trimmed) ||
-    CSS_VAR_COLOR_RE.test(trimmed) ||
-    CSS_NAMED_COLOR_RE.test(trimmed)
-  ) {
-    return trimmed;
-  }
-  return null;
-}
-
-export interface SafeCookieOptions {
-  path?: string;
-  maxAge?: number;
-  sameSite?: "Lax" | "Strict" | "None";
-  secure?: boolean;
-}
-
-const VALID_SAME_SITE = new Set<string>(["Lax", "Strict", "None"]);
-
-function sanitizeCookiePath(rawPath: string | undefined): string {
-  if (typeof rawPath !== "string" || rawPath.length === 0 || rawPath.length > 256) {
-    return "/";
-  }
-  if (!rawPath.startsWith("/") || /[;\s\\]/.test(rawPath) || hasUnsafeUrlChar(rawPath)) {
-    return "/";
-  }
-  return rawPath;
-}
-
-/** Builds a hardened `document.cookie` string with `SameSite` and optional `Secure` attributes. */
-export function buildSafeCookieHeader(
-  name: string,
-  value: string,
-  options: SafeCookieOptions = {},
-): string {
-  const safeName = typeof name === "string" ? name.replace(/[^a-zA-Z0-9._-]/g, "") : "";
-  const safeValue = encodeURIComponent(typeof value === "string" ? value : "");
-  const path = sanitizeCookiePath(options.path);
-  const sameSite =
-    typeof options.sameSite === "string" && VALID_SAME_SITE.has(options.sameSite)
-      ? options.sameSite
-      : "Lax";
-  const parts = [`${safeName}=${safeValue}`, `path=${path}`];
-  if (options.maxAge !== undefined && Number.isFinite(options.maxAge)) {
-    parts.push(`max-age=${Math.max(0, Math.floor(options.maxAge))}`);
-  }
-  parts.push(`SameSite=${sameSite}`);
-  if (options.secure || sameSite === "None") {
-    parts.push("Secure");
-  }
-  return parts.join("; ");
 }
