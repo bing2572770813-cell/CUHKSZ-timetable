@@ -1,8 +1,8 @@
 import { ChevronDown, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
-import { createPortal } from "react-dom";
 
 import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import {
   MAX_PERSONAL_LOCATION_LENGTH,
@@ -24,10 +24,18 @@ export interface PersonalBlockModalProps {
   onDelete?: (id: string) => void;
 }
 
-const TIME_STEP_MINUTES = 30;
+const TIME_STEP_MINUTES = 10;
 const DEFAULT_START = 14 * 60; // 14:00
 const DEFAULT_END = 16 * 60; // 16:00
 const DEFAULT_DAYS: readonly number[] = [2, 4]; // 周二、周四
+
+const PERIOD_PRESETS: readonly { id: string; label: string; start: number; end: number }[] = [
+  { id: "m1", label: "上午1", start: 8 * 60 + 30, end: 9 * 60 + 50 },
+  { id: "m2", label: "上午2", start: 10 * 60 + 30, end: 11 * 60 + 50 },
+  { id: "a1", label: "下午1", start: 13 * 60 + 30, end: 14 * 60 + 50 },
+  { id: "a2", label: "下午2", start: 15 * 60 + 30, end: 16 * 60 + 50 },
+  { id: "e1", label: "晚间", start: 18 * 60, end: 20 * 60 + 50 },
+];
 
 const TIME_OPTIONS: readonly number[] = (() => {
   const options: number[] = [];
@@ -36,15 +44,6 @@ const TIME_OPTIONS: readonly number[] = (() => {
   }
   return options;
 })();
-
-const FOCUSABLE_SELECTOR = [
-  "a[href]",
-  "button:not([disabled])",
-  "input:not([disabled])",
-  "select:not([disabled])",
-  "textarea:not([disabled])",
-  '[tabindex]:not([tabindex="-1"])',
-].join(", ");
 
 const FOCUS_RING =
   "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background";
@@ -62,9 +61,7 @@ export function PersonalBlockModal({
   const endSelectId = useId();
   const locationInputId = useId();
   const conflictCheckboxId = useId();
-  const dialogRef = useRef<HTMLDivElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
 
   const isEditing = Boolean(initialBlock);
 
@@ -97,62 +94,23 @@ export function PersonalBlockModal({
     setError(null);
   }, [open, initialBlock]);
 
-  // Body scroll lock, Escape handler, Tab focus trap, and focus restoration.
+  // Focus title input once the shared Dialog mounts so users can start typing immediately.
   useEffect(() => {
-    if (!open || typeof document === "undefined") return;
-
-    previousFocusRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-
-    const target = nameInputRef.current ?? dialogRef.current;
-    target?.focus();
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        onOpenChange(false);
-        return;
-      }
-      if (event.key === "Tab" && dialogRef.current) {
-        const focusables = Array.from(
-          dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
-        ).filter((el) => el.offsetParent !== null || el === document.activeElement);
-        if (focusables.length === 0) return;
-        const first = focusables[0]!;
-        const last = focusables[focusables.length - 1]!;
-        if (event.shiftKey && document.activeElement === first) {
-          event.preventDefault();
-          last.focus();
-        } else if (!event.shiftKey && document.activeElement === last) {
-          event.preventDefault();
-          first.focus();
-        }
-      }
-    };
-
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("keydown", handleKeyDown);
-      document.body.style.overflow = prevOverflow;
-      previousFocusRef.current?.focus();
-    };
-  }, [open, onOpenChange]);
+    if (!open) return;
+    nameInputRef.current?.focus();
+  }, [open]);
 
   const startOptions = useMemo(() => {
-    const base = TIME_OPTIONS.slice(0, -1); // up to 21:00
+    const base = TIME_OPTIONS.slice(0, -1); // up to 21:20
     if (base.includes(start) || start < DAY_START || start >= DAY_END) return base;
     return [...base, start].sort((a, b) => a - b);
   }, [start]);
 
   const endOptions = useMemo(() => {
-    const base = TIME_OPTIONS.slice(1); // from 09:00
+    const base = TIME_OPTIONS.slice(1); // from 08:40
     if (base.includes(end) || end <= DAY_START || end > DAY_END) return base;
     return [...base, end].sort((a, b) => a - b);
   }, [end]);
-
-  if (!open || typeof document === "undefined") return null;
 
   const toggleDay = (day: number) => {
     setError(null);
@@ -215,99 +173,93 @@ export function PersonalBlockModal({
     onOpenChange(false);
   };
 
-  return createPortal(
-    <div
-      data-testid="personal-block-modal-backdrop"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/30 p-4 backdrop-blur-[1.5px]"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) {
-          onOpenChange(false);
-        }
-      }}
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={onOpenChange}
+      ariaLabelledBy={titleId}
+      backdropTestId="personal-block-modal-backdrop"
+      dialogTestId="personal-block-modal"
+      backdropClassName="bg-foreground/30 p-3 backdrop-blur-[1.5px] sm:p-4"
+      className="max-w-[420px] rounded-2xl shadow-xl"
     >
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        tabIndex={-1}
-        data-testid="personal-block-modal"
-        className="w-full max-w-[420px] overflow-hidden rounded-2xl border border-border bg-card text-card-foreground shadow-xl focus:outline-hidden"
+      {/* Modal Header */}
+      <div className="flex shrink-0 items-center justify-between border-b border-border px-5 py-4">
+        <h3 id={titleId} className="text-base font-semibold text-foreground">
+          {isEditing ? "编辑个人时间段" : "添加个人时间段"}
+        </h3>
+        <button
+          type="button"
+          aria-label="关闭弹窗"
+          onClick={() => onOpenChange(false)}
+          className={cn(
+            "grid size-8 cursor-pointer place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground sm:size-7",
+            FOCUS_RING,
+          )}
+        >
+          <X className="size-4" aria-hidden="true" />
+        </button>
+      </div>
+
+      <form
+        onSubmit={handleSubmit}
+        noValidate
+        className="flex min-h-0 flex-1 flex-col overflow-hidden"
       >
-        {/* Modal Header */}
-        <div className="flex items-center justify-between border-b border-border px-5 py-4">
-          <h3 id={titleId} className="text-base font-semibold text-foreground">
-            {isEditing ? "编辑个人时间段" : "添加个人时间段"}
-          </h3>
-          <button
-            type="button"
-            aria-label="关闭弹窗"
-            onClick={() => onOpenChange(false)}
-            className={cn(
-              "grid size-8 cursor-pointer place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground sm:size-7",
-              FOCUS_RING,
-            )}
-          >
-            <X className="size-4" aria-hidden="true" />
-          </button>
-        </div>
+        {/* Modal Body (scrollable at 400% zoom / short viewports) */}
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+          {/* 事项名称 */}
+          <div>
+            <label
+              htmlFor={nameInputId}
+              className="mb-1.5 block text-xs font-medium text-muted-foreground"
+            >
+              事项名称
+            </label>
+            <Input
+              ref={nameInputRef}
+              id={nameInputId}
+              type="text"
+              maxLength={MAX_PERSONAL_TITLE_LENGTH}
+              placeholder="如：实验室助教值班、社团例会"
+              value={title}
+              onChange={(e) => {
+                setTitle(e.target.value);
+                if (error) setError(null);
+              }}
+              className="h-9 bg-background text-xs"
+            />
+          </div>
 
-        <form onSubmit={handleSubmit} noValidate>
-          {/* Modal Body */}
-          <div className="space-y-4 px-5 py-4">
-            {/* 事项名称 */}
-            <div>
-              <label
-                htmlFor={nameInputId}
-                className="mb-1.5 block text-xs font-medium text-muted-foreground"
-              >
-                事项名称
-              </label>
-              <Input
-                ref={nameInputRef}
-                id={nameInputId}
-                type="text"
-                maxLength={MAX_PERSONAL_TITLE_LENGTH}
-                placeholder="如：实验室助教值班、社团例会"
-                value={title}
-                onChange={(e) => {
-                  setTitle(e.target.value);
-                  if (error) setError(null);
-                }}
-                className="h-9 bg-background text-xs"
-              />
+          {/* 重复日期 */}
+          <div>
+            <span className="mb-1.5 block text-xs font-medium text-muted-foreground">重复日期</span>
+            <div className="grid grid-cols-6 gap-1.5" role="group" aria-label="重复日期">
+              {DAYS.map((day) => {
+                const active = days.includes(day);
+                return (
+                  <button
+                    key={day}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => toggleDay(day)}
+                    className={cn(
+                      "min-h-8 cursor-pointer rounded-lg border py-1.5 text-xs font-medium transition-colors",
+                      FOCUS_RING,
+                      active
+                        ? "border-primary bg-primary text-primary-foreground shadow-2xs"
+                        : "border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground",
+                    )}
+                  >
+                    {dayLabel(day)}
+                  </button>
+                );
+              })}
             </div>
+          </div>
 
-            {/* 重复日期 */}
-            <div>
-              <span className="mb-1.5 block text-xs font-medium text-muted-foreground">
-                重复日期
-              </span>
-              <div className="grid grid-cols-6 gap-1.5" role="group" aria-label="重复日期">
-                {DAYS.map((day) => {
-                  const active = days.includes(day);
-                  return (
-                    <button
-                      key={day}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => toggleDay(day)}
-                      className={cn(
-                        "min-h-8 cursor-pointer rounded-lg border py-1.5 text-xs font-medium transition-colors",
-                        FOCUS_RING,
-                        active
-                          ? "border-primary bg-primary text-primary-foreground shadow-2xs"
-                          : "border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground",
-                      )}
-                    >
-                      {dayLabel(day)}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* 开始时间 & 结束时间 */}
+          {/* 开始时间 & 结束时间（10 分钟步进，支持港中深 :20 / :50 下课时间） */}
+          <div className="space-y-2">
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label
@@ -324,7 +276,7 @@ export function PersonalBlockModal({
                       const nextStart = Number(e.target.value);
                       setStart(nextStart);
                       if (nextStart >= end) {
-                        setEnd(Math.min(DAY_END, nextStart + 60));
+                        setEnd(Math.min(DAY_END, nextStart + 80));
                       }
                       if (error) setError(null);
                     }}
@@ -380,78 +332,110 @@ export function PersonalBlockModal({
               </div>
             </div>
 
-            {/* 地点（选填） */}
-            <div>
-              <label
-                htmlFor={locationInputId}
-                className="mb-1.5 block text-xs font-medium text-muted-foreground"
-              >
-                地点（选填）
-              </label>
-              <Input
-                id={locationInputId}
-                type="text"
-                maxLength={MAX_PERSONAL_LOCATION_LENGTH}
-                placeholder="如：道远楼 204"
-                value={location}
-                onChange={(e) => setLocation(e.target.value)}
-                className="h-9 bg-background text-xs"
+            <div
+              role="group"
+              aria-label="对齐标准节次"
+              className="flex flex-wrap items-center gap-1"
+            >
+              <span className="mr-0.5 text-[11px] text-muted-foreground">对齐节次</span>
+              {PERIOD_PRESETS.map((preset) => {
+                const active = start === preset.start && end === preset.end;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    aria-pressed={active}
+                    aria-label={`${preset.label} ${toInputTime(preset.start)}–${toInputTime(preset.end)}`}
+                    onClick={() => {
+                      setStart(preset.start);
+                      setEnd(preset.end);
+                      if (error) setError(null);
+                    }}
+                    className={cn(
+                      "min-h-6 cursor-pointer rounded-md border px-1.5 py-0.5 text-[11px] tabular-nums transition-colors",
+                      FOCUS_RING,
+                      active
+                        ? "border-primary bg-primary/10 font-medium text-primary"
+                        : "border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground",
+                    )}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 地点（选填） */}
+          <div>
+            <label
+              htmlFor={locationInputId}
+              className="mb-1.5 block text-xs font-medium text-muted-foreground"
+            >
+              地点（选填）
+            </label>
+            <Input
+              id={locationInputId}
+              type="text"
+              maxLength={MAX_PERSONAL_LOCATION_LENGTH}
+              placeholder="如：道远楼 204"
+              value={location}
+              onChange={(e) => setLocation(e.target.value)}
+              className="h-9 bg-background text-xs"
+            />
+          </div>
+
+          {/* 参与无冲突选课筛选 */}
+          <div className="pt-0.5">
+            <label
+              htmlFor={conflictCheckboxId}
+              className="inline-flex cursor-pointer items-center gap-2"
+            >
+              <input
+                id={conflictCheckboxId}
+                type="checkbox"
+                checked={blocksConflict}
+                onChange={(e) => setBlocksConflict(e.target.checked)}
+                className="size-4 cursor-pointer rounded border-input accent-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
               />
-            </div>
-
-            {/* 参与无冲突选课筛选 */}
-            <div className="pt-0.5">
-              <label
-                htmlFor={conflictCheckboxId}
-                className="inline-flex cursor-pointer items-center gap-2"
-              >
-                <input
-                  id={conflictCheckboxId}
-                  type="checkbox"
-                  checked={blocksConflict}
-                  onChange={(e) => setBlocksConflict(e.target.checked)}
-                  className="size-4 cursor-pointer rounded border-input accent-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-                />
-                <span className="text-xs text-foreground">参与无冲突选课筛选</span>
-              </label>
-            </div>
-
-            {error && (
-              <p role="alert" className="text-xs font-medium text-destructive">
-                {error}
-              </p>
-            )}
+              <span className="text-xs text-foreground">参与无冲突选课筛选</span>
+            </label>
           </div>
 
-          {/* Modal Footer */}
-          <div className="flex items-center justify-between border-t border-border bg-muted/50 px-5 py-3.5">
-            {isEditing && onDelete ? (
-              <button
-                type="button"
-                data-testid="personal-block-delete"
-                onClick={handleDelete}
-                className={cn(
-                  "cursor-pointer rounded-lg px-2.5 py-1.5 text-xs font-medium text-destructive transition-colors hover:bg-destructive/10",
-                  FOCUS_RING,
-                )}
-              >
-                删除
-              </button>
-            ) : (
-              <span />
-            )}
-            <div className="flex items-center gap-2">
-              <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)}>
-                取消
-              </Button>
-              <Button type="submit" size="sm" data-testid="personal-block-save">
-                保存
-              </Button>
-            </div>
+          {error && (
+            <p role="alert" className="text-xs font-medium text-destructive">
+              {error}
+            </p>
+          )}
+        </div>
+
+        {/* Modal Footer */}
+        <div className="flex shrink-0 items-center justify-between border-t border-border bg-muted/50 px-5 py-3.5">
+          {isEditing && onDelete ? (
+            <button
+              type="button"
+              data-testid="personal-block-delete"
+              onClick={handleDelete}
+              className={cn(
+                "cursor-pointer rounded-lg px-2.5 py-1.5 text-xs font-medium text-destructive transition-colors hover:bg-destructive/10",
+                FOCUS_RING,
+              )}
+            >
+              删除
+            </button>
+          ) : (
+            <span />
+          )}
+          <div className="flex items-center gap-2">
+            <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)}>
+              取消
+            </Button>
+            <Button type="submit" size="sm" data-testid="personal-block-save">
+              保存
+            </Button>
           </div>
-        </form>
-      </div>
-    </div>,
-    document.body,
+        </div>
+      </form>
+    </Dialog>
   );
 }

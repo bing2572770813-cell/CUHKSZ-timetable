@@ -1,7 +1,17 @@
-import { CalendarClock, Eye, EyeOff, Palette, X } from "lucide-react";
-import { memo, useState } from "react";
+import {
+  ArrowRightLeft,
+  CalendarClock,
+  Copy,
+  Eye,
+  EyeOff,
+  FolderOutput,
+  Palette,
+  X,
+} from "lucide-react";
+import { createContext, lazy, memo, Suspense, useContext, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { formatTerm, isUsableMeeting } from "@/lib/schedule/filters";
 import { getMeetings, isOverridden } from "@/lib/schedule/state";
 import { summarizeMeetings } from "@/lib/schedule/time";
@@ -20,7 +30,24 @@ import { cn } from "@/lib/utils";
 
 import { ColorPicker } from "./ColorPicker";
 import { useCourseHighlightStore, useIsCourseHighlighted } from "./highlightStore";
-import { SectionEditor } from "./SectionEditor";
+
+const SectionEditor = lazy(() =>
+  import("./SectionEditor").then((m) => ({ default: m.SectionEditor })),
+);
+
+export interface PlanTransferTarget {
+  id: string;
+  name: string;
+}
+
+export interface CoursePlanTransferContextValue {
+  plans: readonly PlanTransferTarget[];
+  activePlanId: string;
+  onTransferCourse: (code: string, targetPlanId: string, mode: "copy" | "move") => void;
+}
+
+// eslint-disable-next-line react-refresh/only-export-components
+export const CoursePlanTransferContext = createContext<CoursePlanTransferContextValue | null>(null);
 
 export interface SelectedCourseCardProps {
   course: Course;
@@ -77,11 +104,16 @@ export const SelectedCourseCard = memo(function SelectedCourseCard({
 }: SelectedCourseCardProps) {
   const [editing, setEditing] = useState(false);
   const [showColors, setShowColors] = useState(false);
+  const [transferOpen, setTransferOpen] = useState(false);
   const highlightStore = useCourseHighlightStore();
+  const transferCtx = useContext(CoursePlanTransferContext);
   const highlighted = useIsCourseHighlighted(course.code, highlightStore, isHighlighted);
   const isHidden = Boolean(selection.hidden);
   const effectiveConflict = !isHidden && hasConflict;
   const effectiveExclusion = !isHidden && hasExclusion;
+  const otherPlans = transferCtx
+    ? transferCtx.plans.filter((p) => p.id !== transferCtx.activePlanId)
+    : [];
 
   const picked = SECTION_TYPES.flatMap((type) => {
     const rawOfType = indexEntry
@@ -328,6 +360,69 @@ export const SelectedCourseCard = memo(function SelectedCourseCard({
           <CalendarClock className="size-3.5" aria-hidden="true" />
           {editing ? "收起时间段编辑" : "编辑时间段"}
         </button>
+        {transferCtx && otherPlans.length > 0 && (
+          <Popover open={transferOpen} onOpenChange={setTransferOpen}>
+            <PopoverTrigger
+              data-testid={`transfer-course-trigger-${course.code}`}
+              className="inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-primary hover:bg-accent/60 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:min-h-7"
+            >
+              <FolderOutput className="size-3.5" aria-hidden="true" />
+              复制/移至方案
+            </PopoverTrigger>
+            <PopoverContent
+              align="start"
+              data-testid={`transfer-course-popover-${course.code}`}
+              aria-label={`将 ${course.code} 复制或移动到其他方案`}
+              className="w-64 p-2.5"
+            >
+              <p className="mb-2 text-xs font-semibold text-foreground">
+                将 {course.code} 复制或移动到：
+              </p>
+              <ul className="grid gap-1.5">
+                {otherPlans.map((targetPlan) => (
+                  <li
+                    key={targetPlan.id}
+                    className="flex items-center justify-between gap-2 rounded-md border border-border/70 bg-muted/30 px-2 py-1.5"
+                  >
+                    <span className="min-w-0 truncate text-xs font-medium text-foreground">
+                      {targetPlan.name}
+                    </span>
+                    <span className="flex shrink-0 items-center gap-1">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        data-testid={`copy-course-${course.code}-to-${targetPlan.id}`}
+                        onClick={() => {
+                          setTransferOpen(false);
+                          transferCtx.onTransferCourse(course.code, targetPlan.id, "copy");
+                        }}
+                        className="h-7 gap-1 px-2 text-[11px]"
+                      >
+                        <Copy className="size-3" aria-hidden="true" />
+                        复制
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        data-testid={`move-course-${course.code}-to-${targetPlan.id}`}
+                        onClick={() => {
+                          setTransferOpen(false);
+                          transferCtx.onTransferCourse(course.code, targetPlan.id, "move");
+                        }}
+                        className="h-7 gap-1 px-2 text-[11px]"
+                      >
+                        <ArrowRightLeft className="size-3" aria-hidden="true" />
+                        移动
+                      </Button>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </PopoverContent>
+          </Popover>
+        )}
       </div>
 
       {showColors && (
@@ -338,26 +433,36 @@ export const SelectedCourseCard = memo(function SelectedCourseCard({
 
       <div className="mt-2.5">
         {editing && (
-          <div className="grid gap-2">
-            {picked.map(({ current }) => (
-              <SectionEditor
-                key={current.id}
-                name={`${course.code} ${current.label}`}
-                title={current.label}
-                meetings={getMeetings(state, course, current.id)}
-                overridden={isOverridden(state, course.code, current.id)}
-                onChange={(meetings) => onMeetings(current.id, meetings)}
-                onReset={() => onResetMeetings(current.id)}
+          <Suspense
+            fallback={
+              <div
+                role="status"
+                aria-busy="true"
+                className="h-20 animate-pulse rounded-md border border-border/60 bg-muted/40"
               />
-            ))}
-            <SectionEditor
-              name={`${course.code} 自定义`}
-              title="自定义时间段"
-              meetings={state.overrides[course.code]?.[CUSTOM_SECTION_ID] ?? []}
-              overridden={false}
-              onChange={(meetings) => onMeetings(CUSTOM_SECTION_ID, meetings)}
-            />
-          </div>
+            }
+          >
+            <div className="grid gap-2">
+              {picked.map(({ current }) => (
+                <SectionEditor
+                  key={current.id}
+                  name={`${course.code} ${current.label}`}
+                  title={current.label}
+                  meetings={getMeetings(state, course, current.id)}
+                  overridden={isOverridden(state, course.code, current.id)}
+                  onChange={(meetings) => onMeetings(current.id, meetings)}
+                  onReset={() => onResetMeetings(current.id)}
+                />
+              ))}
+              <SectionEditor
+                name={`${course.code} 自定义`}
+                title="自定义时间段"
+                meetings={state.overrides[course.code]?.[CUSTOM_SECTION_ID] ?? []}
+                overridden={false}
+                onChange={(meetings) => onMeetings(CUSTOM_SECTION_ID, meetings)}
+              />
+            </div>
+          </Suspense>
         )}
       </div>
     </li>

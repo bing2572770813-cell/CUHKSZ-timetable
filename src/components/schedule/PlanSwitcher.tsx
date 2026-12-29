@@ -1,5 +1,5 @@
 import { Check, ChevronDown, Copy, Eraser, Pencil, Plus, Trash2, X } from "lucide-react";
-import { memo, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,11 +9,25 @@ import {
   computePlanStats,
   MAX_PLAN_NAME_LENGTH,
   MAX_PLANS,
+  type PlanStats,
   type SchedulePlan,
 } from "@/lib/schedule/plans";
 import { hasPlanContent } from "@/lib/schedule/state";
 import type { CourseLookup } from "@/lib/schedule/types";
 import { cn } from "@/lib/utils";
+
+function formatPlanBadge(stats: PlanStats, personalCount: number): string {
+  if (stats.courseCount > 0 && personalCount > 0) {
+    return `${stats.courseCount}门·${stats.credits}分·${personalCount}项个人`;
+  }
+  if (stats.courseCount > 0) {
+    return `${stats.courseCount}门·${stats.credits}分`;
+  }
+  if (personalCount > 0) {
+    return `${personalCount}项个人`;
+  }
+  return "空";
+}
 
 export interface PlanSwitcherProps {
   plans: readonly SchedulePlan[];
@@ -48,6 +62,14 @@ export const PlanSwitcher = memo(function PlanSwitcher({
   const [draftName, setDraftName] = useState("");
   const [mobileOpen, setMobileOpen] = useState(false);
 
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const mobileRenameBtnRef = useRef<HTMLButtonElement | null>(null);
+  const desktopRenameBtnRef = useRef<HTMLButtonElement | null>(null);
+  const desktopTabRefs = useRef(new Map<string, HTMLButtonElement | null>());
+  const pendingFocusRef = useRef<
+    "active-tab" | "desktop-rename" | "mobile-rename" | "mobile-trigger" | null
+  >(null);
+
   const activePlan = plans.find((p) => p.id === activeId) ?? plans[0];
   const planIds = useMemo(() => plans.map((plan) => plan.id), [plans]);
   const { getTabProps } = useRovingTablist({
@@ -70,8 +92,27 @@ export const PlanSwitcher = memo(function PlanSwitcher({
 
   const canAddMore = plans.length < MAX_PLANS;
   const activeStats = activePlan ? statsById.get(activePlan.id) : undefined;
+  const activePersonalCount = activePlan?.state.personalBlocks?.length ?? 0;
   const activeHasContent = activePlan ? hasPlanContent(activePlan.state) : false;
   const statsTooltip = termFiltered ? "方案总计（全部学期）" : undefined;
+
+  // Restore focus to a surviving control after buttons unmount/disable (rename, create, duplicate, clear, delete).
+  useEffect(() => {
+    const target = pendingFocusRef.current;
+    if (!target) return;
+    pendingFocusRef.current = null;
+    if (target === "desktop-rename") {
+      desktopRenameBtnRef.current?.focus();
+    } else if (target === "mobile-rename") {
+      mobileRenameBtnRef.current?.focus();
+    } else if (target === "mobile-trigger") {
+      rootRef.current
+        ?.querySelector<HTMLButtonElement>('[data-testid="plan-switcher-mobile-trigger"]')
+        ?.focus();
+    } else if (target === "active-tab") {
+      desktopTabRefs.current.get(activeId)?.focus();
+    }
+  }, [editingId, plans, activeId, activeHasContent, canAddMore, mobileOpen]);
 
   const startRename = () => {
     if (!activePlan) return;
@@ -79,7 +120,10 @@ export const PlanSwitcher = memo(function PlanSwitcher({
     setDraftName(activePlan.name);
   };
 
-  const commitRename = () => {
+  const commitRename = (restoreFocus = true) => {
+    if (restoreFocus) {
+      pendingFocusRef.current = mobileOpen ? "mobile-rename" : "desktop-rename";
+    }
     if (editingId && draftName.trim()) {
       onRename(editingId, draftName.trim());
     }
@@ -87,13 +131,17 @@ export const PlanSwitcher = memo(function PlanSwitcher({
     setDraftName("");
   };
 
-  const cancelRename = () => {
+  const cancelRename = (restoreFocus = true) => {
+    if (restoreFocus) {
+      pendingFocusRef.current = mobileOpen ? "mobile-rename" : "desktop-rename";
+    }
     setEditingId(null);
     setDraftName("");
   };
 
   return (
     <div
+      ref={rootRef}
       data-testid="plan-switcher"
       className="flex shrink-0 items-center gap-2"
       role="region"
@@ -106,31 +154,26 @@ export const PlanSwitcher = memo(function PlanSwitcher({
             open={mobileOpen}
             onOpenChange={(nextOpen) => {
               setMobileOpen(nextOpen);
-              if (!nextOpen && editingId) cancelRename();
+              if (!nextOpen && editingId) cancelRename(false);
             }}
           >
-            <PopoverTrigger asChild>
-              <button
-                type="button"
-                data-testid="plan-switcher-mobile-trigger"
-                title={statsTooltip}
-                className="inline-flex min-h-9 max-w-[148px] cursor-pointer items-center gap-1 rounded-full border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground shadow-2xs transition-colors hover:bg-accent/60 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <span className="truncate font-semibold">{activePlan.name}</span>
-                {activeStats && activeStats.courseCount > 0 && (
-                  <span className="hidden shrink-0 text-[10px] font-normal tabular-nums text-muted-foreground min-[410px]:inline">
-                    · {activeStats.courseCount}门·{activeStats.credits}分
-                  </span>
-                )}
-                <ChevronDown
-                  className="size-3.5 shrink-0 text-muted-foreground"
-                  aria-hidden="true"
-                />
-              </button>
+            <PopoverTrigger
+              data-testid="plan-switcher-mobile-trigger"
+              title={statsTooltip}
+              className="inline-flex min-h-9 max-w-[176px] cursor-pointer items-center gap-1 rounded-full border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground shadow-2xs transition-colors hover:bg-accent/60 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <span className="truncate font-semibold">{activePlan.name}</span>
+              {activeStats && (activeStats.courseCount > 0 || activePersonalCount > 0) && (
+                <span className="hidden shrink-0 text-[10px] font-normal tabular-nums text-muted-foreground min-[410px]:inline">
+                  · {formatPlanBadge(activeStats, activePersonalCount)}
+                </span>
+              )}
+              <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
             </PopoverTrigger>
             <PopoverContent
               align="end"
               data-testid="plan-switcher-mobile-popover"
+              aria-label="备选课表方案"
               className="w-72 p-3"
             >
               <div className="space-y-3">
@@ -152,7 +195,8 @@ export const PlanSwitcher = memo(function PlanSwitcher({
                         data-testid={`plan-mobile-option-${plan.id}`}
                         aria-current={isActive ? "true" : undefined}
                         onClick={() => {
-                          if (editingId) cancelRename();
+                          if (editingId) cancelRename(false);
+                          pendingFocusRef.current = "mobile-trigger";
                           onSelect(plan.id);
                           setMobileOpen(false);
                         }}
@@ -182,11 +226,7 @@ export const PlanSwitcher = memo(function PlanSwitcher({
                               : "bg-muted text-muted-foreground",
                           )}
                         >
-                          {stats.courseCount > 0
-                            ? `${stats.courseCount}门·${stats.credits}分`
-                            : (plan.state.personalBlocks?.length ?? 0) > 0
-                              ? `${plan.state.personalBlocks!.length}项个人`
-                              : "空"}
+                          {formatPlanBadge(stats, plan.state.personalBlocks?.length ?? 0)}
                         </span>
                       </button>
                     );
@@ -234,7 +274,7 @@ export const PlanSwitcher = memo(function PlanSwitcher({
                       variant="ghost"
                       className="size-8 shrink-0"
                       aria-label="取消重命名"
-                      onClick={cancelRename}
+                      onClick={() => cancelRename(true)}
                     >
                       <X className="size-3.5" aria-hidden="true" />
                     </Button>
@@ -248,6 +288,7 @@ export const PlanSwitcher = memo(function PlanSwitcher({
                         size="sm"
                         data-testid="plan-mobile-create-btn"
                         onClick={() => {
+                          pendingFocusRef.current = "mobile-trigger";
                           onCreate();
                           setMobileOpen(false);
                         }}
@@ -264,6 +305,7 @@ export const PlanSwitcher = memo(function PlanSwitcher({
                       data-testid="plan-mobile-duplicate-btn"
                       disabled={!canAddMore}
                       onClick={() => {
+                        pendingFocusRef.current = "mobile-trigger";
                         onDuplicate(activePlan.id);
                         setMobileOpen(false);
                       }}
@@ -273,6 +315,7 @@ export const PlanSwitcher = memo(function PlanSwitcher({
                       复制备选
                     </Button>
                     <Button
+                      ref={mobileRenameBtnRef}
                       type="button"
                       variant="outline"
                       size="sm"
@@ -290,6 +333,7 @@ export const PlanSwitcher = memo(function PlanSwitcher({
                       data-testid="plan-mobile-clear-btn"
                       disabled={!activeHasContent}
                       onClick={() => {
+                        pendingFocusRef.current = "mobile-trigger";
                         onClear(activePlan.id);
                         setMobileOpen(false);
                       }}
@@ -305,6 +349,7 @@ export const PlanSwitcher = memo(function PlanSwitcher({
                         size="sm"
                         data-testid="plan-mobile-delete-btn"
                         onClick={() => {
+                          pendingFocusRef.current = "mobile-trigger";
                           onDelete(activePlan.id);
                           setMobileOpen(false);
                         }}
@@ -329,15 +374,24 @@ export const PlanSwitcher = memo(function PlanSwitcher({
             {plans.map((plan) => {
               const isActive = plan.id === activeId;
               const stats = statsById.get(plan.id) ?? { courseCount: 0, credits: 0 };
+              const tabProps = getTabProps(plan.id);
 
               return (
                 <button
                   key={plan.id}
                   type="button"
-                  {...getTabProps(plan.id)}
+                  {...tabProps}
+                  ref={(node) => {
+                    tabProps.ref(node);
+                    if (node) {
+                      desktopTabRefs.current.set(plan.id, node);
+                    } else {
+                      desktopTabRefs.current.delete(plan.id);
+                    }
+                  }}
                   data-testid={`plan-tab-${plan.id}`}
                   onClick={() => {
-                    if (editingId) cancelRename();
+                    if (editingId) cancelRename(false);
                     onSelect(plan.id);
                   }}
                   onDoubleClick={() => {
@@ -358,11 +412,7 @@ export const PlanSwitcher = memo(function PlanSwitcher({
                       isActive ? "bg-primary/12 text-primary" : "bg-muted text-muted-foreground",
                     )}
                   >
-                    {stats.courseCount > 0
-                      ? `${stats.courseCount}门·${stats.credits}分`
-                      : (plan.state.personalBlocks?.length ?? 0) > 0
-                        ? `${plan.state.personalBlocks!.length}项个人`
-                        : "空"}
+                    {formatPlanBadge(stats, plan.state.personalBlocks?.length ?? 0)}
                   </span>
                 </button>
               );
@@ -375,7 +425,12 @@ export const PlanSwitcher = memo(function PlanSwitcher({
               variant="ghost"
               size="sm"
               data-testid="plan-create-btn"
-              onClick={onCreate}
+              onClick={() => {
+                if (plans.length + 1 >= MAX_PLANS) {
+                  pendingFocusRef.current = "active-tab";
+                }
+                onCreate();
+              }}
               title={`新建空白备选方案（最多 ${MAX_PLANS} 个）`}
               aria-label="新建空白方案"
               className="h-8 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
@@ -427,7 +482,7 @@ export const PlanSwitcher = memo(function PlanSwitcher({
               variant="ghost"
               className="size-6 shrink-0"
               aria-label="取消重命名"
-              onClick={cancelRename}
+              onClick={() => cancelRename(true)}
             >
               <X className="size-3.5" aria-hidden="true" />
             </Button>
@@ -442,7 +497,12 @@ export const PlanSwitcher = memo(function PlanSwitcher({
               size="sm"
               data-testid="plan-duplicate-btn"
               disabled={!canAddMore}
-              onClick={() => onDuplicate(activePlan.id)}
+              onClick={() => {
+                if (plans.length + 1 >= MAX_PLANS) {
+                  pendingFocusRef.current = "active-tab";
+                }
+                onDuplicate(activePlan.id);
+              }}
               title={
                 canAddMore
                   ? `复制「${activePlan.name}」到新备选方案`
@@ -454,6 +514,7 @@ export const PlanSwitcher = memo(function PlanSwitcher({
               <span>复制备选</span>
             </Button>
             <Button
+              ref={desktopRenameBtnRef}
               type="button"
               variant="outline"
               size="icon"
@@ -471,7 +532,10 @@ export const PlanSwitcher = memo(function PlanSwitcher({
               size="icon"
               data-testid="plan-clear-btn"
               disabled={!activeHasContent}
-              onClick={() => onClear(activePlan.id)}
+              onClick={() => {
+                pendingFocusRef.current = "active-tab";
+                onClear(activePlan.id);
+              }}
               title={`清空「${activePlan.name}」中的安排`}
               aria-label={`清空 ${activePlan.name}`}
               className="size-8"
@@ -484,7 +548,10 @@ export const PlanSwitcher = memo(function PlanSwitcher({
                 variant="outline"
                 size="icon"
                 data-testid="plan-delete-btn"
-                onClick={() => onDelete(activePlan.id)}
+                onClick={() => {
+                  pendingFocusRef.current = "active-tab";
+                  onDelete(activePlan.id);
+                }}
                 title={`删除「${activePlan.name}」`}
                 aria-label={`删除 ${activePlan.name}`}
                 className="size-8 text-muted-foreground hover:text-destructive"

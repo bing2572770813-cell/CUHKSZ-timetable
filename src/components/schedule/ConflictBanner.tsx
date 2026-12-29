@@ -1,9 +1,11 @@
-import { AlertTriangle, Info } from "lucide-react";
+import { AlertTriangle, ArrowLeftRight, EyeOff, Focus, Info, Pencil } from "lucide-react";
 import { memo } from "react";
 
 import type { Conflict, ExclusionPair } from "@/lib/schedule/conflicts";
 import { dayLabel, formatRange } from "@/lib/schedule/time";
-import type { Block } from "@/lib/schedule/types";
+import type { Block, SectionType } from "@/lib/schedule/types";
+
+import { useCourseHighlightStore } from "./highlightStore";
 
 function describe(block: Block) {
   return block.kind === "personal" ? block.code : `${block.code} ${block.label}`;
@@ -47,15 +49,121 @@ function groupConflicts(conflicts: Conflict[]): ConflictGroup[] {
   return [...groups.values()];
 }
 
+export interface ConflictBannerProps {
+  conflicts: Conflict[];
+  exclusions: ExclusionPair[];
+  /** Disable direct edit actions (e.g. during read-only shared plan preview). */
+  readOnly?: boolean;
+  onFocusCourse?: (code: string) => void;
+  onSwitchSection?: (code: string, type: SectionType) => void;
+  onHideCourse?: (code: string) => void;
+  onEditPersonalBlock?: (personalBlockId: string) => void;
+  /** Returns the switchable SectionType for a conflicting course block if >=2 sections exist. */
+  resolveSwitchableType?: (block: Block) => SectionType | null;
+}
+
+const ACTION_BTN_CONFLICT =
+  "inline-flex min-h-7 cursor-pointer items-center gap-1 rounded-md border border-conflict/35 bg-card/85 px-2 py-0.5 text-xs font-medium text-conflict-foreground transition-colors hover:bg-card focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring";
+
+const ACTION_BTN_CAUTION =
+  "inline-flex min-h-7 cursor-pointer items-center gap-1 rounded-md border border-caution/40 bg-card/85 px-2 py-0.5 text-xs font-medium text-caution-foreground transition-colors hover:bg-card focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring";
+
 export const ConflictBanner = memo(function ConflictBanner({
   conflicts,
   exclusions,
-}: {
-  conflicts: Conflict[];
-  exclusions: ExclusionPair[];
-}) {
+  readOnly = false,
+  onFocusCourse,
+  onSwitchSection,
+  onHideCourse,
+  onEditPersonalBlock,
+  resolveSwitchableType,
+}: ConflictBannerProps) {
+  const highlightStore = useCourseHighlightStore();
+
   if (conflicts.length === 0 && exclusions.length === 0) return null;
   const groups = groupConflicts(conflicts);
+
+  const renderBlockActions = (block: Block) => {
+    if (readOnly) return null;
+    if (block.kind === "personal") {
+      if (!onEditPersonalBlock) return null;
+      const personalId = block.personalBlockId ?? block.sectionId;
+      const highlightKey = `personal:${personalId}`;
+      return (
+        <button
+          key={`edit-${personalId}`}
+          type="button"
+          data-testid={`conflict-edit-personal-${personalId}`}
+          onMouseEnter={() => highlightStore?.setHovered(highlightKey)}
+          onMouseLeave={() => highlightStore?.clearHovered(highlightKey)}
+          onFocus={() => highlightStore?.setFocused(highlightKey)}
+          onBlur={() => highlightStore?.clearFocused(highlightKey)}
+          onClick={() => onEditPersonalBlock(personalId)}
+          className={ACTION_BTN_CONFLICT}
+        >
+          <Pencil className="size-3 shrink-0" aria-hidden="true" />
+          编辑「{block.code}」
+        </button>
+      );
+    }
+
+    const switchType =
+      onSwitchSection && resolveSwitchableType ? resolveSwitchableType(block) : null;
+
+    return (
+      <span
+        key={`actions-${block.code}-${block.sectionId}`}
+        className="inline-flex flex-wrap items-center gap-1"
+      >
+        {onFocusCourse && (
+          <button
+            type="button"
+            data-testid={`conflict-focus-${block.code}`}
+            onMouseEnter={() => highlightStore?.setHovered(block.code)}
+            onMouseLeave={() => highlightStore?.clearHovered(block.code)}
+            onFocus={() => highlightStore?.setFocused(block.code)}
+            onBlur={() => highlightStore?.clearFocused(block.code)}
+            onClick={() => onFocusCourse(block.code)}
+            className={ACTION_BTN_CONFLICT}
+          >
+            <Focus className="size-3 shrink-0" aria-hidden="true" />
+            定位 {block.code}
+          </button>
+        )}
+        {switchType && onSwitchSection && (
+          <button
+            type="button"
+            data-testid={`conflict-switch-${block.code}-${switchType}`}
+            onMouseEnter={() => highlightStore?.setHovered(block.code)}
+            onMouseLeave={() => highlightStore?.clearHovered(block.code)}
+            onFocus={() => highlightStore?.setFocused(block.code)}
+            onBlur={() => highlightStore?.clearFocused(block.code)}
+            onClick={() => onSwitchSection(block.code, switchType)}
+            className={ACTION_BTN_CONFLICT}
+          >
+            <ArrowLeftRight className="size-3 shrink-0" aria-hidden="true" />
+            换班 {block.code}
+          </button>
+        )}
+        {onHideCourse && (
+          <button
+            type="button"
+            data-testid={`conflict-hide-${block.code}`}
+            onMouseEnter={() => highlightStore?.setHovered(block.code)}
+            onMouseLeave={() => highlightStore?.clearHovered(block.code)}
+            onFocus={() => highlightStore?.setFocused(block.code)}
+            onBlur={() => highlightStore?.clearFocused(block.code)}
+            onClick={() => onHideCourse(block.code)}
+            className={ACTION_BTN_CONFLICT}
+          >
+            <EyeOff className="size-3 shrink-0" aria-hidden="true" />
+            隐藏 {block.code}
+          </button>
+        )}
+      </span>
+    );
+  };
+
   return (
     <div className="mb-4 grid w-full gap-2">
       {conflicts.length > 0 && (
@@ -68,15 +176,35 @@ export const ConflictBanner = memo(function ConflictBanner({
             <AlertTriangle className="size-4 shrink-0" aria-hidden="true" />
             发现 {conflicts.length} 处时间冲突
           </p>
-          <ul className="mt-1.5 grid gap-1 text-sm">
-            {groups.map((group) => (
-              <li key={pairKey(group.a, group.b, group.start, group.end)}>
-                <span className="font-semibold tabular-nums">
-                  {group.days.map(dayLabel).join("/")} {formatRange(group.start, group.end)}
-                </span>
-                ：{describe(group.a)} 与 {describe(group.b)} 重叠
-              </li>
-            ))}
+          <ul className="mt-1.5 grid gap-2 text-sm">
+            {groups.map((group) => {
+              const sameCode =
+                group.a.kind !== "personal" &&
+                group.b.kind !== "personal" &&
+                group.a.code === group.b.code;
+              const hasActions =
+                !readOnly &&
+                Boolean(onFocusCourse || onSwitchSection || onHideCourse || onEditPersonalBlock);
+              return (
+                <li
+                  key={pairKey(group.a, group.b, group.start, group.end)}
+                  className="flex flex-wrap items-center justify-between gap-2"
+                >
+                  <span>
+                    <span className="font-semibold tabular-nums">
+                      {group.days.map(dayLabel).join("/")} {formatRange(group.start, group.end)}
+                    </span>
+                    ：{describe(group.a)} 与 {describe(group.b)} 重叠
+                  </span>
+                  {hasActions && (
+                    <span className="flex flex-wrap items-center gap-1.5">
+                      {renderBlockActions(group.a)}
+                      {!sameCode && renderBlockActions(group.b)}
+                    </span>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         </div>
       )}
@@ -90,12 +218,58 @@ export const ConflictBanner = memo(function ConflictBanner({
             <Info className="size-4 shrink-0" aria-hidden="true" />
             互斥课提示
           </p>
-          <ul className="mt-1.5 grid gap-1 text-sm">
-            {exclusions.map((pair) => (
-              <li key={`${pair.a}|${pair.b}`}>
-                {pair.a} 与 {pair.b} 互为互斥课，通常不能同时修读，选课前请再确认一下。
-              </li>
-            ))}
+          <ul className="mt-1.5 grid gap-2 text-sm">
+            {exclusions.map((pair) => {
+              const hasActions = !readOnly && Boolean(onFocusCourse || onHideCourse);
+              return (
+                <li
+                  key={`${pair.a}|${pair.b}`}
+                  className="flex flex-wrap items-center justify-between gap-2"
+                >
+                  <span>
+                    {pair.a} 与 {pair.b} 互为互斥课，通常不能同时修读，选课前请再确认一下。
+                  </span>
+                  {hasActions && (
+                    <span className="flex flex-wrap items-center gap-1.5">
+                      {[pair.a, pair.b].map((code) => (
+                        <span key={code} className="inline-flex items-center gap-1">
+                          {onFocusCourse && (
+                            <button
+                              type="button"
+                              data-testid={`exclusion-focus-${code}`}
+                              onMouseEnter={() => highlightStore?.setHovered(code)}
+                              onMouseLeave={() => highlightStore?.clearHovered(code)}
+                              onFocus={() => highlightStore?.setFocused(code)}
+                              onBlur={() => highlightStore?.clearFocused(code)}
+                              onClick={() => onFocusCourse(code)}
+                              className={ACTION_BTN_CAUTION}
+                            >
+                              <Focus className="size-3 shrink-0" aria-hidden="true" />
+                              定位 {code}
+                            </button>
+                          )}
+                          {onHideCourse && (
+                            <button
+                              type="button"
+                              data-testid={`exclusion-hide-${code}`}
+                              onMouseEnter={() => highlightStore?.setHovered(code)}
+                              onMouseLeave={() => highlightStore?.clearHovered(code)}
+                              onFocus={() => highlightStore?.setFocused(code)}
+                              onBlur={() => highlightStore?.clearFocused(code)}
+                              onClick={() => onHideCourse(code)}
+                              className={ACTION_BTN_CAUTION}
+                            >
+                              <EyeOff className="size-3 shrink-0" aria-hidden="true" />
+                              隐藏 {code}
+                            </button>
+                          )}
+                        </span>
+                      ))}
+                    </span>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         </div>
       )}

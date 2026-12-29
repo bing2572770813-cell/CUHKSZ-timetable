@@ -241,7 +241,7 @@ describe("Main route integration for 白日梦境", () => {
     });
     fireEvent.click(screen.getByRole("tab", { name: /神仙湖夜色/ }));
     fireEvent.click(screen.getByRole("button", { name: /神仙湖微雨/ }));
-    expect(screen.getByTestId("soundscape-mini-player")).toBeTruthy();
+    expect(await screen.findByTestId("soundscape-mini-player")).toBeTruthy();
     expect(screen.getByTestId("soundscape-mini-title").textContent).toContain("神仙湖微雨");
     expect(screen.getByTestId("course-live-region").textContent).toContain("神仙湖微雨");
 

@@ -300,12 +300,14 @@ export function loadPlansStore(
 export function saveSerializedPlansStore(
   serialized: string,
   storage: StorageLike | null = getBrowserStorage(),
+  onWriteError?: (error: unknown) => void,
 ): boolean {
   if (!storage) return false;
   try {
     storage.setItem(PLAN_STORAGE_KEY, serialized);
     return true;
-  } catch {
+  } catch (error: unknown) {
+    onWriteError?.(error);
     return false;
   }
 }
@@ -322,6 +324,8 @@ export interface DebouncedPlansPersisterOptions {
   delayMs?: number;
   storage?: StorageLike | null;
   initialPersistedJson?: string | null;
+  /** Called whenever a localStorage write attempt fails (e.g. QuotaExceededError or private mode). */
+  onWriteError?: (error: unknown) => void;
 }
 
 export interface DebouncedPlansPersister {
@@ -363,7 +367,7 @@ export function createDebouncedPlansPersister(
     const serialized = JSON.stringify(store);
     if (serialized === lastPersistedJson) return false;
 
-    const saved = saveSerializedPlansStore(serialized, resolveStorage());
+    const saved = saveSerializedPlansStore(serialized, resolveStorage(), options.onWriteError);
     if (saved) {
       lastPersistedJson = serialized;
     }
@@ -401,17 +405,116 @@ export function switchPlan(store: PlansStore, id: string): PlansStore {
   return { ...store, activeId: id };
 }
 
+/**
+ * Updates the active plan's state using structural sharing (all `state.ts` updaters are
+ * immutable), preserving reference equality of unchanged selections/overrides for React.memo.
+ */
 export function updateActivePlanState(
   store: PlansStore,
   state: PlanState,
   now: number = Date.now(),
 ): PlansStore {
-  return {
-    ...store,
-    plans: store.plans.map((plan) =>
-      plan.id === store.activeId ? { ...plan, state: clonePlanState(state), updatedAt: now } : plan,
-    ),
+  let changed = false;
+  const plans = store.plans.map((plan) => {
+    if (plan.id !== store.activeId) return plan;
+    if (plan.state === state) return plan;
+    changed = true;
+    return { ...plan, state, updatedAt: now };
+  });
+  return changed ? { ...store, plans } : store;
+}
+
+/**
+ * Updates a specific plan by `planId` using structural sharing.
+ * Returns `store` unchanged if `planId` no longer exists or the updater returns the same state.
+ */
+export function updatePlanStateById(
+  store: PlansStore,
+  planId: string,
+  updater: (prev: PlanState) => PlanState,
+  now: number = Date.now(),
+): PlansStore {
+  let changed = false;
+  const plans = store.plans.map((plan) => {
+    if (plan.id !== planId) return plan;
+    const nextState = updater(plan.state);
+    if (nextState === plan.state) return plan;
+    changed = true;
+    return { ...plan, state: nextState, updatedAt: now };
+  });
+  return changed ? { ...store, plans } : store;
+}
+
+export interface TransferCourseResult {
+  store: PlansStore;
+  status: "transferred" | "duplicate" | "noop";
+}
+
+/**
+ * Copies or moves a single selected course from `sourcePlanId` to `targetPlanId`,
+ * preserving section picks, custom colors, hidden state, and meeting overrides.
+ */
+export function transferCourseBetweenPlans(
+  store: PlansStore,
+  sourcePlanId: string,
+  targetPlanId: string,
+  code: string,
+  mode: "copy" | "move",
+  now: number = Date.now(),
+): TransferCourseResult {
+  if (sourcePlanId === targetPlanId) return { store, status: "noop" };
+  const sourcePlan = store.plans.find((p) => p.id === sourcePlanId);
+  const targetPlan = store.plans.find((p) => p.id === targetPlanId);
+  if (!sourcePlan || !targetPlan) return { store, status: "noop" };
+
+  const sourceSelection = sourcePlan.state.selections.find((s) => s.code === code);
+  if (!sourceSelection) return { store, status: "noop" };
+
+  if (targetPlan.state.selections.some((s) => s.code === code)) {
+    return { store, status: "duplicate" };
+  }
+
+  const clonedSelection = {
+    ...sourceSelection,
+    picks: { ...sourceSelection.picks },
   };
+  const sourceOverrides = sourcePlan.state.overrides[code];
+  const clonedOverrides = sourceOverrides
+    ? Object.fromEntries(
+        Object.entries(sourceOverrides).map(([sectionId, meetings]) => [
+          sectionId,
+          meetings.map((meeting) => ({ ...meeting })),
+        ]),
+      )
+    : undefined;
+
+  const plans = store.plans.map((plan) => {
+    if (plan.id === targetPlanId) {
+      const nextTargetState: PlanState = {
+        ...plan.state,
+        selections: [...plan.state.selections, clonedSelection],
+        overrides: clonedOverrides
+          ? { ...plan.state.overrides, [code]: clonedOverrides }
+          : plan.state.overrides,
+      };
+      return { ...plan, state: nextTargetState, updatedAt: now };
+    }
+    if (mode === "move" && plan.id === sourcePlanId) {
+      const nextOverrides =
+        code in plan.state.overrides
+          ? Object.fromEntries(Object.entries(plan.state.overrides).filter(([key]) => key !== code))
+          : plan.state.overrides;
+      const nextSourceState: PlanState = {
+        ...plan.state,
+        selections: plan.state.selections.filter((s) => s.code !== code),
+        overrides: nextOverrides,
+      };
+      return { ...plan, state: nextSourceState, updatedAt: now };
+    }
+    return plan;
+  });
+
+  return { store: { ...store, plans }, status: "transferred" };
 }
 
 export function createPlan(
@@ -500,6 +603,32 @@ export function deletePlan(store: PlansStore, id: string, now: number = Date.now
 }
 
 /**
+ * Explicitly replaces the currently active plan with the given name and state.
+ */
+export function replaceActivePlanWithState(
+  store: PlansStore,
+  name: string,
+  state: PlanState,
+  now: number = Date.now(),
+): ImportPlanResult {
+  const active = getActivePlan(store);
+  const others = store.plans.filter((p) => p.id !== active.id);
+  const finalName = uniquePlanName(name, others);
+  const updated: SchedulePlan = {
+    ...active,
+    name: finalName,
+    state: clonePlanState(state),
+    updatedAt: now,
+  };
+  const next: PlansStore = {
+    ...store,
+    activeId: updated.id,
+    plans: store.plans.map((p) => (p.id === updated.id ? updated : p)),
+  };
+  return { store: next, plan: updated, replaced: true };
+}
+
+/**
  * Imports a shared plan non-destructively:
  * - If fewer than `MAX_PLANS` plans exist, appends a new plan slot and activates it.
  * - Else if an empty plan slot exists, populates that empty slot and activates it.
@@ -534,19 +663,5 @@ export function importPlanIntoStore(
     return { store: next, plan: updated, replaced: false };
   }
 
-  const active = getActivePlan(store);
-  const others = store.plans.filter((p) => p.id !== active.id);
-  const finalName = uniquePlanName(name, others);
-  const updated: SchedulePlan = {
-    ...active,
-    name: finalName,
-    state: clonePlanState(state),
-    updatedAt: now,
-  };
-  const next: PlansStore = {
-    ...store,
-    activeId: updated.id,
-    plans: store.plans.map((p) => (p.id === updated.id ? updated : p)),
-  };
-  return { store: next, plan: updated, replaced: true };
+  return replaceActivePlanWithState(store, name, state, now);
 }

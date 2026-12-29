@@ -29,15 +29,19 @@ export interface ShareButtonProps {
   search: PlanSearch;
   state?: PlanState;
   planName?: string;
+  disabled?: boolean;
 }
 
 export const ShareButton = memo(function ShareButton({
   search,
   state,
   planName,
+  disabled = false,
 }: ShareButtonProps) {
   const [status, setStatus] = useState<"idle" | "copied" | "failed">("idle");
   const resetTimerRef = useRef<number | null>(null);
+  const isEmpty = state !== undefined && !hasPlanContent(state);
+  const isDisabled = disabled || isEmpty;
 
   useEffect(() => {
     return () => {
@@ -48,6 +52,7 @@ export const ShareButton = memo(function ShareButton({
   }, []);
 
   const copy = async () => {
+    if (isDisabled) return;
     let url: string;
     if (state && hasPlanContent(state)) {
       url = buildShareUrl(window.location.origin, window.location.pathname, state, planName);
@@ -81,6 +86,8 @@ export const ShareButton = memo(function ShareButton({
       <Button
         onClick={() => void copy()}
         size="sm"
+        disabled={isDisabled}
+        title={isEmpty ? "请先添加课程或个人时间后再分享" : undefined}
         data-testid="share-link-button"
         variant={status === "copied" ? "secondary" : "default"}
       >

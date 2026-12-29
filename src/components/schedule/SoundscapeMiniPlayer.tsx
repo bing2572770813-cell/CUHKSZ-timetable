@@ -1,5 +1,5 @@
 import { Pause, Play, Sparkles, Volume2, VolumeX, X } from "lucide-react";
-import { memo, useState } from "react";
+import { memo, useState, type RefObject } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -14,6 +14,8 @@ export interface SoundscapeMiniPlayerProps {
   onVolumeChange: (volume: number) => void;
   onStop: () => void;
   onOpenDaydream?: () => void;
+  /** Surviving control to receive focus when stopping unmounts the mini-player. */
+  returnFocusRef?: RefObject<HTMLElement | null>;
 }
 
 export const SoundscapeMiniPlayer = memo(function SoundscapeMiniPlayer({
@@ -24,6 +26,7 @@ export const SoundscapeMiniPlayer = memo(function SoundscapeMiniPlayer({
   onVolumeChange,
   onStop,
   onOpenDaydream,
+  returnFocusRef,
 }: SoundscapeMiniPlayerProps) {
   const [popoverOpen, setPopoverOpen] = useState(false);
 
@@ -31,6 +34,19 @@ export const SoundscapeMiniPlayer = memo(function SoundscapeMiniPlayer({
 
   const preset = SOUNDSCAPE_PRESETS.find((item) => item.id === activeMood);
   const title = preset?.title ?? activeMood;
+
+  const handleStop = () => {
+    setPopoverOpen(false);
+    onStop();
+    if (typeof window !== "undefined") {
+      window.requestAnimationFrame(() => {
+        const target = returnFocusRef?.current;
+        if (target && target.isConnected) {
+          target.focus();
+        }
+      });
+    }
+  };
 
   return (
     <div
@@ -42,22 +58,19 @@ export const SoundscapeMiniPlayer = memo(function SoundscapeMiniPlayer({
       )}
     >
       <Popover open={popoverOpen} onOpenChange={setPopoverOpen}>
-        <PopoverTrigger asChild>
-          <button
-            type="button"
-            data-testid="soundscape-mini-title"
-            aria-label={`${title}，调节声景音量或前往声景台`}
-            className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-full px-1.5 text-xs font-medium text-daydream-foreground transition-colors hover:bg-daydream/15 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring md:min-h-7"
-          >
-            {isPlaying ? (
-              <Volume2 className="size-3.5 shrink-0" aria-hidden="true" />
-            ) : (
-              <VolumeX className="size-3.5 shrink-0 opacity-75" aria-hidden="true" />
-            )}
-            <span className="max-w-[96px] truncate sm:max-w-[120px]">{title}</span>
-          </button>
+        <PopoverTrigger
+          data-testid="soundscape-mini-title"
+          aria-label={`${title}，调节声景音量或前往声景台`}
+          className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-full px-1.5 text-xs font-medium text-daydream-foreground transition-colors hover:bg-daydream/15 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring md:min-h-7"
+        >
+          {isPlaying ? (
+            <Volume2 className="size-3.5 shrink-0" aria-hidden="true" />
+          ) : (
+            <VolumeX className="size-3.5 shrink-0 opacity-75" aria-hidden="true" />
+          )}
+          <span className="max-w-[96px] truncate sm:max-w-[120px]">{title}</span>
         </PopoverTrigger>
-        <PopoverContent align="start" className="w-64 p-3">
+        <PopoverContent align="start" aria-label={`${title} 声景设置`} className="w-64 p-3">
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
@@ -117,7 +130,7 @@ export const SoundscapeMiniPlayer = memo(function SoundscapeMiniPlayer({
       <button
         type="button"
         data-testid="soundscape-mini-stop"
-        onClick={onStop}
+        onClick={handleStop}
         aria-label={`停止并关闭${title}`}
         title={`停止并关闭${title}`}
         className="inline-flex size-9 cursor-pointer items-center justify-center rounded-full text-daydream-foreground transition-colors hover:bg-daydream/15 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring md:size-7"
