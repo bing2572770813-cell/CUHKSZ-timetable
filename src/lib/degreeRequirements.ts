@@ -1,5 +1,3 @@
-import { GENERATED_MAJOR_PLANS, GENERATED_MINOR_PLANS } from "./degreeRequirements.generated";
-
 export type ModuleCategory =
   "school-package" | "major-core" | "major-elective" | "minor-core" | "minor-elective";
 
@@ -14,12 +12,44 @@ export interface CourseRequirementItem {
   equivalentCodes?: readonly string[];
 }
 
+export type ModuleConstraint =
+  | {
+      type: "min-credits-by-note";
+      notePrefix: string;
+      minCredits: number;
+      label: string;
+    }
+  | {
+      type: "min-credits-by-prefix";
+      prefix: string;
+      minCredits: number;
+      label: string;
+    }
+  | {
+      type: "min-credits-by-level";
+      minLevel: number;
+      minCredits: number;
+      label: string;
+    }
+  | {
+      type: "course-pair-any-of";
+      pairs: readonly (readonly string[])[];
+      label: string;
+    }
+  | {
+      type: "all-courses-required";
+      codes: readonly string[];
+      label: string;
+    };
+
 export interface ModuleRule {
   id: ModuleCategory;
   label: string;
   requiredCredits: number;
   estimatedCourseCredits?: number;
   ruleHint?: string;
+  /** Structured constraints enforced when checking whether a module is truly complete. */
+  constraints?: readonly ModuleConstraint[];
 }
 
 export interface ProgramPlan {
@@ -28,13 +58,12 @@ export interface ProgramPlan {
   type: "major" | "minor";
   schemeCreditsRequired: number;
   universityTotalReference?: number;
-  /** 由 PDF 文件名生成的骨架方案：只有占位课程，不能参与修读进度计算，也不出现在选择器里。 */
-  placeholder?: boolean;
   modules: ModuleRule[];
   courses: CourseRequirementItem[];
 }
 
-const MANUAL_MAJOR_PLANS: ProgramPlan[] = [
+/** Curated CUHKSZ major study schemes manually transcribed from official scheme documents. */
+export const MAJOR_PLANS: ProgramPlan[] = [
   {
     id: "cse-2026",
     name: "Computer Science and Engineering 计算机科学与技术 (2026-27+)",
@@ -48,6 +77,16 @@ const MANUAL_MAJOR_PLANS: ProgramPlan[] = [
         requiredCredits: 23,
         estimatedCourseCredits: 3,
         ruleHint: "CSC1001+1002 或 CSC1003+1004 二选一；STA2001/2001H 二选一",
+        constraints: [
+          {
+            type: "course-pair-any-of",
+            pairs: [
+              ["CSC1001", "CSC1002"],
+              ["CSC1003", "CSC1004"],
+            ],
+            label: "须配套修读 CSC1001+CSC1002 或 CSC1003+CSC1004",
+          },
+        ],
       },
       {
         id: "major-core",
@@ -55,6 +94,13 @@ const MANUAL_MAJOR_PLANS: ProgramPlan[] = [
         requiredCredits: 20,
         estimatedCourseCredits: 3,
         ruleHint: "CSC3001, 3060, 3200, 3150, 4120/4120H, DDA3020/3020H",
+        constraints: [
+          {
+            type: "all-courses-required",
+            codes: ["CSC3001", "CSC3060", "CSC3150", "CSC3200", "CSC4120", "DDA3020"],
+            label: "须完成全部 6 门专业必修课程（含等效荣誉课）",
+          },
+        ],
       },
       {
         id: "major-elective",
@@ -62,6 +108,14 @@ const MANUAL_MAJOR_PLANS: ProgramPlan[] = [
         requiredCredits: 27,
         estimatedCourseCredits: 3,
         ruleHint: "共 27 学分，其中 (a) 组不少于 18 学分，其余 9 学分可从 (a) 或 (b) 任选",
+        constraints: [
+          {
+            type: "min-credits-by-note",
+            notePrefix: "Group (a)",
+            minCredits: 18,
+            label: "(a) 组课程不少于 18 学分",
+          },
+        ],
       },
     ],
     courses: [
@@ -334,6 +388,14 @@ const MANUAL_MAJOR_PLANS: ProgramPlan[] = [
         requiredCredits: 21,
         estimatedCourseCredits: 3,
         ruleHint: "至少 12 学分来自 ECO 开头科目；2027-28 第一学期前修读 ECO3390 为 2 学分",
+        constraints: [
+          {
+            type: "min-credits-by-prefix",
+            prefix: "ECO",
+            minCredits: 12,
+            label: "ECO 开头选修课程不少于 12 学分",
+          },
+        ],
       },
     ],
     courses: [
@@ -732,7 +794,8 @@ const MANUAL_MAJOR_PLANS: ProgramPlan[] = [
   },
 ];
 
-const MANUAL_MINOR_PLANS: ProgramPlan[] = [
+/** Curated CUHKSZ minor study schemes (plus the explicit "No Minor" option). */
+export const MINOR_PLANS: ProgramPlan[] = [
   {
     id: "none",
     name: "无副修 No Minor",
@@ -753,6 +816,13 @@ const MANUAL_MINOR_PLANS: ProgramPlan[] = [
         requiredCredits: 9,
         estimatedCourseCredits: 3,
         ruleHint: "URM2010, URM2040, URM3010",
+        constraints: [
+          {
+            type: "all-courses-required",
+            codes: ["URM2010", "URM2040", "URM3010"],
+            label: "须完成全部 3 门副修必修课程",
+          },
+        ],
       },
       {
         id: "minor-elective",
@@ -760,6 +830,20 @@ const MANUAL_MINOR_PLANS: ProgramPlan[] = [
         requiredCredits: 9,
         estimatedCourseCredits: 3,
         ruleHint: "选修 9 学分，其中至少 3 学分为 3000+ 程度及 3 学分为 4000 程度",
+        constraints: [
+          {
+            type: "min-credits-by-level",
+            minLevel: 3000,
+            minCredits: 6,
+            label: "3000+ 程度课程合计不少于 6 学分（含 4000 程度）",
+          },
+          {
+            type: "min-credits-by-level",
+            minLevel: 4000,
+            minCredits: 3,
+            label: "4000 程度课程不少于 3 学分",
+          },
+        ],
       },
     ],
     courses: [
@@ -967,528 +1051,231 @@ const MANUAL_MINOR_PLANS: ProgramPlan[] = [
   },
 ];
 
-const MANUAL_MAJOR_IDS = new Set(MANUAL_MAJOR_PLANS.map((p) => p.id));
-const MANUAL_MINOR_IDS = new Set(MANUAL_MINOR_PLANS.map((p) => p.id));
-
-const EXTRA_MAJOR_PLANS: ProgramPlan[] = GENERATED_MAJOR_PLANS.filter((plan) => {
-  if (MANUAL_MAJOR_IDS.has(plan.id)) return false;
-  const key = plan.name.toLowerCase();
-  if (key.includes("study scheme - cse ") || key.includes("study scheme - econ ")) {
-    return false;
-  }
-  return true;
-});
-
-const EXTRA_MINOR_PLANS: ProgramPlan[] = GENERATED_MINOR_PLANS.filter(
-  (plan) => !MANUAL_MINOR_IDS.has(plan.id),
-);
-
-export const MAJOR_PLANS: ProgramPlan[] = [...MANUAL_MAJOR_PLANS, ...EXTRA_MAJOR_PLANS];
-
-export const MINOR_PLANS: ProgramPlan[] = [...MANUAL_MINOR_PLANS, ...EXTRA_MINOR_PLANS];
-
 export const DEMO_PROGRESS_PRESET = {
   majorId: "econ-biz-2026",
   minorId: "urm-2023",
   completedCodes: ["ACT2111", "ECO2011", "MAT1001", "ECO2021", "ECO3011", "URM2010", "URM2040"],
 };
 
-export interface CourseProgramReference {
-  readonly programId: string;
-  readonly programName: string;
-  readonly programType: ProgramPlan["type"];
-  readonly category: ModuleCategory;
-  readonly course: CourseRequirementItem;
-  readonly matchedViaEquivalent: boolean;
+export interface ConstraintCheckResult {
+  label: string;
+  satisfied: boolean;
+  detail: string;
 }
 
-export interface ModuleSummaryStat {
-  readonly id: ModuleCategory;
-  readonly label: string;
-  readonly requiredCredits: number;
-  readonly courseCount: number;
-  readonly totalListedCredits: number;
+export interface ModuleRuleEvaluation {
+  /** True when every structured constraint is met (and no unmodeled ruleHint remains unverified). */
+  satisfied: boolean;
+  /** True when the module declares a free-text ruleHint without structured constraints. */
+  needsManualVerification: boolean;
+  checks: ConstraintCheckResult[];
+  unmetChecks: ConstraintCheckResult[];
 }
 
-export interface ProgramSummaryStats {
-  readonly programId: string;
-  readonly programName: string;
-  readonly type: ProgramPlan["type"];
-  readonly schemeCreditsRequired: number;
-  readonly universityTotalReference: number | undefined;
-  readonly isPlaceholder: boolean;
-  readonly moduleCount: number;
-  readonly totalCourses: number;
-  readonly uniqueCourseCount: number;
-  readonly totalListedCredits: number;
-  readonly categories: readonly ModuleSummaryStat[];
+export interface PlannedCourseMatchSummary {
+  matchedCodes: string[];
+  unmatchedCodes: string[];
 }
 
-export interface ProgramCourseQueryOptions {
-  includeEquivalents?: boolean;
+function normalizeCode(code: string): string {
+  return code.trim().toUpperCase();
 }
 
-export interface FindProgramsForCourseOptions {
-  type?: ProgramPlan["type"];
-  category?: ModuleCategory;
-  includeEquivalents?: boolean;
-  includePlaceholders?: boolean;
-}
-
-const VALID_MODULE_CATEGORIES: ReadonlySet<string> = new Set<ModuleCategory>([
-  "school-package",
-  "major-core",
-  "major-elective",
-  "minor-core",
-  "minor-elective",
-]);
-
-function isValidModuleCategory(category: unknown): category is ModuleCategory {
-  return typeof category === "string" && VALID_MODULE_CATEGORIES.has(category);
-}
-
-function isValidProgramType(type: unknown): type is ProgramPlan["type"] {
-  return type === "major" || type === "minor";
-}
-
-function normalizeProgramId(id: unknown): string {
-  if (typeof id !== "string") return "";
-  return id.trim().toLowerCase();
-}
-
-function sanitizePositiveNumber(value: number): number {
-  return Number.isFinite(value) && value > 0 ? value : 0;
-}
-
-function cloneCourseRequirementItem(course: CourseRequirementItem): CourseRequirementItem {
-  const cloned: CourseRequirementItem = { ...course };
+function getEquivalenceGroup(course: CourseRequirementItem): string[] {
+  const primary = normalizeCode(course.code);
+  const group: string[] = primary ? [primary] : [];
   if (course.equivalentCodes) {
-    cloned.equivalentCodes = [...course.equivalentCodes];
-  }
-  return cloned;
-}
-
-function cloneCourseProgramReference(ref: CourseProgramReference): CourseProgramReference {
-  return {
-    programId: ref.programId,
-    programName: ref.programName,
-    programType: ref.programType,
-    category: ref.category,
-    course: cloneCourseRequirementItem(ref.course),
-    matchedViaEquivalent: ref.matchedViaEquivalent,
-  };
-}
-
-function cloneProgramSummaryStats(stats: ProgramSummaryStats): ProgramSummaryStats {
-  return {
-    ...stats,
-    categories: stats.categories.map((cat) => ({ ...cat })),
-  };
-}
-
-/**
- * Safely normalizes a course code by trimming, collapsing all internal whitespace,
- * and converting to uppercase. Returns `""` for non-string or blank inputs.
- */
-export function normalizeRequirementCourseCode(code: unknown): string {
-  if (typeof code !== "string") return "";
-  const trimmed = code.trim();
-  if (!trimmed) return "";
-  return trimmed.replace(/\s+/g, "").toUpperCase();
-}
-
-/**
- * Returns true when a program plan is complete (not a placeholder skeleton and
- * contains no `TODO-` placeholder course codes).
- */
-export function isCompleteProgramPlan(plan: ProgramPlan | null | undefined): boolean {
-  if (!plan || typeof plan !== "object") return false;
-  if (plan.placeholder === true) return false;
-  if (!Array.isArray(plan.courses)) return false;
-  return !plan.courses.some((course) =>
-    normalizeRequirementCourseCode(course?.code).startsWith("TODO-"),
-  );
-}
-
-interface IndexedCourseReference extends CourseProgramReference {
-  readonly isPlaceholderProgram: boolean;
-}
-
-interface DegreeRequirementsIndex {
-  readonly majorById: ReadonlyMap<string, ProgramPlan>;
-  readonly minorById: ReadonlyMap<string, ProgramPlan>;
-  readonly programById: ReadonlyMap<string, ProgramPlan>;
-  readonly activeMajors: readonly ProgramPlan[];
-  readonly activeMinors: readonly ProgramPlan[];
-  readonly coursesByProgramAndCategory: ReadonlyMap<
-    string,
-    ReadonlyMap<ModuleCategory, readonly CourseRequirementItem[]>
-  >;
-  readonly directCourseCodesByProgram: ReadonlyMap<string, ReadonlySet<string>>;
-  readonly allCourseCodesByProgram: ReadonlyMap<string, ReadonlySet<string>>;
-  readonly courseReferencesByCode: ReadonlyMap<string, readonly IndexedCourseReference[]>;
-  readonly summaryStatsCache: Map<string, ProgramSummaryStats>;
-}
-
-let cachedRequirementsIndex: DegreeRequirementsIndex | null = null;
-
-function buildRequirementsIndex(): DegreeRequirementsIndex {
-  const majorById = new Map<string, ProgramPlan>();
-  const minorById = new Map<string, ProgramPlan>();
-  const programById = new Map<string, ProgramPlan>();
-  const activeMajors: ProgramPlan[] = [];
-  const activeMinors: ProgramPlan[] = [];
-  const coursesByProgramAndCategory = new Map<
-    string,
-    Map<ModuleCategory, CourseRequirementItem[]>
-  >();
-  const directCourseCodesByProgram = new Map<string, Set<string>>();
-  const allCourseCodesByProgram = new Map<string, Set<string>>();
-  const courseReferencesByCode = new Map<string, IndexedCourseReference[]>();
-
-  const indexPlan = (plan: ProgramPlan) => {
-    const normalizedId = normalizeProgramId(plan.id);
-    if (!normalizedId) return;
-
-    if (plan.type === "major") {
-      if (!majorById.has(normalizedId)) {
-        majorById.set(normalizedId, plan);
-      }
-      if (isCompleteProgramPlan(plan)) {
-        activeMajors.push(plan);
-      }
-    } else if (plan.type === "minor") {
-      if (!minorById.has(normalizedId)) {
-        minorById.set(normalizedId, plan);
-      }
-      if (isCompleteProgramPlan(plan)) {
-        activeMinors.push(plan);
+    for (const eq of course.equivalentCodes) {
+      const clean = normalizeCode(eq);
+      if (clean && !group.includes(clean)) {
+        group.push(clean);
       }
     }
+  }
+  return group;
+}
 
-    if (!programById.has(normalizedId)) {
-      programById.set(normalizedId, plan);
+function extractCourseLevel(code: string): number | null {
+  const match = /(\d{4})/.exec(code);
+  if (!match?.[1]) return null;
+  const level = Number(match[1]);
+  return Number.isFinite(level) ? level : null;
+}
+
+function sumMatchingCompletedCredits(
+  courses: readonly CourseRequirementItem[],
+  completed: ReadonlySet<string>,
+  predicate: (course: CourseRequirementItem) => boolean,
+): number {
+  const claimed = new Set<string>();
+  let total = 0;
+
+  for (const course of courses) {
+    const group = getEquivalenceGroup(course);
+    if (group.length === 0) continue;
+    if (group.some((code) => claimed.has(code))) continue;
+    if (!group.some((code) => completed.has(code))) continue;
+
+    for (const code of group) claimed.add(code);
+    if (predicate(course) && Number.isFinite(course.credits) && course.credits > 0) {
+      total += course.credits;
     }
-
-    const categoryMap = new Map<ModuleCategory, CourseRequirementItem[]>();
-    const directCodes = new Set<string>();
-    const allCodes = new Set<string>();
-    const isPlaceholderProgram = !isCompleteProgramPlan(plan);
-
-    for (const course of plan.courses) {
-      if (isValidModuleCategory(course.category)) {
-        let bucket = categoryMap.get(course.category);
-        if (!bucket) {
-          bucket = [];
-          categoryMap.set(course.category, bucket);
-        }
-        bucket.push(course);
-      }
-
-      const primaryCode = normalizeRequirementCourseCode(course.code);
-      if (primaryCode) {
-        directCodes.add(primaryCode);
-        allCodes.add(primaryCode);
-
-        let refs = courseReferencesByCode.get(primaryCode);
-        if (!refs) {
-          refs = [];
-          courseReferencesByCode.set(primaryCode, refs);
-        }
-        refs.push({
-          programId: plan.id,
-          programName: plan.name,
-          programType: plan.type,
-          category: course.category,
-          course,
-          matchedViaEquivalent: false,
-          isPlaceholderProgram,
-        });
-      }
-
-      if (course.equivalentCodes) {
-        const seenEquivalents = new Set<string>();
-        for (const eq of course.equivalentCodes) {
-          const normalizedEq = normalizeRequirementCourseCode(eq);
-          if (!normalizedEq || normalizedEq === primaryCode || seenEquivalents.has(normalizedEq)) {
-            continue;
-          }
-          seenEquivalents.add(normalizedEq);
-          allCodes.add(normalizedEq);
-
-          let refs = courseReferencesByCode.get(normalizedEq);
-          if (!refs) {
-            refs = [];
-            courseReferencesByCode.set(normalizedEq, refs);
-          }
-          refs.push({
-            programId: plan.id,
-            programName: plan.name,
-            programType: plan.type,
-            category: course.category,
-            course,
-            matchedViaEquivalent: true,
-            isPlaceholderProgram,
-          });
-        }
-      }
-    }
-
-    coursesByProgramAndCategory.set(normalizedId, categoryMap);
-    directCourseCodesByProgram.set(normalizedId, directCodes);
-    allCourseCodesByProgram.set(normalizedId, allCodes);
-  };
-
-  for (const plan of MAJOR_PLANS) {
-    indexPlan(plan);
-  }
-  for (const plan of MINOR_PLANS) {
-    indexPlan(plan);
   }
 
-  return {
-    majorById,
-    minorById,
-    programById,
-    activeMajors,
-    activeMinors,
-    coursesByProgramAndCategory,
-    directCourseCodesByProgram,
-    allCourseCodesByProgram,
-    courseReferencesByCode,
-    summaryStatsCache: new Map<string, ProgramSummaryStats>(),
-  };
-}
-
-function getRequirementsIndex(): DegreeRequirementsIndex {
-  if (!cachedRequirementsIndex) {
-    cachedRequirementsIndex = buildRequirementsIndex();
-  }
-  return cachedRequirementsIndex;
+  return total;
 }
 
 /**
- * O(1) lookup for a major program plan by ID (case-insensitive, trimmed).
+ * Evaluates a module's structured constraints against the student's completed courses.
+ * Prevents modules with `ruleHint` constraints from being marked complete from raw credits alone.
  */
-export function getMajorPlanById(id: unknown): ProgramPlan | undefined {
-  const normalizedId = normalizeProgramId(id);
-  if (!normalizedId) return undefined;
-  return getRequirementsIndex().majorById.get(normalizedId);
-}
-
-/**
- * O(1) lookup for a minor program plan by ID (case-insensitive, trimmed).
- */
-export function getMinorPlanById(id: unknown): ProgramPlan | undefined {
-  const normalizedId = normalizeProgramId(id);
-  if (!normalizedId) return undefined;
-  return getRequirementsIndex().minorById.get(normalizedId);
-}
-
-/**
- * O(1) lookup for any program plan by ID, optionally restricted to `"major"` or `"minor"`.
- */
-export function getProgramPlanById(
-  id: unknown,
-  type?: ProgramPlan["type"],
-): ProgramPlan | undefined {
-  const normalizedId = normalizeProgramId(id);
-  if (!normalizedId) return undefined;
-  const index = getRequirementsIndex();
-  if (type === undefined) {
-    return index.programById.get(normalizedId);
-  }
-  if (!isValidProgramType(type)) return undefined;
-  return type === "major" ? index.majorById.get(normalizedId) : index.minorById.get(normalizedId);
-}
-
-/**
- * Returns complete (non-placeholder) program plans, optionally filtered by `"major"` or `"minor"`.
- */
-export function getActiveProgramPlans(type?: ProgramPlan["type"]): ProgramPlan[] {
-  const index = getRequirementsIndex();
-  if (type === undefined) {
-    return [...index.activeMajors, ...index.activeMinors];
-  }
-  if (!isValidProgramType(type)) return [];
-  return type === "major" ? [...index.activeMajors] : [...index.activeMinors];
-}
-
-/**
- * O(1) indexed lookup of all courses belonging to a specific requirement category within a program.
- * Returns defensive clones so caller mutations cannot corrupt internal indexes.
- */
-export function getCoursesByCategory(
-  programId: unknown,
-  category: unknown,
-): CourseRequirementItem[] {
-  const normalizedId = normalizeProgramId(programId);
-  if (!normalizedId || !isValidModuleCategory(category)) return [];
-  const courses = getRequirementsIndex()
-    .coursesByProgramAndCategory.get(normalizedId)
-    ?.get(category);
-  if (!courses) return [];
-  return courses.map(cloneCourseRequirementItem);
-}
-
-/**
- * Returns a fresh Set of normalized course codes included in the specified program.
- * Includes `equivalentCodes` by default (`includeEquivalents: true`).
- */
-export function getProgramCourseCodes(
-  programId: unknown,
-  options?: ProgramCourseQueryOptions,
-): Set<string> {
-  const normalizedId = normalizeProgramId(programId);
-  if (!normalizedId) return new Set<string>();
-  const index = getRequirementsIndex();
-  const includeEquivalents = options?.includeEquivalents !== false;
-  const codeSet = includeEquivalents
-    ? index.allCourseCodesByProgram.get(normalizedId)
-    : index.directCourseCodesByProgram.get(normalizedId);
-  return codeSet ? new Set<string>(codeSet) : new Set<string>();
-}
-
-/**
- * O(1) membership check for whether a program includes a given course code.
- * Normalizes course code and program ID safely; includes `equivalentCodes` by default.
- */
-export function programIncludesCourse(
-  programId: unknown,
-  courseCode: unknown,
-  options?: ProgramCourseQueryOptions,
-): boolean {
-  const normalizedId = normalizeProgramId(programId);
-  const normalizedCode = normalizeRequirementCourseCode(courseCode);
-  if (!normalizedId || !normalizedCode) return false;
-  const index = getRequirementsIndex();
-  const includeEquivalents = options?.includeEquivalents !== false;
-  const codeSet = includeEquivalents
-    ? index.allCourseCodesByProgram.get(normalizedId)
-    : index.directCourseCodesByProgram.get(normalizedId);
-  return codeSet ? codeSet.has(normalizedCode) : false;
-}
-
-/**
- * O(1) reverse lookup returning all program & requirement-category references that include
- * the given course code (directly or via `equivalentCodes`).
- */
-export function findProgramsForCourse(
-  courseCode: unknown,
-  options?: FindProgramsForCourseOptions,
-): CourseProgramReference[] {
-  const normalizedCode = normalizeRequirementCourseCode(courseCode);
-  if (!normalizedCode) return [];
-
-  if (options?.type !== undefined && !isValidProgramType(options.type)) {
-    return [];
-  }
-  if (options?.category !== undefined && !isValidModuleCategory(options.category)) {
-    return [];
+export function evaluateModuleConstraints(
+  rule: Pick<ModuleRule, "ruleHint" | "constraints">,
+  moduleCourses: readonly CourseRequirementItem[],
+  completedSet: ReadonlySet<string>,
+): ModuleRuleEvaluation {
+  const normalizedCompleted = new Set<string>();
+  for (const code of completedSet) {
+    const clean = normalizeCode(code);
+    if (clean) normalizedCompleted.add(clean);
   }
 
-  const refs = getRequirementsIndex().courseReferencesByCode.get(normalizedCode);
-  if (!refs) return [];
-
-  const includeEquivalents = options?.includeEquivalents !== false;
-  const includePlaceholders = options?.includePlaceholders === true;
-  const filterType = options?.type;
-  const filterCategory = options?.category;
-
-  const result: CourseProgramReference[] = [];
-  for (const ref of refs) {
-    if (!includeEquivalents && ref.matchedViaEquivalent) continue;
-    if (!includePlaceholders && ref.isPlaceholderProgram) continue;
-    if (filterType !== undefined && ref.programType !== filterType) continue;
-    if (filterCategory !== undefined && ref.category !== filterCategory) continue;
-    result.push(cloneCourseProgramReference(ref));
-  }
-  return result;
-}
-
-/**
- * Returns lazy-memoized summary statistics for a program plan (credit totals, course counts,
- * and per-module breakdown). Returns `undefined` for unknown or malformed program IDs.
- */
-export function getProgramSummaryStats(programId: unknown): ProgramSummaryStats | undefined {
-  const normalizedId = normalizeProgramId(programId);
-  if (!normalizedId) return undefined;
-
-  const index = getRequirementsIndex();
-  const cached = index.summaryStatsCache.get(normalizedId);
-  if (cached) {
-    return cloneProgramSummaryStats(cached);
-  }
-
-  const plan = index.programById.get(normalizedId);
-  if (!plan) return undefined;
-
-  const categoryMap = index.coursesByProgramAndCategory.get(normalizedId);
-  const categories: ModuleSummaryStat[] = plan.modules.map((mod) => {
-    const modCourses = categoryMap?.get(mod.id) ?? [];
-    let totalListedCredits = 0;
-    for (const course of modCourses) {
-      totalListedCredits += sanitizePositiveNumber(course.credits);
-    }
+  const constraints = rule.constraints;
+  if (!constraints || constraints.length === 0) {
+    const hasUnmodeledHint = typeof rule.ruleHint === "string" && rule.ruleHint.trim().length > 0;
     return {
-      id: mod.id,
-      label: mod.label,
-      requiredCredits: sanitizePositiveNumber(mod.requiredCredits),
-      courseCount: modCourses.length,
-      totalListedCredits,
+      satisfied: !hasUnmodeledHint,
+      needsManualVerification: hasUnmodeledHint,
+      checks: [],
+      unmetChecks: [],
     };
+  }
+
+  const courseByCode = new Map<string, CourseRequirementItem>();
+  for (const course of moduleCourses) {
+    const clean = normalizeCode(course.code);
+    if (clean && !courseByCode.has(clean)) {
+      courseByCode.set(clean, course);
+    }
+  }
+
+  const checks: ConstraintCheckResult[] = constraints.map((constraint) => {
+    switch (constraint.type) {
+      case "min-credits-by-note": {
+        const prefixLower = constraint.notePrefix.trim().toLowerCase();
+        const earned = sumMatchingCompletedCredits(moduleCourses, normalizedCompleted, (course) =>
+          (course.note ?? "").trim().toLowerCase().startsWith(prefixLower),
+        );
+        const satisfied = earned >= constraint.minCredits;
+        return {
+          label: constraint.label,
+          satisfied,
+          detail: `当前 ${earned}/${constraint.minCredits} 学分`,
+        };
+      }
+      case "min-credits-by-prefix": {
+        const prefixUpper = normalizeCode(constraint.prefix);
+        const earned = sumMatchingCompletedCredits(moduleCourses, normalizedCompleted, (course) =>
+          normalizeCode(course.code).startsWith(prefixUpper),
+        );
+        const satisfied = earned >= constraint.minCredits;
+        return {
+          label: constraint.label,
+          satisfied,
+          detail: `当前 ${earned}/${constraint.minCredits} 学分`,
+        };
+      }
+      case "min-credits-by-level": {
+        const earned = sumMatchingCompletedCredits(moduleCourses, normalizedCompleted, (course) => {
+          const level = extractCourseLevel(normalizeCode(course.code));
+          return level !== null && level >= constraint.minLevel;
+        });
+        const satisfied = earned >= constraint.minCredits;
+        return {
+          label: constraint.label,
+          satisfied,
+          detail: `当前 ${earned}/${constraint.minCredits} 学分`,
+        };
+      }
+      case "course-pair-any-of": {
+        const satisfied = constraint.pairs.some((pair) =>
+          pair.every((code) => normalizedCompleted.has(normalizeCode(code))),
+        );
+        return {
+          label: constraint.label,
+          satisfied,
+          detail: satisfied ? "已满足配套组合" : "尚未完整修读任一配套组合",
+        };
+      }
+      case "all-courses-required": {
+        const missing: string[] = [];
+        for (const rawCode of constraint.codes) {
+          const code = normalizeCode(rawCode);
+          const item = courseByCode.get(code);
+          const group = item ? getEquivalenceGroup(item) : [code];
+          if (!group.some((candidate) => normalizedCompleted.has(candidate))) {
+            missing.push(code);
+          }
+        }
+        const satisfied = missing.length === 0;
+        return {
+          label: constraint.label,
+          satisfied,
+          detail: satisfied ? "全部必修均已完成" : `未完成：${missing.join(", ")}`,
+        };
+      }
+    }
   });
 
-  const uniqueCodes = new Set<string>();
-  let totalListedCredits = 0;
-  for (const course of plan.courses) {
-    const code = normalizeRequirementCourseCode(course.code);
-    if (code) uniqueCodes.add(code);
-    totalListedCredits += sanitizePositiveNumber(course.credits);
-  }
-
-  const stats: ProgramSummaryStats = {
-    programId: plan.id,
-    programName: plan.name,
-    type: plan.type,
-    schemeCreditsRequired: sanitizePositiveNumber(plan.schemeCreditsRequired),
-    universityTotalReference:
-      plan.universityTotalReference !== undefined
-        ? sanitizePositiveNumber(plan.universityTotalReference)
-        : undefined,
-    isPlaceholder: !isCompleteProgramPlan(plan),
-    moduleCount: plan.modules.length,
-    totalCourses: plan.courses.length,
-    uniqueCourseCount: uniqueCodes.size,
-    totalListedCredits,
-    categories,
+  const unmetChecks = checks.filter((check) => !check.satisfied);
+  return {
+    satisfied: unmetChecks.length === 0,
+    needsManualVerification: false,
+    checks,
+    unmetChecks,
   };
-
-  index.summaryStatsCache.set(normalizedId, stats);
-  return cloneProgramSummaryStats(stats);
 }
 
 /**
- * Returns memoized summary statistics for all programs, optionally filtered by `"major"` or `"minor"`.
+ * Partitions current timetable planned courses into those matched by the selected program plans
+ * (directly or via `equivalentCodes`) and those unmatched (e.g. GE / free electives / other majors),
+ * excluding courses already marked as completed.
  */
-export function getAllProgramSummaryStats(type?: ProgramPlan["type"]): ProgramSummaryStats[] {
-  let plans: readonly ProgramPlan[];
-  if (type === undefined) {
-    plans = [...MAJOR_PLANS, ...MINOR_PLANS];
-  } else if (type === "major") {
-    plans = MAJOR_PLANS;
-  } else if (type === "minor") {
-    plans = MINOR_PLANS;
-  } else {
-    return [];
+export function partitionPlannedCourses(
+  plans: readonly ProgramPlan[],
+  plannedCourseCodes: readonly string[],
+  completedSet: ReadonlySet<string>,
+): PlannedCourseMatchSummary {
+  const normalizedCompleted = new Set<string>();
+  for (const code of completedSet) {
+    const clean = normalizeCode(code);
+    if (clean) normalizedCompleted.add(clean);
   }
 
-  const results: ProgramSummaryStats[] = [];
+  const recognizedCodes = new Set<string>();
   for (const plan of plans) {
-    const stats = getProgramSummaryStats(plan.id);
-    if (stats) {
-      results.push(stats);
+    for (const course of plan.courses) {
+      for (const code of getEquivalenceGroup(course)) {
+        recognizedCodes.add(code);
+      }
     }
   }
-  return results;
+
+  const seen = new Set<string>();
+  const matchedCodes: string[] = [];
+  const unmatchedCodes: string[] = [];
+
+  for (const rawCode of plannedCourseCodes) {
+    const clean = normalizeCode(rawCode);
+    if (!clean || seen.has(clean) || normalizedCompleted.has(clean)) continue;
+    seen.add(clean);
+
+    if (recognizedCodes.has(clean)) {
+      matchedCodes.push(clean);
+    } else {
+      unmatchedCodes.push(clean);
+    }
+  }
+
+  return { matchedCodes, unmatchedCodes };
 }
